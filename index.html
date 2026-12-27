@@ -44,7 +44,7 @@
     <select id="gfx"><option value="0">Простая</option><option value="1">Красивая</option><option value="2">Высокая</option><option value="3">Максимальная</option></select>
   </label>
   <label class="row">Точность воды
-    <select id="qual"><option value="512">Низкая</option><option value="768">Средняя</option><option value="1024">Высокая</option><option value="1536">Максимальная</option></select>
+    <select id="qual"><option value="768">Низкая</option><option value="1024">Средняя</option><option value="1536">Высокая</option></select>
   </label>
   <p id="help"></p>
 </div>
@@ -64,7 +64,8 @@
     <button data-m="gravel"><i style="background:radial-gradient(circle at 30% 35%,#b9b4a6 0 28%,transparent 30%),radial-gradient(circle at 70% 65%,#a39d90 0 30%,transparent 32%),#6d675e"></i>Галька</button>
     <button data-m="stone"><i style="background:linear-gradient(135deg,#8b8a88,#55555a)"></i>Камень</button>
   </div>
-  <div id="sizeBox" hidden><span>Размер</span><input id="size" type="range" min="2.5" max="26" step="0.5" value="7" aria-label="Размер кисти"><span id="soilV"></span></div>
+  <div id="sizeBox" class="bar" hidden><span>Размер</span><input id="size" type="range" min="2.5" max="26" step="0.5" value="7" aria-label="Размер кисти"><span id="soilV"></span></div>
+  <div id="powBox" class="bar" hidden><span id="powN">Вода</span><input id="pow" type="range" min="0" max="100" step="1" aria-label="Сила инструмента"><span id="powV"></span></div>
 </div>
 <div id="tip" role="status"></div>
 <div id="load"><div><h1>Physica 3D</h1><p id="msg">Поднимаю остров со дна</p><div id="bar"><i></i></div></div></div>

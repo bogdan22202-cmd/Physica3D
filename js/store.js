@@ -13,5 +13,5 @@ export async function loadIsland(N) { const d = await run('readonly', (s) => s.g
 export function resample(d, N) {
   const W = d.world || WORLD_OLD, same = d.N === N && W === WORLD;
   const M = d.N, C = d.cover ? 2 : 1, c = stretch(d.cover || d.veg, C, M, N, W, [0, 0]), veg = new Float32Array(N * N * 4); for (let i = 0; i < N * N; i++) { veg[i * 4] = c[i * C] / 255; veg[i * 4 + 2] = C > 1 ? c[i * C + 1] / 255 : 0; } // cover: трава и поваленные деревья
-  return { ...d, N, world: WORLD, moved: !same, data: same ? d.data : stretch(d.data, 4, M, N, W, [-SEA_DEPTH, SEA_DEPTH, 0, 0]), veg };
+  const soil = d.soil && d.layer ? W === WORLD ? d.soil : Uint8Array.from(stretch(d.soil, 4, 1024, 1024, W, [0, 0, 0, 0])) : null; /* насыпанный грунт */ return { ...d, soil, N, world: WORLD, moved: !same, data: same ? d.data : stretch(d.data, 4, M, N, W, [-SEA_DEPTH, SEA_DEPTH, 0, 0]), veg };
 }

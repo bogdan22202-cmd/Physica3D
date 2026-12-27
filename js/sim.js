@@ -13,15 +13,16 @@ import { Passes } from './fullscreen.js';
 // Цунами: стена воды идёт с моря по прямой, перед ней море отступает. uTs = направление, путь фронта, высота.
 // Эта же формула рисует волну за краем карты, поэтому она видна издалека и без стыков.
 export const TSU = `uniform vec4 uTs;
-vec2 tsu(vec2 p, float mw){ if(uTs.w<=0.) return vec2(0.); float B=smoothstep(28.,55.,uTs.w), s=dot(p,uTs.xy), l=dot(p,vec2(-uTs.y,uTs.x)), x=s+l*l*6e-5-uTs.z, y=x-mix(210.,330.,B); // B: мегаволна, она толще и сильнее оттягивает море
-  float A=uTs.w*exp(-l*l/mix(6e6,1.2e7,B))*(1.-mix(.85,.55,B)*smoothstep(-100.,500.,s)*(1.-smoothstep(560.,1150.,abs(l))))*(1.+.09*sin(l*.013+s*.004)+.05*sin(l*.043+1.3)), w=max(x>0.?mix(17.,30.,B):mix(125.,250.,B),mw), g=exp(-x*x/(w*w)), Y=mix(9000.,24000.,B), t=.17*exp(-y*y/Y);
+vec2 tsu(vec2 p, float mw){ if(uTs.w<=0.) return vec2(0.); float B=smoothstep(28.,55.,uTs.w), s=dot(p,uTs.xy), l=dot(p,vec2(-uTs.y,uTs.x)), x=s+l*l*3e-5-uTs.z, y=x-mix(210.,330.,B); // B: мегаволна, она толще и сильнее оттягивает море
+  float A=uTs.w*exp(-l*l/mix(2.0e7,4.0e7,B))*(1.-mix(.85,.55,B)*smoothstep(-100.,1100.,s)*(1.-smoothstep(1100.,2100.,abs(l))))*(1.+.09*sin(l*.013+s*.004)+.05*sin(l*.043+1.3)), w=max(x>0.?mix(17.,30.,B):mix(125.,250.,B),mw), g=exp(-x*x/(w*w)), Y=mix(9000.,24000.,B), t=.17*exp(-y*y/Y);
   return A*vec2(g-t, -2.*x/(w*w)*g+2.*y/Y*t); }
 `;
 export const TSU_SPEED = 24;
-export const MAX_SPRINGS = 24;
-const SOIL = 1024; // карта грунтов на видеокарте
+export const MAX_SPRINGS = 48;
+const SOIL = 1024, PACK = 60; // карта грунтов на видеокарте
 const W = WORLD.toFixed(1), HW = (WORLD / 2).toFixed(1), DCAP = '16.';
-const HEAD = `uniform sampler2D tA,tQ,tV,tG,tShore,tSrc; uniform float dt,L; uniform int N; uniform sampler2D tSoil; // глина, песок, галька, порода
+const HEAD = `uniform sampler2D tA,tQ,tV,tG,tShore,tSrc; uniform float dt,L; uniform int N; uniform sampler2D tSoil,tSoil0; // tSoil0: родной грунт (глина, песок, галька, порода); tSoil: то, что насыпано или принесено сверху, a = толщина слоя, м
+vec4 ground(vec2 u){ vec4 p=texture(tSoil,u), n=texture(tSoil0,u); return vec4(mix(n.rgb,p.rgb,smoothstep(.02,.15,p.a)),n.a); }
 #define G 9.81
 vec4 rd(sampler2D t, ivec2 c){ return texelFetch(t, clamp(c, ivec2(0), ivec2(N-1)), 0); }
 vec2 wpos(ivec2 c){ return (vec2(c)+.5)*L - ${HW}; }
@@ -53,7 +54,7 @@ void main(){ ivec2 c=ivec2(gl_FragCoord.xy), X=ivec2(1,0), Y=ivec2(0,1);
   vec2 q=rd(tQ,c).xy; float qw=c.x>0?rd(tQ,c-X).x:0., qn=c.y>0?rd(tQ,c-Y).y:0., s=a.z, d=a.y;
   s += (qw>0.?con(aw,qw):-con(a,qw)) + (qn>0.?con(an,qn):-con(a,qn));
   s -= (q.x>0.?con(a,q.x):-con(ae,q.x)) + (q.y>0.?con(a,q.y):-con(as_,q.y));
-  d += dt/(L*L)*(qw-q.x+qn-q.y) + dt*(src.x+uRain); if(a.x>.8){ vec4 so=texture(tSoil,(vec2(c)+.5)/float(N)); d -= dt*max((.0004+.009*smoothstep(.11,.0,d)*smoothstep(.9,.25,length(v0.xy)))*(1.+1.4*so.g+.7*so.b-.75*so.r), uRain*.96*smoothstep(.40,.12,d)); } /* песок впитывает быстро, глина почти нет */ d=max(d,0.); s=max(s,0.);  // тонкая плёнка впитывается в землю
+  d += dt/(L*L)*(qw-q.x+qn-q.y) + dt*(src.x+uRain); if(a.x>.8){ vec4 so=ground((vec2(c)+.5)/float(N)); d -= dt*max((.0004+.009*smoothstep(.11,.0,d)*smoothstep(.9,.25,length(v0.xy)))*(1.+1.4*so.g+.7*so.b-.75*so.r), uRain*.96*smoothstep(.40,.12,d)); } /* песок впитывает быстро, глина почти нет */ d=max(d,0.); s=max(s,0.);  // тонкая плёнка впитывается в землю
   if(a.x<1.&&d>.5) d=min(d,max(.5,max(max(aw.x+aw.y,ae.x+ae.y),max(an.x+an.y,as_.x+as_.y))+.4-a.x)); if(a.x<60.) d=min(d,130.-a.x);  // одинокие острые пики в прибое
   float k=smoothstep(6.,11.,-a.x); if(k>0.){ vec4 S=texture(tShore,(vec2(c)+.5)/float(N)); d=mix(d,max(0.,swell(S)+tsu(wpos(c),0.).x-a.x),k); a.x+=s*k; a.w+=s*k; s*=1.-k; } // взвесь на глубине ложится на дно, земля не пропадает
   float dm=max(.5*(a.y+d),.05); vec2 v=vec2(qw+q.x,qn+q.y)*.5/(L*dm); float sp=length(v); if(sp>14.) v*=14./sp; if(d<.004) v*=0.; sp=min(sp,14.);
@@ -66,17 +67,19 @@ void main(){ ivec2 c=ivec2(gl_FragCoord.xy), X=ivec2(1,0), Y=ivec2(0,1);
   float wl=-1e3; if(aw.y>.02) wl=max(wl,aw.x+aw.y); if(ae.y>.02) wl=max(wl,ae.x+ae.y); if(an.y>.02) wl=max(wl,an.x+an.y); if(as_.y>.02) wl=max(wl,as_.x+as_.y);
   float soak=smoothstep(1.3,.1,a.x-wl)*.85, wet = d>.012 ? min(1.,v0.w+dt*3.) : max(min(soak,v0.w+dt*.25), v0.w-dt*.030);  // земля у воды намокает и темнеет
   oA=vec4(a.x,d,s,a.w); oV=vec4(v,clamp(fo,0.,1.),wet); }`;
+// Осыпание. Насыпанный слой сыплется по своим законам и не больше, чем его лежит; родная земля под ним держится как держалась
+const SLUMP = `vec2 hold(vec3 s){ float r=max(0.,1.-s.r-s.g-s.b); return (vec2(1.7,1.05)*s.r+vec2(.66,.42)*s.g+vec2(.85,.72)*s.b+vec2(.95,.55)*r)/(s.r+s.g+s.b+r); } // глина стоит стеной, песок сползает
+vec2 at(ivec2 c){ return (vec2(c)+.5)/float(N); }
+float slump(vec4 a, vec4 n, float dist, float w, vec2 k, float sl, vec4 pa, vec4 pn){ float dh=a.x-n.x, tal=mix(k.x,k.y,w)*dist*mix(1.,.42,sl), ex=abs(dh)-tal, f=ex>0.?min(ex*mix(min(.1,dt*2.2),.115,sl),(dh>0.?a.w:n.w)*.11):0.; // сыплется только почва, скала держит
+  vec4 p=dh>0.?pa:pn; float T=min(p.a,dh>0.?a.w:n.w); if(T>.01){ vec2 h=hold(p.rgb); ex=abs(dh)-mix(h.x,h.y,w)*dist; if(ex>0.) f=max(f,min(ex*min(.1,dt*2.2),T*.11)); } return sign(dh)*f; }
+`;
 const EROSION = `layout(location=0) out vec4 oA; layout(location=1) out vec4 oG; uniform float uEro,uFl,uRain,uTime; // uFl: по суше идёт цунами. G.w: оползень, 1 сорвался, 0 земля стоит
-// крутизна, которую держит грунт: глина стоит стеной, песок сползает
-vec2 hold(ivec2 c){ vec4 s=texture(tSoil,(vec2(c)+.5)/float(N)); float r=max(0.,1.-s.r-s.g-s.b); return (vec2(1.7,1.05)*s.r+vec2(.66,.42)*s.g+vec2(.85,.72)*s.b+vec2(.95,.55)*r)/(s.r+s.g+s.b+r); }
-float slump(vec4 a, vec4 n, float dist, float w, vec2 k, float sl){ float dh=a.x-n.x, tal=mix(k.x,k.y,w)*dist*mix(1.,.42,sl), ex=abs(dh)-tal; if(ex<=0.) return 0.;
-  float don=dh>0.?a.w:n.w; return sign(dh)*min(ex*mix(min(.1,dt*2.2),.115,sl), don*.11); }  // сыплется только почва, скала держит
-void main(){ ivec2 c=ivec2(gl_FragCoord.xy); vec4 a=rd(tA,c), g=rd(tG,c); if(a.x<-14.){ oA=a; oG=g; return; } vec4 v=rd(tV,c);
-  float out_=0., steep=0., up=0., nb=0.; vec2 hc=hold(c); for(int j=-1;j<=1;j++) for(int i=-1;i<=1;i++){ if(i==0&&j==0) continue; ivec2 q=c+ivec2(i,j); if(any(lessThan(q,ivec2(0)))||any(greaterThanEqual(q,ivec2(N)))) continue; vec4 b=rd(tA,q); if(b.x<-14.) continue; float ds=L*length(vec2(i,j)), w=max(v.w,rd(tV,q).w), gs=rd(tG,q).w; vec2 k=(hc+hold(q))*.5; out_+=slump(a,b,ds,w,k,smoothstep(.05,.35,max(g.w,gs))); float sr=(a.x-b.x)/(ds*mix(k.x,k.y,w)); steep=max(steep,sr); nb=max(nb,gs); if(sr<-.2) up=max(up,gs); }
+${SLUMP}void main(){ ivec2 c=ivec2(gl_FragCoord.xy); vec4 a=rd(tA,c), g=rd(tG,c); if(a.x<-14.){ oA=a; oG=g; return; } vec4 v=rd(tV,c);
+  float out_=0., steep=0., up=0., nb=0.; vec2 hc=hold(texture(tSoil0,at(c)).rgb); vec4 pc=texture(tSoil,at(c)); for(int j=-1;j<=1;j++) for(int i=-1;i<=1;i++){ if(i==0&&j==0) continue; ivec2 q=c+ivec2(i,j); if(any(lessThan(q,ivec2(0)))||any(greaterThanEqual(q,ivec2(N)))) continue; vec4 b=rd(tA,q); if(b.x<-14.) continue; float ds=L*length(vec2(i,j)), w=max(v.w,rd(tV,q).w), gs=rd(tG,q).w; vec2 k=(hc+hold(texture(tSoil0,at(q)).rgb))*.5; out_+=slump(a,b,ds,w,k,smoothstep(.05,.35,max(g.w,gs)),pc,texture(tSoil,at(q))); float sr=(a.x-b.x)/(ds*mix(k.x,k.y,w)); steep=max(steep,sr); nb=max(nb,gs); if(sr<-.2) up=max(up,gs); }
   // оползень: подмытый, раскопанный или размокший склон срывается, тянет за собой соседей выше и растекается внизу
-  if(uFl>0.&&a.y>2.2&&length(v.xy)>2.) g.y=max(g.y,.45); /* волна расшатала склон */ float sl=max(0.,g.w-dt*(steep<.35?.5:.13)); if(a.w>.15&&a.x>.3&&steep>.55){ float tall=0.; for(int k=0;k<8;k++){ float q=float(k)*.7854; ivec2 d=ivec2(round(vec2(cos(q),sin(q))*14./L)); tall=max(tall,rd(tA,c+d).x-rd(tA,c-d).x); } bool big=tall>8.5; /* маленькие ямы и русла держатся, срываются только высокие склоны */ if(big&&g.y>.2&&steep>.74) sl=1.; if(big&&nb>.5) sl=max(sl,nb*.985-dt*.1); if(big&&uRain>.0004&&steep>.8&&a.w>1.5){ vec2 h=fract(sin(vec2(dot(vec2(c)+uTime,vec2(12.98,78.23)),dot(vec2(c)-uTime,vec2(39.35,11.13))))*vec2(43758.5,24634.6)); if(h.x>.999&&h.y>.9997) sl=1.; } } if(steep>.18&&up>.3) sl=max(sl,up*.93-dt*.1); if(sl>.5&&g.w<.05&&steep>.6) a.w=max(a.w,3.2*sl); /* срываясь, склон дробит и верх скалы: высота та же, рыхлого больше */ g.w=sl;
+  if(uFl>0.&&a.y>2.2&&length(v.xy)>2.) g.y=max(g.y,.45); /* волна расшатала склон */ float sl=max(0.,g.w-dt*(steep<.35?.5:.13)); if(a.w>.15&&a.x>.3&&steep>.55){ float tall=0.; for(int k=0;k<8;k++){ float q=float(k)*.7854; ivec2 d=ivec2(round(vec2(cos(q),sin(q))*14./L)); tall=max(tall,rd(tA,c+d).x-rd(tA,c-d).x); } bool big=tall>8.5; /* маленькие ямы и русла держатся, срываются только высокие склоны */ if(big&&g.y>.2&&steep>.82) sl=1.; if(big&&nb>.5) sl=max(sl,nb*.985-dt*.1); if(big&&uRain>.0004&&steep>.8&&a.w>1.5){ vec2 h=fract(sin(vec2(dot(vec2(c)+uTime,vec2(12.98,78.23)),dot(vec2(c)-uTime,vec2(39.35,11.13))))*vec2(43758.5,24634.6)); if(h.x>.999&&h.y>.9997) sl=1.; } } if(steep>.18&&up>.3) sl=max(sl,up*.93-dt*.1); if(sl>.5&&g.w<.05&&steep>.6) a.w=max(a.w,3.2*sl); /* срываясь, склон дробит и верх скалы: высота та же, рыхлого больше */ g.w=sl;
   a.x-=out_; a.w=max(0.,a.w-out_);
-  float sp=length(v.xy), sea=max(mix(.04,1.,smoothstep(1.2,2.8,a.x+a.y)),.45*uFl), C=min(a.y,1.6+1.6*uFl)*(.045+.05*uFl)*sqrt(max(uEro,1.))*smoothstep(.5,5.,sp)*sea, ch=0.; vec4 so_=texture(tSoil,(vec2(c)+.5)/float(N)); float lm=max(0.,1.-so_.r-so_.g-so_.b), sm=so_.r+so_.g+so_.b+lm; // песок уносит легко, глину трудно, галька оседает сразу
+  float sp=length(v.xy), sea=max(mix(.04,1.,smoothstep(1.2,2.8,a.x+a.y)),.45*uFl), C=min(a.y,1.6+1.6*uFl)*(.045+.05*uFl)*sqrt(max(uEro,1.))*smoothstep(.5,5.,sp)*sea, ch=0.; vec4 so_=ground((vec2(c)+.5)/float(N)); float lm=max(0.,1.-so_.r-so_.g-so_.b), sm=so_.r+so_.g+so_.b+lm; // песок уносит легко, глину трудно, галька оседает сразу
   C*=(.60*so_.r+1.45*so_.g+.42*so_.b+lm)/sm; float take=(.38*so_.r+1.9*so_.g+.7*so_.b+lm)/sm, drop=(.35*so_.r+1.5*so_.g+2.6*so_.b+lm)/sm, hard=mix(2.,.25,so_.a);
   if(C>a.z){ ch=min((C-a.z)*min(.5,.45*uEro*dt*take), .08); float so=min(ch,a.w); ch=so+(ch-so)*min(.3,.05*max(uEro,1.)*hard); a.w-=so; a.x-=ch; a.z+=ch; }
   else { float dep=(a.z-C)*min(1., (a.y<.02?4.:.5*drop)*max(1.,uEro*.5)*dt); a.z-=dep; a.x+=dep; a.w+=dep; ch=-dep; }
@@ -87,26 +90,27 @@ void main(){ ivec2 c=ivec2(gl_FragCoord.xy); vec4 a=rd(tA,c), g=rd(tG,c); vec2 p
   oA=a; oG=g; if(P1.w<.5) return; if(P0.w<.5) P0=P1;
   vec2 ab=P1.xz-P0.xz, ap=p-P0.xz; float t=clamp(dot(ap,ab)/(dot(ab,ab)+1e-5),0.,1.); float r=length(ap-ab*t)/uR; if(r>=1.||a.x<-20.) return; float w=(1.-r*r); w*=w; float m=uAmt*w;
   if(uTool==1){ float so=min(m,a.w); float cut=so+(m-so)*.45; cut=min(cut,max(0.,a.x+26.)); a.w-=so; a.x-=cut; g.x*=exp(-m*6.); g.y=min(1.,g.y+m*3.); }
-  if(uTool==2){ m=min(m,max(0.,240.-a.x)); a.x+=m; a.w=uStone>.5?a.w*exp(-m*9.):a.w+m; g.x*=exp(-m*6.); g.y=min(1.,g.y+m*3.); }
+  if(uTool==2){ m=min(m,max(0.,240.-a.x)); a.x+=m; a.w=uStone>.5?a.w*exp(-m*9.):a.w+m; g.x*=exp(-m*6.); } // насыпь не будит оползень: гора под ней стоит
   if(uTool==3) a.y+=m*1.2; oA=a; oG=g; }`;
 // Грунт: своя карта 1024 на 1024. Кисть кладёт выбранный материал, а сползающая земля уносит свой грунт с собой
-const SOIL0 = `out vec4 o; uniform sampler2D tDebris; void main(){ o=texture(tDebris,vUv); }`;
-const PAINT = `out vec4 o; uniform sampler2D tP0,tP1; uniform float uR,uAmt; uniform vec4 uMatl; void main(){ vec4 s=texture(tSoil,vUv); o=s; vec2 p=(vUv-.5)*${W}; vec4 P0=texelFetch(tP0,ivec2(0),0), P1=texelFetch(tP1,ivec2(0),0); if(P1.w<.5) return; if(P0.w<.5) P0=P1;
-  vec2 ab=P1.xz-P0.xz, ap=p-P0.xz; float t=clamp(dot(ap,ab)/(dot(ab,ab)+1e-5),0.,1.), r=length(ap-ab*t)/uR, k=smoothstep(1.,.72,r)*min(1.,uAmt*3.); if(k>0.) o=vec4(mix(s.rgb,uMatl.rgb,k),s.a); }`;
-const STIR = `out vec4 o; vec2 hold(vec4 s){ float r=max(0.,1.-s.r-s.g-s.b); return (vec2(1.7,1.05)*s.r+vec2(.66,.42)*s.g+vec2(.85,.72)*s.b+vec2(.95,.55)*r)/(s.r+s.g+s.b+r); }
-void main(){ vec4 s=texture(tSoil,vUv); o=s; ivec2 c=ivec2(vUv*float(N)); vec4 a=rd(tA,c); if(a.x<-6.) return; float w=rd(tV,c).w, g=rd(tG,c).w, m=0.; vec3 t=vec3(0.); for(int k=0;k<4;k++){ ivec2 d=k==0?ivec2(1,0):k==1?ivec2(-1,0):k==2?ivec2(0,1):ivec2(0,-1); vec4 b=rd(tA,c+d); if(b.x<=a.x||b.w<.05) continue;
-    vec4 q=texture(tSoil,vUv+vec2(d)/float(N)); vec2 h=hold(q); float ex=(b.x-a.x)-L*mix(h.x,h.y,w)*mix(1.,.42,smoothstep(.05,.35,max(g,rd(tG,c+d).w))); if(ex>.02){ float f=min(ex*.25,.35); t+=q.rgb*f; m+=f; } }
-  if(m>.004) o.rgb=mix(s.rgb,t/m,min(m*1.6,.6)); }`;
+const SOIL0 = `out vec4 o; uniform sampler2D tDebris; uniform float uUnpack; void main(){ o=texture(tDebris,vUv); if(uUnpack<0.) o.a=0.; else if(uUnpack>0.) o.a*=o.a*uUnpack; }`; // в сохранении толщина слоя сжата корнем до байта
+const PAINT = `out vec4 o; uniform sampler2D tP0,tP1; uniform float uR,uAmt,uStone; uniform int uTool; uniform vec4 uMatl; void main(){ vec4 s=texture(tSoil,vUv); o=s; vec2 p=(vUv-.5)*${W}; vec4 P0=texelFetch(tP0,ivec2(0),0), P1=texelFetch(tP1,ivec2(0),0); if(P1.w<.5) return; if(P0.w<.5) P0=P1;
+  vec2 ab=P1.xz-P0.xz, ap=p-P0.xz; float t=clamp(dot(ap,ab)/(dot(ab,ab)+1e-5),0.,1.), r=length(ap-ab*t)/uR; if(r>=1.) return; float w=(1.-r*r); w*=w; float m=uAmt*w;
+  if(uTool==1) o.a=max(0.,s.a-m); else if(uStone>.5) o.a=s.a*exp(-m*9.); else o=vec4(mix(s.rgb,uMatl.rgb,m/(m+min(s.a,.3)+1e-4)),s.a+m); }`;
+const STIR = `out vec4 o; ${SLUMP}
+void main(){ vec4 s=texture(tSoil,vUv); o=s; ivec2 c=ivec2(vUv*float(N)); vec4 a=rd(tA,c); if(a.x<-14.) return; vec4 v=rd(tV,c); float g=rd(tG,c).w, m=0., out_=0.; vec3 t=vec3(0.); vec2 hc=hold(texture(tSoil0,at(c)).rgb); vec4 pc=texture(tSoil,at(c));
+  for(int j=-1;j<=1;j++) for(int i=-1;i<=1;i++){ if(i==0&&j==0) continue; ivec2 q=c+ivec2(i,j); if(any(lessThan(q,ivec2(0)))||any(greaterThanEqual(q,ivec2(N)))) continue; vec4 b=rd(tA,q); if(b.x<-14.) continue; float f=slump(a,b,L*length(vec2(i,j)),max(v.w,rd(tV,q).w),(hc+hold(texture(tSoil0,at(q)).rgb))*.5,smoothstep(.05,.35,max(g,rd(tG,q).w)),pc,texture(tSoil,at(q))); if(f>0.) out_+=f; else if(f<0.){ m-=f; t-=f*ground(at(q)).rgb; } }
+  float T=max(0.,s.a-out_-dt*.06*smoothstep(1.,4.,length(v.xy))*smoothstep(.05,.4,a.y)); o=vec4(m>1e-4?(s.rgb*T+t)/(T+m):s.rgb,min(T+m,60.)); }`;
 // Луч из камеры в рельеф, результат остаётся на видеокарте
 const PICK = `out vec4 o; uniform vec3 uO,uD; uniform float uSurf;
 float H(vec2 p){ vec4 a=bl(tA,(p/${W}+.5)*float(N)-.5); return a.x+a.y*uSurf; }
 void main(){ float t=.3,pt=0.; o=vec4(0); for(int i=0;i<480;i++){ vec3 p=uO+uD*t; float g=p.y-H(p.xz);
     if(g<0.){ float a=pt,b=t; for(int k=0;k<10;k++){ float m=.5*(a+b); vec3 q=uO+uD*m; if(q.y<H(q.xz)) b=m; else a=m; } vec3 q=uO+uD*b; if(max(abs(q.x),abs(q.z))<${HW}) o=vec4(q,1.); return; }
-    pt=t; t+=max(.3+t*.0012,g*.45); if(t>4500.) return; } }`;
+    pt=t; t+=max(.3+t*.0012,g*.45); if(t>8000.) return; } }`;
 // Значения в точках, нужных процессору: игрок, скорость, камера, цель камеры, курсор, шум воды вокруг
 const PROBE = `out vec4 o; uniform vec4 uPts; uniform vec2 uPt2; uniform sampler2D tP1,tWind;
 void main(){ int i=int(gl_FragCoord.x); vec2 p=i<2?uPts.xy:i==2?uPts.zw:uPt2; if(i==4){ o=texelFetch(tP1,ivec2(0),0); return; } vec2 q=(p/${W}+.5)*float(N)-.5;
-  if(i==1){ o=bl(tV,q); return; } if(i==6){ o=vec4(texture(tSoil,texelFetch(tP1,ivec2(0),0).xz/${W}+.5).rgb,rd(tA,ivec2((texelFetch(tP1,ivec2(0),0).xz/${W}+.5)*float(N))).w); return; }
+  if(i==1){ o=bl(tV,q); return; } if(i==6){ o=vec4(ground(texelFetch(tP1,ivec2(0),0).xz/${W}+.5).rgb,rd(tA,ivec2((texelFetch(tP1,ivec2(0),0).xz/${W}+.5)*float(N))).w); return; }
   if(i==7){ o=vec4(0); for(int j=0;j<90;j++){ float a=float(j)*2.4, r=4.+float(j)*2.2; float w=rd(tG,ivec2(((uPt2+r*vec2(cos(a),sin(a)))/${W}+.5)*float(N))).w; o.x+=step(.2,w)/(1.+r*.02); } return; } // оползень рядом
   if(i==5){ o=vec4(0); for(int j=0;j<24;j++){ float a=float(j)*2.4, r=3.+float(j)*2.2; ivec2 z=ivec2(((uPt2+r*vec2(cos(a),sin(a)))/${W}+.5)*float(N)); vec4 A=rd(tA,z), V=rd(tV,z); float w=1./(1.+r*.08); if(A.x>.3) o.x+=w*min(A.y,1.)*min(length(V.xy),6.)*(1.+V.z); else o.y+=w*(.35+V.z+min(length(V.xy),2.)*.4); } o.z=rd(tG,ivec2((uPts.xy/${W}+.5)*float(N))).z; o.w=texture(tWind,uPts.zw/${W}+.5).z; return; }
   o=bl(tA,q); }`;
@@ -125,21 +129,26 @@ const SRC = `out vec4 o; uniform vec4 uSpr[${MAX_SPRINGS}]; void main(){ vec2 p=
 // Где на карте есть вода: пустые плитки не рисуем
 const WETMAP = `out vec4 o; void main(){ ivec2 c=ivec2(gl_FragCoord.xy)*16; float w=0.; for(int j=0;j<8;j++) for(int i=0;i<8;i++) w=max(w,rd(tA,c+ivec2(i,j)*2+(j&1)).y); o=vec4(w>.012?1.:0.); }`;
 // Смытые деревья: каждое бревно помнит место и поворот. Пока дерево стоит, w = 0; упало: плывёт по течению, на мели лежит, в море постепенно тонет
-export const LOGS = 40; // 40 на 40
-const NEAR_H = `vec4 hb(vec2 p){ return bl(tH,(p/${W}+.5)*float(N)-.5); } vec4 cell(sampler2D t, vec2 p){ return rd(t,ivec2((p/${W}+.5)*float(N))); }`;
-const LOG = `out vec4 o; uniform sampler2D tTree,tLog,tH,tS,tDebris; uniform float uDt,uTime; ${NEAR_H}
+export const LOGS = 56; // 56 на 56
+// o = место, поворот, жизнь; oB = высота, скорость по высоте, скорость по земле. Скорость набирается постепенно, поэтому стволы не дёргаются
+const LOG = `layout(location=0) out vec4 o; layout(location=1) out vec4 oB; uniform sampler2D tTree,tLog,tLogB,tHa,tH,tS,tDebris; uniform float uDt,uTime,uMix; uniform vec4 uTs; vec4 hb(vec2 p){ vec2 q=(p/${W}+.5)*float(N)-.5; return mix(bl(tHa,q),bl(tH,q),uMix); } vec4 cell(sampler2D t, vec2 p){ return rd(t,ivec2((p/${W}+.5)*float(N))); }
 vec2 curl(vec2 p){ float t=uTime*.013; return vec2(cos(p.y*.021+t)+.6*cos(p.y*.047-p.x*.013+t*1.7),-cos(p.x*.018-t*1.3)-.6*sin(p.x*.043+p.y*.011-t))*.55; } // круговороты без схождений: плавающее не собирается в линию
-void main(){ ivec2 c=ivec2(gl_FragCoord.xy); vec4 T=texelFetch(tTree,c,0), S=texelFetch(tLog,c,0); o=S; if(T.z<=0.) return; vec2 r=fract(T.xy*.731);
-  if(S.w<.5){ vec2 uv=T.xy/${W}+.5; float g=cell(tG,T.xy).z; vec2 v=texture(tS,uv).xy; o=vec4(T.xy,length(v)>.05?atan(v.y,v.x):r.x*6.28,g>.55?1.:0.); return; }
-  vec4 h=hb(S.xy); vec2 v; float sea=smoothstep(-2.,-8.,h.y);
-  if(h.z<.30){ float m=cell(tG,S.xy).w; if(m<.15) return; vec2 g=texture(tDebris,S.xy/${W}+.5).xy; float gl=length(g); if(gl<.08) return; v=-g/gl*min(9.,3.+gl*8.)*smoothstep(.15,.5,m); } // едет вместе с оползнем
-  else { v=texture(tS,S.xy/${W}+.5).xy*(.75+.25*r.x); vec2 D=vec2(0.); for(int i=0;i<4;i++){ float a=float(i)*1.571+.6; D+=texture(tShore,(S.xy+vec2(cos(a),sin(a))*45.)/${W}+.5).yz*.25; } float want=r.y<.22?0.:-mix(9.,40.,fract(r.y*7.3+r.x)), away=r.y<.22?-.45:smoothstep(want-3.,want+5.,h.y)*1.6; // у каждого дерева своя глубина, куда его вынесет; часть прибивает к берегу
-    v=mix(v,curl(S.xy)+D*away,sea); if(r.y>=.22) v+=D*1.4*smoothstep(1.,-2.,h.y)*(1.-sea);
-    vec2 push=vec2(0.); int base=int(mod(floor(uTime*.9),4.))*400; for(int i=0;i<400;i++){ int k=(c.y*${LOGS}+c.x+base+i+1)%${LOGS * LOGS}; vec4 q=texelFetch(tLog,ivec2(k%${LOGS},k/${LOGS}),0); if(q.w<.5||q.w>2.6) continue; vec2 e=S.xy-q.xy; float l=length(e); if(l<16.&&l>.01) push+=e/l*(16.-l)*.35; } v+=clamp(push,-3.,3.); } // стволы расталкивают друг друга
-  vec2 side=vec2(cos(S.z),sin(S.z))*3., a=texture(tS,(S.xy+side)/${W}+.5).xy-texture(tS,(S.xy-side)/${W}+.5).xy; float w=dot(a,vec2(-side.y,side.x))/9.*(1.-sea); S.z+=clamp(w,-1.5,1.5)*uDt+sin(uTime*.05+r.x*6.28)*.10*uDt; // разное течение у концов разворачивает бревно
-  vec2 p=S.xy+v*uDt; vec4 k=hb(p); if(k.y<h.x+.1||h.z<.30) S.xy=clamp(p,vec2(-${HW}),vec2(${HW})); if(h.y<-7.) S.w=min(S.w+uDt/240.,3.); o=S; }`;
+void main(){ ivec2 c=ivec2(gl_FragCoord.xy); vec4 T=texelFetch(tTree,c,0), S=texelFetch(tLog,c,0), B=texelFetch(tLogB,c,0); o=S; oB=B; if(T.z<=0.) return; vec2 r=fract(T.xy*.731); vec4 h=hb(S.w<.5?T.xy:S.xy);
+  if(S.w<.5){ float g=cell(tG,T.xy).z; bool z=uTs.w>0.; o=vec4(T.xy,z?atan(uTs.y,uTs.x)+(r.x-.5)*1.2:r.x*6.28,g>.8?1.:0.); oB=vec4(h.y+.5,0.,z?uTs.xy*2.:vec2(0.)); return; }
+  vec2 want_=vec2(0.); float sea=smoothstep(-2.,-8.,h.y), deep=smoothstep(.15,.6,h.z), y=B.x, vy=B.y, dip=h.x-y; vec2 vel=B.zw; bool swim=h.z>.25&&dip>-.6; float grip=.8;
+  if(swim){ want_=texture(tS,S.xy/${W}+.5).xy*(.75+.2*r.x); vec2 D=vec2(0.); for(int i=0;i<4;i++){ float a=float(i)*1.571+.6; D+=texture(tShore,(S.xy+vec2(cos(a),sin(a))*45.)/${W}+.5).yz*.25; } float want=r.y<.22?0.:-mix(9.,40.,fract(r.y*7.3+r.x)), away=r.y<.22?-.45:smoothstep(want-3.,want+5.,h.y)*1.6; // у каждого дерева своя глубина, куда его вынесет; часть прибивает к берегу
+    want_=mix(want_,curl(S.xy)+D*away,sea); if(r.y>=.22) want_+=D*1.4*smoothstep(1.,-2.,h.y)*(1.-sea);
+    vec2 push=vec2(0.); int base=int(mod(floor(uTime*.9),8.))*392; for(int i=0;i<392;i++){ int k=(c.y*${LOGS}+c.x+base+i+1)%${LOGS * LOGS}; vec4 q=texelFetch(tLog,ivec2(k%${LOGS},k/${LOGS}),0); if(q.w<.5||q.w>2.6) continue; vec2 e=S.xy-q.xy; float l=length(e); if(l<16.&&l>.01) push+=e/l*(16.-l)*.35; } want_+=clamp(push,-3.,3.)*.6; } // стволы расталкивают друг друга
+  else { float m=cell(tG,S.xy).w; vec2 g=texture(tDebris,S.xy/${W}+.5).xy; float gl=length(g); grip=dip>-.6||y<h.y+.6?5.:.05; if(m>.15&&gl>.08){ want_=-g/gl*min(9.,3.+gl*8.)*smoothstep(.15,.5,m); grip=2.; } } // едет вместе с оползнем
+  vel+=(want_-vel)*(1.-exp(-uDt*grip)); float sp=length(vel); if(sp>13.) vel*=13./sp;
+  vec2 side=vec2(cos(S.z),sin(S.z))*3., a=texture(tS,(S.xy+side)/${W}+.5).xy-texture(tS,(S.xy-side)/${W}+.5).xy; float w=dot(a,vec2(-side.y,side.x))/9.*(1.-sea)*deep; S.z+=clamp(w,-.8,.8)*uDt+sin(uTime*.05+r.x*6.28)*.10*uDt*deep; // разное течение у концов разворачивает бревно
+  vec2 p=S.xy+vel*uDt; vec4 k=hb(p); if(k.y<y+1.2) S.xy=clamp(p,vec2(-${HW}),vec2(${HW})); else vel*=.3; h=hb(S.xy);
+  float surf=h.x-.05, floor_=h.y+.22; if(h.z>.25&&y<surf+.3){ float up=clamp((surf-y)*1.6,-2.5,2.2+1.6*r.x); vy+=(up-vy)*(1.-exp(-uDt*2.5)); } else vy=max(vy-9.8*uDt,-14.); // накрытое волной дерево уходит под воду и всплывает не сразу
+  y+=vy*uDt; if(h.z>.25&&y>surf&&vy>0.){ y=mix(y,surf,1.-exp(-uDt*6.)); vy*=.5; } if(y<floor_){ y+=(floor_-y)*(1.-exp(-uDt*10.)); vy=max(vy,0.); if(y<floor_-1.5) y=floor_-1.5; }
+  if(h.y<-7.) S.w=min(S.w+uDt/240.,3.); o=S; oB=vec4(y,vy,vel); }`;
+const NEAR_H = `vec4 hb(vec2 p){ return bl(tH,(p/${W}+.5)*float(N)-.5); } vec4 cell(sampler2D t, vec2 p){ return rd(t,ivec2((p/${W}+.5)*float(N))); }`;
 // Валуны: их катят мегаволна и оползни. o = место, высота земли, сколько прокатился
-export const ROCKS = 96; // до 96 на 96
+export const ROCKS = 128; // до 128 на 128
 const ROCK = `out vec4 o; uniform sampler2D tTree,tLog,tH,tS,tDebris; uniform float uDt,uFl; ${NEAR_H}
 void main(){ ivec2 c=ivec2(gl_FragCoord.xy); vec4 T=texelFetch(tTree,c,0), S=texelFetch(tLog,c,0); o=S; if(T.z<=0.) return; vec4 h=hb(S.xy), g=cell(tG,S.xy); vec2 v=vec2(0.), gr=texture(tDebris,S.xy/${W}+.5).xy; float gl=length(gr);
   if(uFl>0.&&h.z>.2){ vec2 f=texture(tS,S.xy/${W}+.5).xy; float sp=length(f)*sqrt(min(1.,h.z/T.z)), need=2.8+2.8*sqrt(T.z); if(sp>need) v=f/max(length(f),.01)*(sp-need)*.55; }
@@ -167,34 +176,35 @@ export class Sim {
     const rt = (w, h, { n = 1, half = false, types, fmt = T.RGBAFormat } = {}) => { const t = new T.WebGLRenderTarget(w, h, { count: n, type: half ? T.HalfFloatType : T.FloatType, format: fmt, depthBuffer: false, minFilter: half ? T.LinearFilter : T.NearestFilter, magFilter: half ? T.LinearFilter : T.NearestFilter }); types?.forEach((x, i) => { t.textures[i].type = x; }); return t; };
     const mixed = { n: 2, types: [T.FloatType, T.HalfFloatType] };
     this.q = [rt(N, N, { fmt: T.RGFormat }), rt(N, N, { fmt: T.RGFormat })]; this.av = [rt(N, N, mixed), rt(N, N, mixed)]; this.ag = [rt(N, N, mixed), rt(N, N, mixed)];
-    this.hh = [rt(N, N), rt(N, N)]; this.ss = [rt(N, N, { n: 3, half: true }), rt(N, N, { n: 3, half: true })]; this.light = rt(N / 2, N / 2, { half: true }); this.src = rt(1024, 1024, { half: true });
+    this.hh = [rt(N, N), rt(N, N)]; this.ss = [rt(N, N, { n: 3, half: true }), rt(N, N, { n: 3, half: true })]; this.light = rt(N / 2, N / 2, { half: true }); this.src = rt(N, N, { half: true });
     this.p = [rt(1, 1), rt(1, 1)]; this.probe = rt(8, 1); this.buf = new Float32Array(32); this.vals = new Float32Array(32); this.mk = () => rt(N, N, mixed);
     const w = N / 16; this.wetN = w; this.wetRT = new T.WebGLRenderTarget(w, w, { depthBuffer: false, minFilter: T.NearestFilter, magFilter: T.NearestFilter }); this.wetBuf = new Uint8Array(w * w * 4); this.wetMap = new Uint8Array(w * w).fill(1);
-    this.painted = !!saved?.soil; this.stir = 0; this.roll = 0; const sz = saved?.soil ? SOIL : 512, so = this.soil0 = new T.DataTexture(saved?.soil || island.soil, sz, sz, T.RGBAFormat, T.UnsignedByteType); so.minFilter = so.magFilter = T.LinearFilter; so.needsUpdate = true; const mkSoil = () => new T.WebGLRenderTarget(SOIL, SOIL, { depthBuffer: false, minFilter: T.LinearFilter, magFilter: T.LinearFilter }); this.mkSoil = mkSoil; this.so = [mkSoil(), mkSoil()];
+    this.painted = !!saved?.soil; this.stir = 0; this.roll = 0; const sz = Math.sqrt(island.soil.length / 4), so = this.soil0 = new T.DataTexture(island.soil, sz, sz, T.RGBAFormat, T.UnsignedByteType); so.minFilter = so.magFilter = T.LinearFilter; so.needsUpdate = true; const mkSoil = () => new T.WebGLRenderTarget(SOIL, SOIL, { type: T.HalfFloatType, depthBuffer: false, minFilter: T.LinearFilter, magFilter: T.LinearFilter }); this.mkSoil = mkSoil; this.so = [mkSoil(), mkSoil()];
     const S = island.shore, st = new T.DataTexture(S.data, S.n, S.n, T.RGBAFormat, T.HalfFloatType); st.minFilter = st.magFilter = T.LinearFilter; st.needsUpdate = true;
-    const v = (value) => ({ value }); this.u = { tSoil: v(so), tA: v(null), tQ: v(null), tV: v(null), tG: v(null), tP0: v(null), tP1: v(null), tH: v(null), tS: v(null), tShore: v(st), tSrc: v(this.src.texture), dt: v(this.DT), L: v(this.L), N: v(N), uTime: v(0), uWave: v(1), uTs: v(new T.Vector4()), uSpr: v(Array.from({ length: MAX_SPRINGS }, () => new T.Vector4())), uRain: v(0), uEro: v(1), uFl: v(0), uR: v(6), uAmt: v(0), uTool: v(0), uO: v(new T.Vector3()), uD: v(new T.Vector3()), uSurf: v(0), uNear: v(0), uPts: v(new T.Vector4()), uPt2: v(new T.Vector2()), uSun: v(new T.Vector3()), uCell: v(this.L * 2), uDt: v(0), tTree: v(null), tLog: v(null), uWind: v(new T.Vector4(1, 0, 1, 0)), tWind: v(null), tDebris: v(so), uMatl: v(new T.Vector4()), uStone: v(0) }; this.wind = rt(128, 128, { half: true }); this.u.tWind.value = this.wind.texture;
+    const v = (value) => ({ value }); this.u = { tSoil: v(so), tSoil0: v(so), uUnpack: v(0), tA: v(null), tQ: v(null), tV: v(null), tG: v(null), tP0: v(null), tP1: v(null), tH: v(null), tS: v(null), tShore: v(st), tSrc: v(this.src.texture), dt: v(this.DT), L: v(this.L), N: v(N), uTime: v(0), uWave: v(1), uTs: v(new T.Vector4()), uSpr: v(Array.from({ length: MAX_SPRINGS }, () => new T.Vector4())), uRain: v(0), uEro: v(1), uFl: v(0), uR: v(6), uAmt: v(0), uTool: v(0), uO: v(new T.Vector3()), uD: v(new T.Vector3()), uSurf: v(0), uNear: v(0), uPts: v(new T.Vector4()), uPt2: v(new T.Vector2()), uSun: v(new T.Vector3()), uCell: v(this.L * 2), uDt: v(0), tTree: v(null), tLog: v(null), tLogB: v(null), tHa: v(null), uMix: v(1), uWind: v(new T.Vector4(1, 0, 1, 0)), tWind: v(null), tDebris: v(so), uMatl: v(new T.Vector4()), uStone: v(0) }; this.wind = rt(256, 256, { half: true }); this.u.tWind.value = this.wind.texture;
     this.m = {}; for (const [k, f] of Object.entries({ FLUX, WATER, EROSION, BRUSH, PICK, PROBE, HEIGHTS, SURFACE, LIGHT, COPY, SRC, WETMAP, WIND, LOG, ROCK, COPY1, SOIL0, PAINT, STIR })) this.m[k] = this.P.mat(HEAD + f, this.u);
     const tex = (d) => { const t = new T.DataTexture(d, N, N, T.RGBAFormat, T.FloatType); t.needsUpdate = true; return t; }, zero = tex(new Float32Array(N * N * 4));
     this.A = tex(saved?.data || island.data); this.G = tex(saved?.veg || island.veg); this.Vt = zero; this.init = [this.A, this.G, zero]; this.shoreTex = st;
-    for (const t of [...this.q, ...this.p]) { renderer.setRenderTarget(t); renderer.setClearColor(0, 0); renderer.clear(true, false, false); } this.Q = this.q[0].texture; this.run('SOIL0', this.so[0]); this.useSoil(); this.setSprings(); this.show(); this.show();
+    for (const t of [...this.q, ...this.p]) { renderer.setRenderTarget(t); renderer.setClearColor(0, 0); renderer.clear(true, false, false); } this.Q = this.q[0].texture; if (saved?.soil) { const t = new T.DataTexture(saved.soil, SOIL, SOIL, T.RGBAFormat, T.UnsignedByteType); t.minFilter = t.magFilter = T.LinearFilter; t.needsUpdate = true; this.u.tDebris.value = t; this.u.uUnpack.value = PACK; this.run('SOIL0', this.so[0]); t.dispose(); } else { this.u.uUnpack.value = -1; this.run('SOIL0', this.so[0]); } this.u.uUnpack.value = 0; this.useSoil(); this.setSprings(); this.show(); this.show();
   }
   run(name, target) { const u = this.u; u.tA.value = this.A; u.tQ.value = this.Q; u.tV.value = this.Vt; u.tG.value = this.G; this.P.run(this.m[name], target); }
   other(pair, used) { return pair[0].textures.some((t) => used.includes(t)) ? pair[1] : pair[0]; }
   useSoil() { this.soil = this.so[0].texture; this.u.tSoil.value = this.soil; }
   soilPass(name) { this.run(name, this.so[1]); this.so.reverse(); this.useSoil(); }
   used() { return [this.A, this.G, this.Vt, this.Q]; }
-  setSprings() { this.u.uSpr.value.forEach((s, i) => { const p = this.springs[i]; p ? s.set(p.x, p.z, p.r, p.q) : s.set(0, 0, 1, 0); }); this.run('SRC', this.src); }
+  setSprings() { this.u.uSpr.value.forEach((s, i) => { const p = this.springs[i]; p ? s.set(p.x, p.z, Math.max(p.r, this.L * 1.4), p.q) : s.set(0, 0, 1, 0); }); this.run('SRC', this.src); }
   task(i) { // один шаг физики из трёх проходов
     const u = this.u; u.dt.value = this.DT; let t;
     if (i === 0) { this.time += this.DT; u.uTime.value = this.time; u.uWave.value = this.wave; u.uRain.value = this.rain; u.uEro.value = this.erosion; u.uFl.value = this.flood > 0 && this.tsu !== undefined && this.hitOn ? Math.min(1, this.flood / 60) : 0; if (this.tsu && this.tsu.pos > this.tsu.hit - 60) this.hitOn = true; if (this.tsu) { this.tsu.pos += TSU_SPEED * this.DT; this.tsuAt(this.tsu.pos, u.uTs.value); } t = this.other(this.q, this.used()); this.run('FLUX', t); this.Q = t.texture; }
     else if (i === 1) { t = this.other(this.av, this.used()); this.run('WATER', t); this.A = t.textures[0]; this.Vt = t.textures[1]; this.steps++; if (this.flood > 0) this.flood -= this.DT; }
-    else if (this.steps & 1) { u.dt.value = this.DT * 2; t = this.other(this.ag, this.used()); if (this.flood > 0 || this.rain > 4e-4) this.stir = Math.max(this.stir, 30); if (this.stir > 0) { this.stir -= this.DT * 2; this.roll = 3; this.soilPass('STIR'); } this.run('EROSION', t); this.A = t.textures[0]; this.G = t.textures[1]; } }
+    else if (this.steps & 1) { u.dt.value = this.DT * 2; t = this.other(this.ag, this.used()); if (this.flood > 0 || this.rain > 4e-4) this.stir = Math.max(this.stir, 30); if (this.stir > 0) { this.stir -= this.DT * 2; this.roll = 3; this.soilPass('STIR'); if (this.flood > 0) this.painted = true; } this.Gp = this.G; this.gT = 0; this.run('EROSION', t); this.A = t.textures[0]; this.G = t.textures[1]; } }
   mark() { const w = this.tsu; if (w) { w.a = w.b; w.b = w.pos; } }
   show() { this.mark(); this.hh.reverse(); this.ss.reverse(); this.run('HEIGHTS', this.hh[1]); this.surf(); }
   surf() { this.u.tH.value = this.hh[1].texture; this.run('SURFACE', this.ss[1]); }
   step(n = 1) { for (let k = 0; k < n; k++) { this.task(0); this.task(1); this.task(2); } }
   // Вызывается каждый кадр: распределяет работу равномерно
   advance(time) {
+    this.gT = (this.gT || 0) + time;
     this.acc += Math.min(time / this.DT, 6); let whole = Math.floor(this.acc); const fast = whole >= 1 && time > this.DT;
     if (fast) { if (this.phase) { for (let i = this.phase; i < 3; i++) this.task(i); this.phase = 0; whole--; } this.step(Math.max(0, whole)); this.acc -= Math.floor(this.acc); this.mark(); this.hh.reverse(); this.ss.reverse(); this.run('HEIGHTS', this.hh[1]); this.surf(); this.mix = 1; return; }
     const P = 5; let want = Math.min(P, Math.floor(this.acc * P) + 1);
@@ -208,16 +218,16 @@ export class Sim {
   pick(o, d, surf) { const u = this.u; u.uO.value.copy(o); u.uD.value.copy(d); u.uSurf.value = surf ? 1 : 0; this.p.reverse(); this.run('PICK', this.p[1]); }
   // soil: чем насыпаем, [глина, песок, галька] и stone для камня
   brush(tool, radius, amt, fresh, soil) {
-    const u = this.u; u.tP0.value = (fresh ? this.p[1] : this.p[0]).texture; u.tP1.value = this.p[1].texture; u.uTool.value = tool; u.uR.value = Math.max(radius, this.L * 1.6); u.uAmt.value = amt; u.uStone.value = soil?.stone ? 1 : 0; if (tool < 3) this.stir = 45; if (tool === 2 && soil) { u.uMatl.value.set(...soil.mix, 0); this.soilPass('PAINT'); this.painted = true; }
+    const u = this.u; u.tP0.value = (fresh ? this.p[1] : this.p[0]).texture; u.tP1.value = this.p[1].texture; u.uTool.value = tool; u.uR.value = Math.max(radius, this.L * 1.35); u.uAmt.value = amt; u.uStone.value = soil?.stone ? 1 : 0; if (tool < 3) { this.stir = 45; if (soil) u.uMatl.value.set(...soil.mix, 0); this.soilPass('PAINT'); this.painted = true; }
     const t = this.other(this.ag, this.used()); this.run('BRUSH', t); this.A = t.textures[0]; this.G = t.textures[1]; this.edited = this.changed = true; this.lightDirty = 2;
     // копание видно сразу, в том числе в кадре, который уже готовится
     u.uNear.value = u.uR.value + this.L * 3; const a = [[this.hh[0], this.ss[0]], [this.hh[1], this.ss[1]]]; if (this.phase > 3) a.push([this.spare, this.phase > 4 ? this.nextS : null]);
     for (const [h, s] of a) { this.run('HEIGHTS', h); if (s) { u.tH.value = h.texture; this.run('SURFACE', s); } } u.uNear.value = 0;
   }
-  // Брёвна: берём до 1600 деревьев, раскиданных по всему острову
+  // Брёвна: берём до 3136 деревьев, раскиданных по всему острову
   plant(trees) {
     const n = LOGS * LOGS, d = new Float32Array(n * 4), k = Math.max(1, trees.length / n); for (let i = 0; i < n && i * k < trees.length; i++) { const t = trees[Math.floor(i * k)]; d.set([t.x, t.z, t.s, t.kind === 'palm' ? 1 : 0], i * 4); }
-    const t = this.trees = new T.DataTexture(d, LOGS, LOGS, T.RGBAFormat, T.FloatType); t.needsUpdate = true; this.u.tTree.value = t; const mk = () => new T.WebGLRenderTarget(LOGS, LOGS, { type: T.FloatType, depthBuffer: false, minFilter: T.NearestFilter, magFilter: T.NearestFilter }); this.logs = [mk(), mk()]; for (const x of this.logs) { this.r.setRenderTarget(x); this.r.setClearColor(0, 0); this.r.clear(true, false, false); }
+    const t = this.trees = new T.DataTexture(d, LOGS, LOGS, T.RGBAFormat, T.FloatType); t.needsUpdate = true; this.u.tTree.value = t; const mk = () => new T.WebGLRenderTarget(LOGS, LOGS, { count: 2, type: T.FloatType, depthBuffer: false, minFilter: T.NearestFilter, magFilter: T.NearestFilter }); this.logs = [mk(), mk()]; for (const x of this.logs) { this.r.setRenderTarget(x); this.r.setClearColor(0, 0); this.r.clear(true, false, false); }
   }
   // Валуны: место каждого считает видеокарта, список для рисования обновляется по её ответу
   boulders(rocks, moved) {
@@ -228,7 +238,7 @@ export class Sim {
     if (this.rk && this.roll > 0) { this.roll -= dt; const u = this.u; this.rk.reverse(); u.uDt.value = Math.min(dt, 0.25); u.tTree.value = this.rockT; u.tLog.value = this.rk[1].texture; u.tH.value = this.hh[1].texture; u.tS.value = this.ss[1].textures[2]; u.tDebris.value = this.ss[1].textures[0]; this.run('ROCK', this.rk[0]); u.tTree.value = this.trees;
       if (!this.rbusy && (this.rn = (this.rn || 0) + 1) % 3 === 0) { this.rbusy = true; const s0 = this.rkGen; this.r.readRenderTargetPixelsAsync(this.rk[0], 0, 0, ROCKS, ROCKS, this.rockBuf).then(() => { this.rbusy = false; if (s0 === this.rkGen) { this.rockPos = this.rockBuf.slice(); this.rockNew = true; } }, () => { this.rbusy = false; }); } }
     const f = this.rockNew; this.rockNew = false; return f; }
-  drift(dt) { if (!this.logs) return; const u = this.u; this.logs.reverse(); u.uDt.value = Math.min(dt, 0.25); u.tLog.value = this.logs[1].texture; u.tH.value = this.hh[1].texture; u.tS.value = this.ss[1].textures[2]; u.tDebris.value = this.ss[1].textures[0]; this.run('LOG', this.logs[0]); }
+  drift(dt) { if (!this.logs) return; const u = this.u; this.logs.reverse(); u.uDt.value = Math.min(dt, 0.25); u.tLog.value = this.logs[1].textures[0]; u.tLogB.value = this.logs[1].textures[1]; u.tHa.value = this.hh[0].texture; u.uMix.value = this.mix; u.tH.value = this.hh[1].texture; u.tS.value = this.ss[1].textures[2]; u.tDebris.value = this.ss[1].textures[0]; this.run('LOG', this.logs[0]); }
   // Углубление под новый родник: вода собирается в чаше и вытекает ручьём
   dent() { this.brush(1, 5.5, 1.5, true); }
   // Снимок перед каждым мазком, чтобы его можно было отменить
@@ -237,9 +247,9 @@ export class Sim {
     const t = this.undo.pop(); if (!t) return false; const d = this.other(this.ag, this.used()); [this.A, this.G] = t.rt.textures; this.run('COPY', d); [this.A, this.G] = d.textures; this.u.tDebris.value = t.soil.texture; this.run('SOIL0', this.so[1]); this.so.reverse(); this.useSoil(); this.painted = t.painted; t.soil.dispose(); if (this.rk) { this.rkGen = (this.rkGen || 0) + 1; const s = new Float32Array(ROCKS * ROCKS * 4); if (t.rocks) s.set(t.rocks); else { const d = this.rockT.image.data; for (let i = 0; i < this.nRocks; i++) s.set([d[i * 4], d[i * 4 + 1], -999, 0], i * 4); } this.setRocks(s); this.rockPos = s; this.rockNew = true; } this.stir = this.roll = 0; this.springs = t.springs; this.setSprings(); t.rt.dispose(); this.tsu = null; this.flood = 0; this.u.uTs.value.w = 0; for (const x of this.logs || []) { this.r.setRenderTarget(x); this.r.setClearColor(0, 0); this.r.clear(true, false, false); } this.show(); this.show(); this.lightDirty = 2; this.edited = this.changed = true; return true; }
   async save() {
     const N = this.N, find = (t) => { for (const p of [...this.av, ...this.ag]) { const i = p.textures.indexOf(t); if (i >= 0) return [p, i]; } }, a = find(this.A), g = find(this.G); if (!a) return null;
-    const data = new Float32Array(N * N * 4), half = g && new Uint16Array(N * N * 4), read = (t, buf) => this.r.readRenderTargetPixelsAsync(t[0], 0, 0, N, N, buf, undefined, t[1]); const soil = this.painted ? new Uint8Array(SOIL * SOIL * 4) : null; await Promise.all([read(a, data), g && read(g, half), soil && this.r.readRenderTargetPixelsAsync(this.so[0], 0, 0, SOIL, SOIL, soil)]); if (this.r.getContext().isContextLost()) return null; // видеокарта сбросилась: в буфере мусор
+    const data = new Float32Array(N * N * 4), half = g && new Uint16Array(N * N * 4), read = (t, buf) => this.r.readRenderTargetPixelsAsync(t[0], 0, 0, N, N, buf, undefined, t[1]); const soil = this.painted ? new Uint16Array(SOIL * SOIL * 4) : null; await Promise.all([read(a, data), g && read(g, half), soil && this.r.readRenderTargetPixelsAsync(this.so[0], 0, 0, SOIL, SOIL, soil)]); if (this.r.getContext().isContextLost()) return null; // видеокарта сбросилась: в буфере мусор
     const cover = new Uint8Array(N * N * 2), un = (h) => { const e = h >> 10; return 255 * Math.min(1, e ? (1 + (h & 1023) / 1024) * 2 ** (e - 15) : 0); }, G = this.init[1].image.data; // cover: трава и поваленные деревья
-    for (let i = 0; i < N * N; i++) { cover[i * 2] = half ? un(half[i * 4]) : G[i * 4] * 255; cover[i * 2 + 1] = half ? un(half[i * 4 + 2]) : G[i * 4 + 2] * 255; } return { N, world: WORLD, data, cover, springs: this.springs.map((x) => ({ ...x })), ...(soil && { soil }), ...(this.rockPos && { rocks: this.rockPos.slice(0, this.nRocks * 4) }) };
+    for (let i = 0; i < N * N; i++) { cover[i * 2] = half ? un(half[i * 4]) : G[i * 4] * 255; cover[i * 2 + 1] = half ? un(half[i * 4 + 2]) : G[i * 4 + 2] * 255; } return { N, world: WORLD, data, cover, springs: this.springs.map((x) => ({ ...x })), ...(soil && { soil: Uint8Array.from(soil, (h, i) => { const e = h >> 10, f = e ? (1 + (h & 1023) / 1024) * 2 ** (e - 15) : 0; return Math.min(255, (i & 3) === 3 ? Math.sqrt(f / PACK) * 255 + 0.5 : f * 255 + 0.5); }), layer: 1 }), ...(this.rockPos && { rocks: this.rockPos.slice(0, this.nRocks * 4) }) };
   }
   // Асинхронное чтение: не тормозит кадр, ответ приходит через 1-2 кадра
   readProbe(px, pz, cx, cz, tx, tz) {
@@ -251,8 +261,8 @@ export class Sim {
   relight(sun) { this.u.tS.value = this.ss[1].textures[1]; this.u.uSun.value.copy(sun); this.run('LIGHT', this.light); }
   blow(wind) { this.u.tS.value = this.ss[1].textures[1]; this.u.uWind.value.copy(wind); this.run('WIND', this.wind); }
   // dx, dz: куда идёт волна; from: где по этой прямой она рождается; hit: где берег
-  tsunami(dx, dz, from, hit, height) { this.hitOn = false; this.floodH = height / 24; this.tsu = { dx, dz, from, hit, height, pos: from, a: from, b: from }; this.flood = height > 30 ? 300 : 210; this.edited = this.changed = true; }
-  tsuAt(pos, out) { const w = this.tsu; if (!w) return out.set(1, 0, 0, 0); const s = (a, b, x) => { x = Math.min(1, Math.max(0, (x - a) / (b - a))); return x * x * (3 - 2 * x); }; return out.set(w.dx, w.dz, pos, w.height * s(w.from, w.from + 90, pos) * (1 - s(2500, 3400, pos))); }
-  tsuShown(out) { const w = this.tsu; this.tsuAt(w ? w.a + (w.b - w.a) * this.mix : 0, out); if (w && w.pos > 3450) { this.tsu = null; this.u.uTs.value.w = 0; } return out; }
+  tsunami(dx, dz, from, hit, height) { this.hitOn = false; this.floodH = height / 24; this.tsu = { dx, dz, from, hit, height, pos: from, a: from, b: from }; this.flood = height > 30 ? 420 : 320; this.edited = this.changed = true; }
+  tsuAt(pos, out) { const w = this.tsu; if (!w) return out.set(1, 0, 0, 0); const s = (a, b, x) => { x = Math.min(1, Math.max(0, (x - a) / (b - a))); return x * x * (3 - 2 * x); }; return out.set(w.dx, w.dz, pos, w.height * s(w.from, w.from + 90, pos) * (1 - s(4000, 5200, pos))); }
+  tsuShown(out) { const w = this.tsu; this.tsuAt(w ? w.a + (w.b - w.a) * this.mix : 0, out); if (w && w.pos > 5250) { this.tsu = null; this.u.uTs.value.w = 0; } return out; }
   dispose() { for (const t of [...this.undo.flatMap((x) => [x.rt, x.soil]), ...this.so, this.soil0, ...(this.rk || []), this.rockT, ...this.q, ...this.av, ...this.ag, ...this.p, ...this.hh, ...this.ss, this.spare, this.nextS, this.light, this.wind, this.src, this.probe, this.wetRT, this.shoreTex, this.trees, ...(this.logs || []), ...this.init]) t?.dispose(); for (const k in this.m) this.m[k].dispose(); }
 }

@@ -1,6 +1,6 @@
 // Генерация острова на процессоре: рельеф, русла рек, слой почвы, деревья.
-export const WORLD = 2688;      // размер мира, м
-export const WORLD_OLD = 1792;  // прежний мир: старые острова лежат посреди нового моря
+export const WORLD = 5376;      // размер мира, м
+export const WORLD_OLD = 1792, WORLD_MID = 2688;  // прежние миры (ver 1-2 и ver 3): старые острова лежат посреди нового моря
 export const SEA_DEPTH = 46;    // глубина моря у края, м
 
 export function rng(seed) {
@@ -16,11 +16,11 @@ const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
 const smooth = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
 
 function makeNoise(rand) {
-  const p = new Uint8Array(512), g = new Float32Array(512);
+  const p = new Uint8Array(512), g = new Float32Array(512), gc = new Float64Array(512), gs = new Float64Array(512);
   const base = Array.from({ length: 256 }, (_, i) => i);
   for (let i = 255; i > 0; i--) { const j = (rand() * (i + 1)) | 0; [base[i], base[j]] = [base[j], base[i]]; }
-  for (let i = 0; i < 512; i++) { p[i] = base[i & 255]; g[i] = (p[i] / 256) * Math.PI * 2; }
-  const grad = (h, x, y) => Math.cos(g[h]) * x + Math.sin(g[h]) * y;
+  for (let i = 0; i < 512; i++) { p[i] = base[i & 255]; g[i] = (p[i] / 256) * Math.PI * 2; gc[i] = Math.cos(g[i]); gs[i] = Math.sin(g[i]); }
+  const grad = (h, x, y) => gc[h] * x + gs[h] * y;
   const n = (x, y) => {
     const xi = Math.floor(x), yi = Math.floor(y), fx = x - xi, fy = y - yi, X = xi & 255, Y = yi & 255;
     const u = fx * fx * fx * (fx * (fx * 6 - 15) + 10), v = fy * fy * fy * (fy * (fy * 6 - 15) + 10);
@@ -96,12 +96,12 @@ function floodParents(h, n) {
 
 const F32 = new Float32Array(1), U32 = new Uint32Array(F32.buffer);
 const toHalf = (v) => { F32[0] = v; const x = U32[0], s = (x >> 16) & 0x8000, e = ((x >> 23) & 255) - 112; return e <= 0 ? s : e > 30 ? s | 0x7bff : s | (e << 10) | ((x >> 13) & 1023); };
-// Виды грунта, карта 512 на 512: r глина, g песок, b галька, a порода (0 мягкий слоистый известняк, 1 твёрдый базальт)
+// Виды грунта, карта 512 на 512 (в большом мире 1024): r глина, g песок, b галька, a порода (0 мягкий слоистый известняк, 1 твёрдый базальт)
 export function soils(B, chan, N, seed, WORLD) {
-  const n = 512, { fbm } = makeNoise(rng(seed ^ 0x3c6e)), out = new Uint8Array(n * n * 4), l = WORLD / N;
+  const n = WORLD > 4000 ? 1024 : 512, { fbm } = makeNoise(rng(seed ^ 0x3c6e)), out = new Uint8Array(n * n * 4), l = WORLD / N;
   for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
     const x = (i + 0.5) / n * WORLD, z = (j + 0.5) / n * WORLD, I = clamp(i * N / n | 0, 1, N - 2), J = clamp(j * N / n | 0, 1, N - 2), k = J * N + I, b = B[k], sl = Math.hypot(B[k + 1] - B[k - 1], B[k + N] - B[k - N]) / (2 * l), c = chan ? chan[k] : 9;
-    const rock = smooth(-0.10, 0.10, fbm(x * 0.0031 + 5, z * 0.0031, 3)), sand = clamp(smooth(4.5, 2.2, b) + smooth(0.10, 0.26, fbm(x * 0.0058 + 40, z * 0.0058, 3)) * smooth(26, 12, b) * smooth(0.5, 0.25, sl), 0, 1);
+    const rf = fbm(x * 0.0031 + 5, z * 0.0031, 3), rock = WORLD > 4000 ? clamp(0.5 + rf * 1.7, 0, 1) : smooth(-0.10, 0.10, rf), sand = clamp(smooth(4.5, 2.2, b) + smooth(0.10, 0.26, fbm(x * 0.0058 + 40, z * 0.0058, 3)) * smooth(26, 12, b) * smooth(0.5, 0.25, sl), 0, 1);
     const gravel = clamp(smooth(2.6, 1.2, c) * smooth(2, 6, b) * 0.9 + smooth(0.12, 0.3, fbm(x * 0.008 + 80, z * 0.008, 3)) * smooth(0.25, 0.5, sl), 0, 1) * (1 - sand * 0.7), clay = smooth(0.02, 0.20, fbm(x * 0.0047 + 20, z * 0.0047, 3)) * (1 - sand) * (1 - gravel) * smooth(95, 60, b);
     const t = (j * n + i) * 4; out[t] = clay * 255; out[t + 1] = sand * 255; out[t + 2] = gravel * 255; out[t + 3] = rock * 255;
   }
@@ -109,7 +109,7 @@ export function soils(B, chan, N, seed, WORLD) {
 }
 // Время хода волны до ближайшего берега и направление от берега: по ним прибой идёт к суше со всех сторон
 function shoreField(h, M, noise, WORLD) {
-  const n = WORLD > 2000 ? 384 : 256, cell = WORLD / n, T = new Float32Array(n * n).fill(1e9), D = new Float32Array(n * n), heap = [];
+  const n = WORLD > 4000 ? 640 : WORLD > 2000 ? 384 : 256, cell = WORLD / n, T = new Float32Array(n * n).fill(1e9), D = new Float32Array(n * n), heap = [];
   const push = (c) => { let i = heap.length; heap.push(c); while (i) { const p = (i - 1) >> 1; if (T[heap[p]] <= T[c]) break; heap[i] = heap[p]; i = p; } heap[i] = c; };
   const pop = () => { const top = heap[0], c = heap.pop(), m = heap.length; if (!m) return top; let i = 0; for (;;) { let k = 2 * i + 1; if (k >= m) break; if (k + 1 < m && T[heap[k + 1]] < T[heap[k]]) k++; if (T[heap[k]] >= T[c]) break; heap[i] = heap[k]; i = k; } heap[i] = c; return top; };
   for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) { const c = j * n + i; D[c] = -sampleGrid(h, M, (i + 0.5) * M / n - 0.5, (j + 0.5) * M / n - 0.5); if (D[c] < 0.5) { T[c] = 0; push(c); } }
@@ -121,8 +121,8 @@ function shoreField(h, M, noise, WORLD) {
 }
 
 // ver 1: прежний остров, нужен старым сохранениям. ver 2: озеро в кратере, обрывы, пляжи, пороги на реках
-// ver 3: большой мир с двумя островами
-export function generateIsland(N, seed, ver = 3) { return ver > 2 ? build(N, seed, ver, WORLD) : widen(build(N, seed, ver, WORLD_OLD), N); }
+// ver 4: архипелаг из четырёх крупных островов; ver 3: два острова в мире 2688 м; ver 1 и 2: один остров
+export function generateIsland(N, seed, ver = 4) { if (ver > 3) return build(N, seed, ver, WORLD); const from = ver > 2 ? WORLD_MID : WORLD_OLD; return widen(build(N, seed, ver, from), N, from); }
 // Клетка прежней сетки для клетки новой (null: там уже открытое море)
 export const spread = (N, M, from) => { const k = WORLD / from; return (i) => { const x = ((i + 0.5) / N - 0.5) * k + 0.5; return x < 0 || x > 1 ? null : Math.min(M - 1.001, Math.max(0, x * M - 0.5)); }; };
 export function stretch(src, C, M, N, from, empty) { // двумерная карта из C каналов: M клеток прежнего мира в N клеток нынешнего
@@ -130,26 +130,35 @@ export function stretch(src, C, M, N, from, empty) { // двумерная ка�
   for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) { const t = (j * N + i) * C, x = X[i], y = X[j]; if (x === null || y === null) { for (let c = 0; c < C; c++) o[t + c] = empty[c]; continue; } const a = x | 0, b = y | 0, u = x - a, v = y - b, k = (b * M + a) * C, d = M * C; for (let c = 0; c < C; c++) o[t + c] = (src[k + c] * (1 - u) + src[k + C + c] * u) * (1 - v) + (src[k + d + c] * (1 - u) + src[k + d + C + c] * u) * v; }
   return o;
 }
-function widen(o, N) {
-  const sea = [-SEA_DEPTH, SEA_DEPTH, 0, 0], B = new Float32Array(N * N), M = 672, h = new Float32Array(M * M), { n: noise } = makeNoise(rng(99)); o.data = stretch(o.data, 4, N, N, WORLD_OLD, sea); o.veg = stretch(o.veg, 4, N, N, WORLD_OLD, [0, 0, 0, 0]); for (let k = 0; k < N * N; k++) B[k] = o.data[k * 4];
+function widen(o, N, from) {
+  const sea = [-SEA_DEPTH, SEA_DEPTH, 0, 0], B = new Float32Array(N * N), M = 672, h = new Float32Array(M * M), { n: noise } = makeNoise(rng(99)); o.data = stretch(o.data, 4, N, N, from, sea); o.veg = stretch(o.veg, 4, N, N, from, [0, 0, 0, 0]); for (let k = 0; k < N * N; k++) B[k] = o.data[k * 4];
   for (let j = 0; j < M; j++) for (let i = 0; i < M; i++) h[j * M + i] = sampleGrid(B, N, (i + 0.5) * N / M - 0.5, (j + 0.5) * N / M - 0.5);
-  o.shore = shoreField(h, M, noise, WORLD); o.soil = Uint8Array.from(stretch(o.soil, 4, 512, 512, WORLD_OLD, [0, 255, 0, 128])); return o;
+  o.shore = shoreField(h, M, noise, WORLD); o.soil = Uint8Array.from(stretch(o.soil, 4, 512, 1024, from, [0, 255, 0, 128])); return o;
 }
 function build(N, seed, ver, WORLD) {
   const rand = rng(seed), { fbm, ridge, n: noise } = makeNoise(rand);
-  const V3 = ver > 2, M = V3 ? 672 : 448, cell = WORLD / M, h = new Float32Array(M * M), H = WORLD / 2;
+  const V3 = ver > 2, V4 = ver > 3, M = V4 ? 1024 : V3 ? 672 : 448, cell = WORLD / M, h = new Float32Array(M * M), H = WORLD / 2;
   // главный массив, два соседних хребта и россыпь островков
   const ma = rand() * 6.28, C = [[Math.cos(ma) * 110, Math.sin(ma) * 110, 190, 1], [Math.cos(ma + 2.3) * 270, Math.sin(ma + 2.3) * 270, 120, 0.62], [Math.cos(ma + 4.2) * 290, Math.sin(ma + 4.2) * 290, 105, 0.5]];
   // большой мир: главный остров сдвинут в одну сторону, напротив через пролив стоит второй
-  const mx = V3 ? -Math.cos(ma + 0.6) * 225 : 0, mz = V3 ? -Math.sin(ma + 0.6) * 225 : 0, S2 = [Math.cos(ma + 0.6) * 760, Math.sin(ma + 0.6) * 760, 285 + rand() * 45];
-  if (V3) { for (const c of C) { c[0] = c[0] * 1.35 + mx; c[1] = c[1] * 1.35 + mz; } C[0][2] = 215; C[1][2] = 135; C[2][2] = 130; C.push([Math.cos(ma + 3.3) * 430 + mx, Math.sin(ma + 3.3) * 430 + mz, 95, 0.55], [Math.cos(ma + 1.2) * 330 + mx, Math.sin(ma + 1.2) * 330 + mz, 90, 0.42], [S2[0] + 30, S2[1] - 40, 115, 0.8]); }
-  const isles = Array.from({ length: V3 ? 15 : 7 }, () => { const q = rand() * 6.283, d = (V3 ? 790 : 560) + rand() * (V3 ? 290 : 150); return [Math.cos(q) * d, Math.sin(q) * d, 26 + rand() * 44]; });
-  const V2 = ver > 1, K = C[1], crater = { x: K[0], z: K[1], r: 44 + (seed % 7) * 2.5, d: 1e9, k: 0, bowl: [] };
+  const off = V4 ? 640 : 225, mx = V3 ? -Math.cos(ma + 0.6) * off : 0, mz = V3 ? -Math.sin(ma + 0.6) * off : 0, S2 = [Math.cos(ma + 0.6) * 760, Math.sin(ma + 0.6) * 760, 285 + rand() * 45];
+  const lands = []; // крупные острова архипелага: место, радиус, высота
+  if (V4) {
+    const D = ma + 0.6, put = (a, d, R, k) => { const x = Math.cos(D + a) * d, z = Math.sin(D + a) * d; lands.push([x, z, R, k]); return [x, z]; }, side = rand() < 0.5 ? 1 : -1;
+    const [ax, az] = put(0, 1480, 640 + rand() * 60, 0.62), [bx, bz] = put(1.45 * side, 1650, 430 + rand() * 60, 0.5), [cx, cz] = put(-1.5 * side, 1740, 300 + rand() * 50, 0.42);
+    C.length = 0; C.push([mx, mz, 260, 1.3], [mx + Math.cos(ma + 2.3) * 560, mz + Math.sin(ma + 2.3) * 560, 165, 0.7]); for (let i = 0; i < 7; i++) { const a = ma + 3.1 + i * 0.75 + rand() * 0.4, d = 380 + rand() * 480; C.push([mx + Math.cos(a) * d, mz + Math.sin(a) * d, 90 + rand() * 90, 0.35 + rand() * 0.5]); }
+    C.push([ax + 60, az - 80, 190, 1.05], [ax - 260, az + 190, 110, 0.6], [bx, bz, 140, 0.95], [cx + 30, cz, 95, 0.9]);
+  } else if (V3) { for (const c of C) { c[0] = c[0] * 1.35 + mx; c[1] = c[1] * 1.35 + mz; } C[0][2] = 215; C[1][2] = 135; C[2][2] = 130; C.push([Math.cos(ma + 3.3) * 430 + mx, Math.sin(ma + 3.3) * 430 + mz, 95, 0.55], [Math.cos(ma + 1.2) * 330 + mx, Math.sin(ma + 1.2) * 330 + mz, 90, 0.42], [S2[0] + 30, S2[1] - 40, 115, 0.8]); }
+  const isles = Array.from({ length: V4 ? 44 : V3 ? 15 : 7 }, () => { const q = rand() * 6.283, d = V4 ? 700 + Math.sqrt(rand()) * 1480 : (V3 ? 790 : 560) + rand() * (V3 ? 290 : 150); return [Math.cos(q) * d, Math.sin(q) * d, 26 + rand() * (V4 ? 62 : 44)]; });
+  const V2 = ver > 1, K = C[1], crater = { x: K[0], z: K[1], r: V4 ? 74 + (seed % 7) * 4 : 44 + (seed % 7) * 2.5, d: 1e9, k: 0, bowl: [] };
   for (let j = 0; j < M; j++) for (let i = 0; i < M; i++) {
     const x = (i + 0.5) * cell - H, z = (j + 0.5) * cell - H;
     const wx = x + 120 * fbm(x * 0.0026 + 3, z * 0.0026, 4), wz = z + 120 * fbm(x * 0.0026, z * 0.0026 + 8, 4);
     let e = 1 - (Math.hypot(wx - mx, (wz - mz) * 1.08) / (V3 ? 735 : 545)) * (1 + (V3 ? 0.70 : 0.62) * fbm(wx * (V3 ? 0.0030 : 0.0036) + 40, wz * (V3 ? 0.0030 : 0.0036), 5));
-    if (V3) { const e2 = 1 - Math.hypot(wx - S2[0], wz - S2[1]) / S2[2] * (1 + 0.6 * fbm(wx * 0.005 + 140, wz * 0.005, 5)); e = Math.max(e, e2 > 0 ? e2 * 0.6 : e2 * 0.5); }
+    if (V4) {
+      e = 1.35 * (1 - Math.hypot(wx - mx, (wz - mz) * 1.08) / 1180 * (1 + 0.72 * fbm(wx * 0.0021 + 40, wz * 0.0021, 6)));
+      for (const q of lands) { const d = Math.hypot(wx - q[0], wz - q[1]) / q[2]; if (d > 2.2) continue; const e2 = 1 - d * (1 + 0.65 * fbm(wx * 0.0040 + q[2], wz * 0.0040, 5)); e = Math.max(e, e2 > 0 ? e2 * q[3] : e2 * 0.6); }
+    } else if (V3) { const e2 = 1 - Math.hypot(wx - S2[0], wz - S2[1]) / S2[2] * (1 + 0.6 * fbm(wx * 0.005 + 140, wz * 0.005, 5)); e = Math.max(e, e2 > 0 ? e2 * 0.6 : e2 * 0.5); }
     let y;
     if (e < 0) y = -SEA_DEPTH * smooth(0, 0.62, -e) - 9 * Math.min(-e, 0.08) / 0.08 * 0.35;
     else {
@@ -162,28 +171,28 @@ function build(N, seed, ver, WORLD) {
         const d = Math.hypot(wx - crater.x, wz - crater.z) / crater.r; if (d < crater.d) { crater.d = d; crater.k = j * M + i; } if (d < 2.4) { const rim = 46 + 9 * fbm(x * 0.013, z * 0.013 + 20, 3), bowl = d < 1 ? rim - 15 * (1 - d * d) : rim - 7 * (d - 1); y += (bowl - y) * (1 - smooth(1.1, 2.4, d)); if (d < 1.15) crater.bowl.push([j * M + i, bowl]); }
       }
     }
-    for (const q of isles) { const r = Math.hypot(wx - q[0], wz - q[1]) / q[2]; if (r < 2.6) { const p = (1 - r * (0.9 + 0.5 * fbm(x * 0.02, z * 0.02 + 30, 3))) * q[2] * 0.42; const v = p > 0 ? p * (0.5 + 0.9 * ridge(x * 0.012, z * 0.012 + 4, 4)) : p * 0.8; y = Math.max(y, v); } }
+    for (const q of isles) { const ix = wx - q[0]; if (ix > 260 || ix < -260) continue; const r = Math.hypot(ix, wz - q[1]) / q[2]; if (r < 2.6) { const p = (1 - r * (0.9 + 0.5 * fbm(x * 0.02, z * 0.02 + 30, 3))) * q[2] * 0.42; const v = p > 0 ? p * (0.5 + 0.9 * ridge(x * 0.012, z * 0.012 + 4, 4)) : p * 0.8; y = Math.max(y, v); } }
     const edge = Math.max(Math.abs(x), Math.abs(z)) / H, k = smooth(0.84, 0.95, edge);
     h[j * M + i] = y * (1 - k) - SEA_DEPTH * k;
   }
-  droplets(h, M, V3 ? 330000 : V2 ? 170000 : 130000, rand); for (const [k, y] of crater.bowl) h[k] = Math.min(h[k], y); // промытые наносы не должны засыпать озеро
+  droplets(h, M, V4 ? 720000 : V3 ? 330000 : V2 ? 170000 : 130000, rand); for (const [k, y] of crater.bowl) h[k] = Math.min(h[k], y); // промытые наносы не должны засыпать озеро
 
   // Реки: истоки в горах, путь до моря
   const [par, level] = floodParents(h, M), rivers = [];
   const cand = [];
-  for (let t = 0; t < (V3 ? 30000 : 14000); t++) {
-    const c = (rand() * M * M) | 0; if (h[c] < 24 || h[c] > 120) continue;
+  for (let t = 0; t < (V4 ? 60000 : V3 ? 30000 : 14000); t++) {
+    const c = (rand() * M * M) | 0; if (h[c] < 24 || h[c] > (V4 ? 170 : 120)) continue;
     let k = c, len = 0; while (par[k] >= 0 && h[k] > -1) { k = par[k]; len++; }
     cand.push({ c, len, end: k });
   }
   cand.sort((a, b) => b.len - a.len);
   if (V2) { let c = -1, best = 1e9; for (let j = 0; j < M; j++) for (let i = 0; i < M; i++) { const k = j * M + i, d = Math.hypot(i - crater.k % M, j - (crater.k / M | 0)) * cell; if (d < crater.r * 0.8 && level[k] - h[k] > 2.5 && h[k] < best) { best = h[k]; c = k; } } if (c >= 0) { let k = c; while (par[k] >= 0 && h[k] > -1) k = par[k]; cand.unshift({ c, len: 0, end: k, lake: true }); } } // первая река вытекает из озера
   for (const { c, end, lake } of cand) {
-    if (rivers.length >= (V3 ? 14 : 9)) break;
+    if (rivers.length >= (V4 ? 30 : V3 ? 14 : 9)) break;
     const x = c % M, y = (c / M) | 0, ex = end % M, ey = (end / M) | 0;
-    if (rivers.some((r) => Math.hypot(r.x - x, r.y - y) < 34 || Math.hypot(r.ex - ex, r.ey - ey) < 30)) continue;
+    if (rivers.some((r) => Math.hypot(r.x - x, r.y - y) < (V4 ? 42 : 34) || Math.hypot(r.ex - ex, r.ey - ey) < (V4 ? 36 : 30))) continue;
     let k = c, pts = [];
-    while (k >= 0 && pts.length < 1400) { pts.push([(k % M) + 0.5, ((k / M) | 0) + 0.5, h[k]]); if (h[k] < -2.5) break; k = par[k]; }
+    while (k >= 0 && pts.length < 2400) { pts.push([(k % M) + 0.5, ((k / M) | 0) + 0.5, h[k]]); if (h[k] < -2.5) break; k = par[k]; }
     if (pts.length < 30) continue;
     // плавные изгибы
     for (let s = 0; s < 10; s++) for (let i = 1; i < pts.length - 1; i++) for (const a of [0, 1]) pts[i][a] = pts[i][a] * 0.5 + (pts[i - 1][a] + pts[i + 1][a]) * 0.25;
@@ -232,7 +241,7 @@ function build(N, seed, ver, WORLD) {
   if (V2) for (const r of rivers) { if (r.lake) continue; const [ax, az, ab] = r.pts[3], R = 9; for (let j = Math.max(0, ((az - R + H) / l) | 0); j <= Math.min(N - 1, ((az + R + H) / l) | 0); j++) for (let i = Math.max(0, ((ax - R + H) / l) | 0); i <= Math.min(N - 1, ((ax + R + H) / l) | 0); i++) { const d = Math.hypot((i + 0.5) * l - H - ax, (j + 0.5) * l - H - az), k = j * N + i, y = ab - 0.7 + Math.max(0, d - 2) ** 2 * 0.085; if (d < R && y < B[k]) { B[k] = y; if (d < 6) chan[k] = Math.min(chan[k], 1); } } }
   // Озёра полны с самого начала: вода стоит до самого низкого края
   let fill = null; const Q = N >> 1; if (V2) { const b = new Float32Array(Q * Q); for (let j = 0; j < Q; j++) for (let i = 0; i < Q; i++) { const k = j * 2 * N + i * 2; b[j * Q + i] = Math.min(B[k], B[k + 1], B[k + N], B[k + N + 1]); } const [, lv] = floodParents(b, Q); fill = lv; for (let k = 0; k < Q * Q; k++) if (lv[k] - b[k] < 0.35 || lv[k] < 0.5) fill[k] = -1e9; else if (lv[k] > 12 && lv[k] - b[k] > 1) fill[k] += lv[k] - b[k] > 4 ? 1.9 : 0.45; }
-  const { soil: soilMap, soilAt } = soils(B, chan, N, seed, WORLD), F = V3 ? 1.9 : 1;
+  const { soil: soilMap, soilAt } = soils(B, chan, N, seed, WORLD), F = V4 ? 4 : V3 ? 1.9 : 1, tries = V4 ? 9 : V3 ? 2.2 : 1;
 
   // Почва: толще на пологом, на кручах голая скала
   const data = new Float32Array(N * N * 4), veg = new Float32Array(N * N * 4);
@@ -250,7 +259,7 @@ function build(N, seed, ver, WORLD) {
 
   // Деревья
   const trees = [];
-  for (let t = 0; t < 110000 * (V3 ? 2.2 : 1) && trees.length < 9000 * F; t++) {
+  for (let t = 0; t < 110000 * tries && trees.length < 9000 * F; t++) {
     const x = (rand() - 0.5) * WORLD * 0.84, z = (rand() - 0.5) * WORLD * 0.84;
     const i = ((x / WORLD + 0.5) * N) | 0, j = ((z / WORLD + 0.5) * N) | 0, k = j * N + i, b = B[k];
     if (b < 1.9 || chan[k] < 1.7 || data[k * 4 + 3] < 2.5 || (V2 && data[k * 4 + 1] > 0.02)) continue;
@@ -264,12 +273,14 @@ function build(N, seed, ver, WORLD) {
   for (const t of trees) t.kind = t.palm ? 'palm' : rb() < 0.10 + 0.75 * smooth(34, 7, t.b + noise(t.x * 0.02, t.z * 0.02) * 16) ? 'leaf' : 'fir';
   const bushes = [], rocks = [];
   for (let t = 0; t < 40000 * F && bushes.length < 5000 * F; t++) { const x = (rb() - 0.5) * WORLD * 0.84, z = (rb() - 0.5) * WORLD * 0.84, k = at(x, z); if (B[k] < 2.8 || chan[k] < 1.5 || data[k * 4 + 3] < 1.5 || (V2 && data[k * 4 + 1] > 0.02) || rb() > 0.12 + smooth(-0.1, 0.3, fbm(x * 0.02 + 11, z * 0.02, 3))) continue; bushes.push({ x, z, b: B[k], s: 0.6 + rb() * 0.9, r: rb() * 6.283 }); }
-  for (let t = 0; t < 110000 * (V3 ? 2.2 : 1) && rocks.length < 2300 * F; t++) { const x = (rb() - 0.5) * WORLD * 0.84, z = (rb() - 0.5) * WORLD * 0.84, k = at(x, z), b = B[k]; if (b < -4) continue; const sl = slopeAt(k), river = chan[k] > 0.75 && chan[k] < 1.9, shore = b < 1.6; if (rb() > (river ? 0.5 : shore ? 0.05 : 0.012 + 0.22 * smooth(0.45, 0.8, sl))) continue; const s = (river ? 0.25 : 0.35) + Math.pow(rb(), 3.2) * (river ? 1.2 : 3.4); rocks.push({ x, z, s, r: rb() * 6.283, sx: 0.8 + rb() * 0.6, sy: 0.55 + rb() * 0.45, sz: 0.8 + rb() * 0.5 }); }
+  for (let t = 0; t < 110000 * tries && rocks.length < 2300 * F; t++) { const x = (rb() - 0.5) * WORLD * 0.84, z = (rb() - 0.5) * WORLD * 0.84, k = at(x, z), b = B[k]; if (b < -4) continue; const sl = slopeAt(k), river = chan[k] > 0.75 && chan[k] < 1.9, shore = b < 1.6; if (rb() > (river ? 0.5 : shore ? 0.05 : 0.012 + 0.22 * smooth(0.45, 0.8, sl))) continue; const s = (river ? 0.25 : 0.35) + Math.pow(rb(), 3.2) * (river ? 1.2 : 3.4); rocks.push({ x, z, s, r: rb() * 6.283, sx: 0.8 + rb() * 0.6, sy: 0.55 + rb() * 0.45, sz: 0.8 + rb() * 0.5 }); }
   // Россыпи: осыпи под обрывами, валуны у рек, глыбы на берегу. Свой генератор, остальное от них не меняется
   const rc = rng(seed ^ 0x77e1), more = [], lone = (x, z, s) => { if (Math.abs(x) > WORLD * 0.45 || Math.abs(z) > WORLD * 0.45 || B[at(x, z)] < -5 || slopeAt(at(x, z)) > 0.62) return; more.push({ x, z, s, r: rc() * 6.283, sx: 0.8 + rc() * 0.55, sy: 0.55 + rc() * 0.5, sz: 0.8 + rc() * 0.5 }); };
-  for (let t = 0, n = 0; t < 90000 && n < 430 * F && more.length < 3900; t++) { const x = (rc() - 0.5) * WORLD * 0.84, z = (rc() - 0.5) * WORLD * 0.84, k = at(x, z), b = B[k]; if (b < -2.5) continue; const sl = slopeAt(k), river = chan[k] > 0.5 && chan[k] < 1.6 && b > 2, shore = b < 1.8, cliff = sl > 0.6;
+  for (let t = 0, n = 0; t < (V4 ? 360000 : 90000) && n < 430 * F && more.length < (V4 ? 5400 : 3900); t++) { const x = (rc() - 0.5) * WORLD * 0.84, z = (rc() - 0.5) * WORLD * 0.84, k = at(x, z), b = B[k]; if (b < -2.5) continue; const sl = slopeAt(k), river = chan[k] > 0.5 && chan[k] < 1.6 && b > 2, shore = b < 1.8, cliff = sl > 0.6;
     if (rc() > (cliff ? 0.5 : river ? 0.35 : shore ? 0.10 : 0.006)) continue; n++; const big = cliff ? 2.6 : river ? 1.5 : shore ? 3.6 : 2.8, m = 4 + rc() * 9 | 0, gx = (B[k + 1] - B[k - 1]) / (2 * l), gz = (B[k + N] - B[k - N]) / (2 * l), g = Math.hypot(gx, gz) || 1;
     for (let i = 0; i < m; i++) { const a = rc() * 6.283, d = i ? (1.2 + rc() * 2.2) * big : 0, run = cliff ? rc() * 16 : 0; /* под обрывом камни скатились вниз */ lone(x + Math.cos(a) * d - gx / g * run, z + Math.sin(a) * d - gz / g * run, i ? big * (0.12 + 0.45 * rc() ** 2.2) : big * (0.45 + 0.55 * rc())); } }
+  // Скальные столбы и останцы: группы на лугах и торчащие из моря у берега
+  if (V4) for (let t = 0, n = 0; t < 60000 && n < 150; t++) { const x = (rc() - 0.5) * WORLD * 0.84, z = (rc() - 0.5) * WORLD * 0.84, b = B[at(x, z)], sea = b < 0.5; if (b < -7 || b > 90 || chan[at(x, z)] < 3 || rc() > (sea ? 0.35 : 0.05)) continue; n++; const m = 2 + rc() * 5 | 0, big = 2.6 + rc() * 4.2; for (let i = 0; i < m; i++) { const a = rc() * 6.283, d = i ? big * (0.8 + rc() * 1.6) : 0, L = more.length; lone(x + Math.cos(a) * d, z + Math.sin(a) * d, i ? big * (0.25 + 0.5 * rc()) : big); if (more.length > L) more[L].k = rc() < 0.75 ? 3 : 1; } }
   const springs = rivers.map((r) => { const p = r.pts[3]; if (V2 && !r.lake) for (let a = 0, n = 9; a < n; a++) { const q = a / n * 6.283 + rb() * 0.5, d = 5.6 + rb() * 2.2, s = 0.35 + rb() ** 2 * 1.1, x = p[0] + Math.cos(q) * d, z = p[1] + Math.sin(q) * d; if (chan[at(x, z)] > 0.55) rocks.push({ x, z, s, r: rb() * 6.283, sx: 0.85 + rb() * 0.4, sy: 0.6 + rb() * 0.4, sz: 0.85 + rb() * 0.4 }); } /* камни вокруг чаши */ return { x: p[0], z: p[1], r: V2 ? 4 : 5.5, q: r.lake ? 13 : V2 ? 8 + 5 * rb() : 14, own: false, lake: !!r.lake }; });
   // Точка старта пешком: берег, самая пологая суша рядом с устьем
   let start = { x: 0, z: 0 };
@@ -281,5 +292,9 @@ function build(N, seed, ver, WORLD) {
   const open = (l) => l.filter((t) => Math.hypot(t.x - start.x, t.z - start.z) > 9); // у места старта ничего не загораживает вид
   // на гребнях и у обрывов грунт сразу осыпается, дерево там стояло бы криво
   const firm = (t) => { const k = at(t.x, t.z); for (const [d, r] of [[1, 1], [-1, 1], [N, 1], [-N, 1], [N + 1, 1.414], [N - 1, 1.414], [1 - N, 1.414], [-N - 1, 1.414]]) if (Math.abs(B[k + d] - B[k]) > 0.85 * r * l) return false; return true; };
-  return { ver, soil: soilMap, shore, data, veg, trees: open(trees).filter(firm), bushes: open(bushes), rocks: [...rocks.filter((t) => slopeAt(at(t.x, t.z)) < 0.75), ...more.filter((t) => Math.hypot(t.x - start.x, t.z - start.z) > 12)], springs, start, rivers };
+  // Форма (0 валун, 1 глыба, 2 плита, 3 столб, 4 обломок) и порода (0 гранит, 1 базальт, 2 известняк, 3 песчаник, 4 кварц) каждого камня
+  const rs = rng(seed ^ 0x2b91), all = [...rocks.filter((t) => slopeAt(at(t.x, t.z)) < 0.75), ...more.filter((t) => Math.hypot(t.x - start.x, t.z - start.z) > 12)].slice(0, 16384);
+  for (const t of all) { const k = at(t.x, t.z), wetRock = chan[k] < 2, u = rs(), v = rs(), so = soilAt(k % N, k / N | 0, 3) + (rs() - 0.5) * 0.12; t.k ??= wetRock ? (u < 0.75 ? 0 : u < 0.9 ? 2 : 1) : u < 0.36 ? 0 : u < 0.58 ? 1 : u < 0.76 ? 2 : u < 0.93 ? 4 : 3;
+    t.m = v < 0.06 ? 4 : v < 0.24 ? rs() * 4 | 0 : so < 0.2 ? 2 : so < 0.5 ? 3 : so < 0.8 ? 1 : 0; if (t.k === 1) t.sy *= 1.15; if (t.k === 2) { t.sx *= 1.35; t.sz *= 1.2; t.sy = 0.26 + 0.14 * rs(); } if (t.k === 3) { t.sx *= 0.62; t.sz *= 0.62; t.sy = 1.5 + 0.9 * rs(); } if (t.k === 4) { t.sx *= 1.1; t.sy *= 1.2; } }
+  return { ver, soil: soilMap, shore, data, veg, trees: open(trees).filter(firm), bushes: open(bushes), rocks: all, springs, start, rivers };
 }
