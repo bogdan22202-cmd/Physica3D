@@ -6,9 +6,15 @@ export class Sound {
     const A = window.AudioContext || window.webkitAudioContext; if (!A) return; const c = this.c = new A(), n = c.sampleRate * 4, buf = c.createBuffer(1, n, c.sampleRate), d = buf.getChannelData(0);
     let p = 0; for (let i = 0; i < n; i++) { const w = Math.random() * 2 - 1; p = p * 0.93 + w * 0.07; d[i] = p * 2.2 + w * 0.25; }
     const m = Math.floor(n / 8); for (let i = 0; i < m; i++) { const k = i / m; d[i] = d[i] * k + d[n - m + i] * (1 - k); } // стык петли без щелчка
-    this.out = c.createGain(); this.out.gain.value = 0.55; this.out.connect(c.destination);
+    this.buf = buf; this.out = c.createGain(); this.out.gain.value = 0.55; this.out.connect(c.destination);
     const chain = (type, f, q, rate, end = n - m) => { const s = c.createBufferSource(), b = c.createBiquadFilter(), g = c.createGain(); s.buffer = buf; s.loop = true; s.loopEnd = end / c.sampleRate; s.playbackRate.value = rate; b.type = type; b.frequency.value = f; b.Q.value = q; g.gain.value = 0; s.connect(b).connect(g).connect(this.out); s.start(0, Math.random() * 2); return { g: g.gain, f: b.frequency, r: s.playbackRate }; };
     this.sea = chain('lowpass', 620, 0.3, 0.8); this.river = chain('bandpass', 1300, 0.5, 1.15); this.wind = chain('bandpass', 330, 0.8, 0.55); this.howl = chain('bandpass', 620, 9, 0.9); this.leaves = chain('highpass', 2600, 0.4, 1); this.dig = chain('lowpass', 420, 1.2, 0.7); this.fall = chain('lowpass', 170, 0.9, 0.42); this.pour = chain('bandpass', 1900, 0.9, 1.3);
+  }
+  // Отдельный удар: шум с быстрым затуханием и низкий тон
+  hit(kind, k = 1) {
+    if (!this.c || !this.on || k <= 0) return; const [f, q, len, vol, tone, tv] = { chop: [1500, 1.2, 0.09, 0.9, 190, 0.5], crack: [900, 0.8, 0.5, 1, 90, 0.4], thud: [160, 0.7, 0.7, 1.6, 48, 0.9], push: [260, 0.8, 0.16, 0.6, 90, 0.25], stone: [700, 2, 0.14, 0.7, 120, 0.3], dig: [520, 0.7, 0.22, 0.8, 0, 0], build: [1900, 2, 0.07, 0.7, 260, 0.45], miss: [420, 0.6, 0.18, 0.18, 0, 0] }[kind], c = this.c, t = c.currentTime, s = c.createBufferSource(), b = c.createBiquadFilter(), g = c.createGain();
+    s.buffer = this.buf; s.playbackRate.value = 0.9 + Math.random() * 0.25; b.type = 'bandpass'; b.frequency.value = f; b.Q.value = q; g.gain.setValueAtTime(vol * k, t); g.gain.exponentialRampToValueAtTime(0.001, t + len); s.connect(b).connect(g).connect(this.out); s.start(t, Math.random() * 3, len + 0.05);
+    if (tone) { const o = c.createOscillator(), h = c.createGain(); o.frequency.setValueAtTime(tone * (0.95 + Math.random() * 0.1), t); o.frequency.exponentialRampToValueAtTime(tone * 0.55, t + len * 1.4); h.gain.setValueAtTime(tv * k, t); h.gain.exponentialRampToValueAtTime(0.001, t + len * 1.5); o.connect(h).connect(this.out); o.start(t); o.stop(t + len * 1.6); }
   }
   toggle() { this.on = !this.on; if (this.on) this.start(); else this.c?.suspend(); }
   pause(h) { if (this.c) h || !this.on ? this.c.suspend() : this.c.resume(); }

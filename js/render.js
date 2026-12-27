@@ -13,6 +13,7 @@ import { Weather } from './weather.js';
 import { hydroMesh } from './hydro.js';
 import { treeKey } from './manual.js';
 import { timberAxis } from './timber.js';
+import { Held } from './held.js';
 
 export const SUN = new T.Vector3(-0.52, 0.5, 0.42).normalize(); // откуда светит: днём солнце, ночью луна
 // Растения разложены по участкам 168 м: невидимый участок отбрасывается целиком
@@ -98,6 +99,7 @@ export class View {
       const k = Math.min(py.w - 1, Math.max(0, (z / WORLD + 0.5) * py.w | 0)) * py.w + Math.min(py.w - 1, Math.max(0, (x / WORLD + 0.5) * py.w | 0)), e = w * 0.5 + 0.7; B.min.set(x - e, ch ? -30 : py.lo[k] - 14, z - e); B.max.set(x + e, ch ? 250 : py.hi[k] + 14, z + e); if (this.frustum.intersectsBox(B)) out.push([Math.hypot(x - c.x, z - c.z), j * C + i]); }
     const key = out.map((o) => o[1]).join(); if (key === g.key) return; g.key = key; out.sort((a, b) => a[0] - b[0]); const A = g.geometry.attributes.aG; let n = 0; for (const [, i] of out) { A.array.set(g.cells[i], n * 4); n += g.cells[i].length / 4; } g.geometry.instanceCount = n; A.clearUpdateRanges(); A.addUpdateRange(0, n * 4); A.needsUpdate = true; g.count = n;
   }
+  get held() { return this.held_ ||= new Held(this); }
   add(sc, m, order) { m.frustumCulled = false; m.renderOrder = order; sc.add(m); return m; }
   setIsland(sim, isl) {
     this.island.forEach(([s, m]) => { s.remove(m); m.geometry.dispose(); }); this.island = []; this.u.tTrees.value?.dispose(); this.u.tTrees.value=null; const put = (s, g, m, o) => { const x = this.add(s, new T.Mesh(g, m), o); this.island.push([s, x]); return x; };
@@ -190,7 +192,7 @@ export class View {
       const tree=b.state==='fall'||b.state==='fallen',type=tree?b.kind:'log';let m=this.timberMeshes.get(b.id);
       if(m&&m.timberType!==type){this.scene.remove(m);m.geometry.dispose();this.timberMeshes.delete(b.id);m=null;}
       if(!m){const src=tree?(b.kind==='palm'?G.palm(true):b.kind==='leaf'?G.broadleaf(true):G.conifer(true)):G.cutLog(),g=new T.BufferGeometry();for(const name of ['position','normal','color','aE'])g.setAttribute(name,src.getAttribute(name));m=new T.Mesh(g,this.timberMaterial);m.timberType=type;this.add(this.scene,m,1);this.timberMeshes.set(b.id,m);}
-      const a=timberAxis(b);m.position.set(b.x,b.y,b.z);m.quaternion.setFromUnitVectors(up,axis.set(a.x,a.y,a.z).normalize());if(tree){m.scale.setScalar(b.size);m.rotateY(b.roll||0);}else m.scale.set(b.radius,b.length,b.radius);
+      const a=timberAxis(b);m.position.set(b.x,b.y,b.z);m.quaternion.setFromUnitVectors(up,axis.set(a.x,a.y,a.z).normalize());if(tree){m.scale.setScalar(b.size);m.rotateY(b.roll||0);}else{m.rotateY(b.spin||0);m.scale.set(b.radius,b.length,b.radius);}
     }
   }
   render(sim, dt) {

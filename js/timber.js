@@ -13,8 +13,8 @@ export function timberPoints(b){
 }
 export function splitTree(b){
   if(b.state!=='fallen')return [];
-  const c=Math.cos(b.yaw),s=Math.sin(b.yaw),length=Math.min(2.65,b.length*.44),pitch=Math.PI/2-b.angle;
-  return [0,1].map(i=>{const t=length*(i+.5);return {id:b.id+'/'+i,state:'log',x:b.x+c*t*Math.sin(b.angle),z:b.z+s*t*Math.sin(b.angle),y:b.y+t*Math.cos(b.angle)+b.radius,yaw:b.yaw,pitch,radius:Math.max(.14,b.radius*(1-i*.3)),length,wood:i===0?Math.ceil(b.wood/2):Math.floor(b.wood/2),vx:0,vy:0,vz:0};});
+  const c=Math.cos(b.yaw),s=Math.sin(b.yaw),n=Math.max(2,Math.min(3,Math.round(b.length/2.7))),length=Math.min(2.65,b.length*.92/n),pitch=Math.PI/2-b.angle,part=Math.floor(b.wood/n);
+  return Array.from({length:n},(_,i)=>{const t=length*(i+.5);return {id:b.id+'/'+i,state:'log',x:b.x+c*t*Math.sin(b.angle),z:b.z+s*t*Math.sin(b.angle),y:b.y+t*Math.cos(b.angle)+b.radius,yaw:b.yaw,pitch,radius:Math.max(.14,b.radius*(1-i*.24)),length:length*.96,wood:i===0?b.wood-part*(n-1):part,vx:0,vy:0,vz:0};});
 }
 export function timberAxis(b){
   if(b.state==='fall'||b.state==='fallen')return {x:Math.cos(b.yaw)*Math.sin(b.angle),y:Math.cos(b.angle),z:Math.sin(b.yaw)*Math.sin(b.angle)};
@@ -43,10 +43,12 @@ export function stepTimber(b,dt,samples,walls=[]){
   const support=wet?Math.max(floor,floating):floor;
   const floorA=a.g+b.radius,floorB=z.g+b.radius,ya=wet?Math.max(floorA,a.g+a.d-b.radius*.20):floorA,yb=wet?Math.max(floorB,z.g+z.d-b.radius*.20):floorB;
   const pitch=clamp(Math.atan2(yb-ya,b.length),-.65,.65),level=Math.max(support,(ya+yb)*.5);
-  b.pitch+=(pitch-b.pitch)*(1-Math.exp(-dt*4));b.vy+=(level-b.y)*dt*20;b.vy*=Math.exp(-dt*5);b.y+=b.vy*dt;if(b.y<mid.g+b.radius*.8){b.y=mid.g+b.radius*.8;b.vy=Math.max(0,b.vy);}
+  b.pitch+=(pitch-b.pitch)*(1-Math.exp(-dt*4));const fly=!wet&&b.y>level+.06;if(fly){b.vy-=9.8*dt;b.y+=b.vy*dt;if(b.y<=level){b.y=level;b.vy=b.vy<-2.5?-b.vy*.2:0;}}else{b.vy+=(level-b.y)*dt*20;b.vy*=Math.exp(-dt*5);b.y+=b.vy*dt;}if(b.y<mid.g+b.radius*.8){b.y=mid.g+b.radius*.8;b.vy=Math.max(0,b.vy);}
   const slope=(z.g-a.g)/b.length,slide=wet?0:Math.abs(slope)>.18?-Math.sign(slope)*Math.min(2,(Math.abs(slope)-.18)*3):0;
-  const vx=wet?mid.vx*.85:Math.cos(b.yaw)*slide,vz=wet?mid.vz*.85:Math.sin(b.yaw)*slide,drag=1-Math.exp(-dt*(wet?2.3:5));
-  b.vx+=(vx-b.vx)*drag;b.vz+=(vz-b.vz)*drag;
+  const vx=wet?mid.vx*.85:Math.cos(b.yaw)*slide,vz=wet?mid.vz*.85:Math.sin(b.yaw)*slide,ax=Math.cos(b.yaw),az=Math.sin(b.yaw);
+  // Поперёк бревно катится легко, вдоль ползёт с трением; в полёте не тормозит
+  if(wet){const drag=1-Math.exp(-dt*2.3);b.vx+=(vx-b.vx)*drag;b.vz+=(vz-b.vz)*drag;}
+  else if(!fly){let u=b.vx*ax+b.vz*az,w=-b.vx*az+b.vz*ax;u+=(slide-u)*(1-Math.exp(-dt*5));w*=Math.exp(-dt*1.5);if(Math.abs(w)<.05)w=0;b.vx=u*ax-w*az;b.vz=u*az+w*ax;b.spin=(b.spin||0)+w*dt/b.radius;}
   const old={x:b.x,z:b.z},limit=WORLD*.49;b.x=clamp(b.x+b.vx*dt,-limit,limit);b.z=clamp(b.z+b.vz*dt,-limit,limit);
   const moved={x:b.x,z:b.z,y:b.y-b.radius};for(const wall of walls)collideWall(old,moved,{...wall,radius:wall.radius+b.radius});
   if(moved.x!==b.x)b.vx=0;if(moved.z!==b.z)b.vz=0;b.x=moved.x;b.z=moved.z;

@@ -8,7 +8,7 @@ const b=fallingTree(data,10,0);assert.equal(b.state,'fall');assert.equal(timberP
 for(let i=0;i<300&&b.state==='fall';i++)stepTimber(b,.025,dry);
 assert.equal(b.state,'fallen');assert(Math.abs(b.angle-Math.PI/2)<1e-9);
 assert(timberRay(b,{x:1,y:11,z:-2},{x:0,y:-.35,z:Math.sqrt(1-.35**2)})<4.5);
-const logs=splitTree(b);assert.equal(logs.length,2);assert.equal(logs.reduce((n,b)=>n+b.wood,0),treeYield(data));
+const logs=splitTree(b);assert.equal(logs.length,3);assert.equal(logs.reduce((n,b)=>n+b.wood,0),treeYield(data));
 const body=logs[0],x=body.x,wet=[sample(10,2,1.3,0),sample(10,2,1.3,0),sample(10,2,1.3,0)];
 for(let i=0;i<150;i++)stepTimber(body,.025,wet);
 assert(body.x>x+1);assert(body.y>11);assert(Number.isFinite(body.y));
