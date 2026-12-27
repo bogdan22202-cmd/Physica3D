@@ -28,13 +28,14 @@ input[type=range]{accent-color:var(--on);height:28px;margin:0}
 #stick{position:fixed;width:120px;height:120px;left:calc(22px + env(safe-area-inset-left,0px));bottom:calc(118px + var(--s));border-radius:50%;border:2px solid rgba(255,255,255,.35);background:rgba(10,30,38,.25);pointer-events:none}
 #stick i{position:absolute;left:50%;top:50%;width:50px;height:50px;margin:-25px;border-radius:50%;background:rgba(255,255,255,.55)}
 #act{position:fixed;right:calc(24px + env(safe-area-inset-right,0px));bottom:calc(134px + var(--s));width:84px;height:84px;border-radius:50%;background:var(--on);color:#23180a;touch-action:none;font-size:14px;font-weight:650}
+#jump{position:fixed;right:calc(24px + env(safe-area-inset-right,0px));bottom:calc(230px + var(--s));touch-action:none}
 #load{position:fixed;inset:0;background:linear-gradient(#1d5064,#0c2430);display:grid;place-items:center;text-align:center;z-index:9;transition:opacity .6s}
 #load.off{opacity:0;pointer-events:none}
 #load h1{font-size:38px;margin:0 0 6px;letter-spacing:-.02em}
 #load p{margin:0 20px 18px;opacity:.85;max-width:420px}
 #bar{height:6px;width:220px;margin:auto;border-radius:3px;background:var(--line);overflow:hidden}
 #bar i{display:block;height:100%;width:0;background:var(--on);transition:width .15s}
-@media (max-height:480px){#dock{gap:5px}#tools svg{width:20px;height:20px}#tools button{padding:4px}#stick{bottom:calc(20px + var(--s))}#act{bottom:calc(24px + var(--s))}#sizeBox{padding:0 12px}#dock{max-width:calc(100vw - 300px)}#tools button{min-width:54px}}
+@media (max-height:480px){#dock{gap:5px}#tools svg{width:20px;height:20px}#tools button{padding:4px}#stick{bottom:calc(20px + var(--s))}#act{bottom:calc(24px + var(--s))}#jump{bottom:calc(118px + var(--s))}#sizeBox{padding:0 12px}#dock{max-width:calc(100vw - 300px)}#tools button{min-width:54px}}
 #undo{position:fixed;top:calc(10px + env(safe-area-inset-top,0px));left:calc(10px + env(safe-area-inset-left,0px));width:46px;padding:0;display:grid;place-items:center}
 #undo svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 #undo:disabled{opacity:.4}

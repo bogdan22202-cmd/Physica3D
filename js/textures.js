@@ -27,7 +27,7 @@ const NRM = `out vec4 o; uniform sampler2D t; uniform float uS,uP; void main(){ 
 export function buildMaterials(P, S) {
   const mk = { depthBuffer: false, wrapS: T.RepeatWrapping, wrapT: T.RepeatWrapping };
   const tmp = new T.WebGLRenderTarget(S, S, { ...mk, type: T.HalfFloatType, minFilter: T.LinearFilter, magFilter: T.LinearFilter });
-  const arr = new T.WebGLArrayRenderTarget(S, S, 7, { ...mk, generateMipmaps: true }), x = arr.texture; x.wrapS = x.wrapT = T.RepeatWrapping; x.minFilter = T.LinearMipmapLinearFilter; x.magFilter = T.LinearFilter; x.generateMipmaps = true; x.anisotropy = S > 512 ? 8 : 4;
+  const arr = new T.WebGLArrayRenderTarget(S, S, 7, { ...mk, generateMipmaps: true }), x = arr.texture; x.wrapS = x.wrapT = T.RepeatWrapping; x.minFilter = T.LinearMipmapLinearFilter; x.magFilter = T.LinearFilter; x.generateMipmaps = true; x.anisotropy = S > 512 ? 8 : 2;
   const a = P.mat(GEN, { uLayer: { value: 0 } }), b = P.mat(NRM, { t: { value: tmp.texture }, uS: { value: 1 }, uP: { value: 1 / S } }), k = S / 1024; const st = [16, 7, 7, 14, 10, 4, 6];
   for (let i = 0; i < 7; i++) { a.uniforms.uLayer.value = i; P.run(a, tmp); b.uniforms.uS.value = st[i] * k; x.mipmapsAutoUpdate = i === 6; P.run(b, arr, i); }
   P.r.setRenderTarget(null); tmp.dispose(); a.dispose(); b.dispose(); return arr;

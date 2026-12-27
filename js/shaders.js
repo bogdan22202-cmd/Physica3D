@@ -48,18 +48,18 @@ vec4 mt(vec2 u, float l, float far, vec2 dx, vec2 dy){ if(uTier<1) return textur
 void main(){ vec3 gx=dFdx(vP),gy=dFdy(vP); vec2 uv=vP.xz/${W}+.5; float dist=length(vP-uCam); vec3 V=(uCam-vP)/dist; vec4 li=texture(tLight,uv);
   if(vD>26.){ o=vec4(fog(vec3(.42,.35,.24)*(uSunC*max(uSun.y,0.)*li.x+uAmbT),vP),1.); return; }
   vec4 a=texture(s0,uv), b=texture(s1,uv), g=texture(s2,uv); vec3 gn=normalize(vec3(-a.x,1.,-a.y));
-  vec4 n1=texture(tNoise,vP.xz*.0117), n2=texture(tNoise,mat2(.8,.6,-.6,.8)*vP.xz*.057), n0=texture(tNoise,vP.xz*.0021); float slope=length(a.xy), far=smoothstep(12.,140.,dist);
+  vec4 n1=texture(tNoise,vP.xz*.0117), n2=texture(tNoise,mat2(.8,.6,-.6,.8)*vP.xz*.057), n0=texture(tNoise,vP.xz*.0021); float slope=length(a.xy), far=smoothstep(12.,uTier>1?140.:80.,dist); // на телефоне мелкий узор убираем раньше
   float ws=smoothstep(3.8,1.3,vP.y+n1.r*2.2-1.1+n2.r*.8-.4), wr=smoothstep(.58,.92,slope+(n2.r-.5)*.4+smoothstep(70.,150.,vP.y)*.25); wr=max(wr,smoothstep(.45,.03,soilAt(uv))*.95);
   float edge=vD+(n2.r-.5)*.34+(n1.g-.5)*.2, wg=smoothstep(.22,.62,g.z+(n2.g-.5)*.45)*smoothstep(-.10,-.42,edge)*(1.-smoothstep(.72,1.02,slope+(n2.r-.5)*.3)), ub=smoothstep(.04,.25,b.y)*smoothstep(.6,1.6,vP.y);
-  vec4 rk=vec4(.5,.5,0.,.5),sd=rk,gr=rk,di=rk; vec3 rn=gn, cr=vec3(0.),cs=vec3(0.),cd=vec3(0.),cg=vec3(0.);
-  if(wr>.01){ vec3 bw=pow(abs(gn),vec3(6.)); bw=max(bw/(bw.x+bw.y+bw.z)-.12,0.); bw/=bw.x+bw.y+bw.z; vec3 rp=vP*.115,rx_=gx*.115,ry_=gy*.115; vec4 rx=vec4(.5),rz=vec4(.5),ry=vec4(.5); if(bw.x>0.) rx=mt(rp.zy,0.,far,rx_.zy,ry_.zy); if(bw.z>0.) rz=mt(rp.xy,0.,far,rx_.xy,ry_.xy); if(bw.y>0.) ry=mt(rp.xz,0.,far,rx_.xz,ry_.xz); rk=rx*bw.x+rz*bw.z+ry*bw.y;
+  float e_=uTier>1?.012:.09; vec4 rk=vec4(.5,.5,0.,.5),sd=rk,gr=rk,di=rk; vec3 rn=gn, cr=vec3(0.),cs=vec3(0.),cd=vec3(0.),cg=vec3(0.);
+  if(wr>e_){ vec3 bw=pow(abs(gn),vec3(6.)); bw=max(bw/(bw.x+bw.y+bw.z)-(uTier>1?.12:.2),0.); bw/=bw.x+bw.y+bw.z; vec3 rp=vP*.115,rx_=gx*.115,ry_=gy*.115; vec4 rx=vec4(.5),rz=vec4(.5),ry=vec4(.5); if(bw.x>0.) rx=mt(rp.zy,0.,far,rx_.zy,ry_.zy); if(bw.z>0.) rz=mt(rp.xy,0.,far,rx_.xy,ry_.xy); if(bw.y>0.) ry=mt(rp.xz,0.,far,rx_.xz,ry_.xz); rk=rx*bw.x+rz*bw.z+ry*bw.y;
     rn=normalize(gn+1.15*vec3((ry.x*2.-1.)*bw.y+(rz.x*2.-1.)*bw.z,(rx.y*2.-1.)*bw.x+(rz.y*2.-1.)*bw.z,(ry.y*2.-1.)*bw.y+(rx.x*2.-1.)*bw.x));
     float strat=.5+.5*sin(vP.y*.75+n2.r*5.+rk.z*2.2); cr=mix(vec3(.070,.066,.063),vec3(.285,.262,.232),clamp(rk.z*.8+rk.w*.35-.12+strat*.12,0.,1.)); cr=mix(cr,cr*vec3(1.16,.96,.76),smoothstep(.45,.75,n2.g)*.55);
     cr=mix(cr,vec3(.075,.10,.030),smoothstep(.56,.80,n2.r+gn.y*.28-.10)*smoothstep(.3,.6,rk.z)*.65*(1.-smoothstep(50.,130.,vP.y)*.8)); }
-  if(ws>.01||ub>.01){ sd=mt(vP.xz*.21,1.,far,gx.xz*.21,gy.xz*.21); cs=mix(vec3(.40,.305,.185),vec3(.62,.515,.355),clamp(sd.w*.55+sd.z*.55,0.,1.))*(.86+.3*n1.g); }
-  if((1.-ws)*(1.-wr)*(1.-wg)>.01||ub>.01){ di=mt(vP.xz*.17,3.,far,gx.xz*.17,gy.xz*.17); cd=mix(vec3(.070,.050,.034),vec3(.215,.158,.106),di.z*.75+di.w*.35); cd=mix(cd,mix(vec3(.16,.145,.13),vec3(.30,.27,.235),di.w),smoothstep(.46,.60,di.z)*.8); }
-  if(wg>.01){ gr=mt(vP.xz*.30,2.,far,gx.xz*.30,gy.xz*.30); cg=mix(vec3(.036,.066,.017),vec3(.150,.190,.052),clamp(gr.z*.75+gr.w*.35,0.,1.)); cg=mix(cg,cg*vec3(1.38,1.14,.85),smoothstep(.45,.80,n1.g*.6+n2.g*.4)*.75); cg*=(.78+.5*n1.r)*(.80+.42*n0.g); cg=mix(cg,cg*vec3(1.25,1.02,.80),smoothstep(60.,130.,vP.y)); }
-  vec4 w=vec4(max(0.,1.-ws),ws,0.,0.); w.xy*=1.-wr; w.z=wr; w*=1.-wg; w.w=wg; vec4 hh=vec4(di.z,sd.z,rk.z*1.05,gr.z*1.05)+w*1.3; hh*=step(.012,w); float mx=max(max(hh.x,hh.y),max(hh.z,hh.w))-.22; w=max(hh-mx,0.)*step(.012,w); w/=dot(w,vec4(1.))+1e-5;
+  if(ws*(1.-wr)*(1.-wg)>e_||ub>.01){ sd=mt(vP.xz*.21,1.,far,gx.xz*.21,gy.xz*.21); cs=mix(vec3(.40,.305,.185),vec3(.62,.515,.355),clamp(sd.w*.55+sd.z*.55,0.,1.))*(.86+.3*n1.g); }
+  if((1.-ws)*(1.-wr)*(1.-wg)>e_||ub>.01){ di=mt(vP.xz*.17,3.,far,gx.xz*.17,gy.xz*.17); cd=mix(vec3(.070,.050,.034),vec3(.215,.158,.106),di.z*.75+di.w*.35); cd=mix(cd,mix(vec3(.16,.145,.13),vec3(.30,.27,.235),di.w),smoothstep(.46,.60,di.z)*.8); }
+  if(wg>e_){ gr=mt(vP.xz*.30,2.,far,gx.xz*.30,gy.xz*.30); cg=mix(vec3(.036,.066,.017),vec3(.150,.190,.052),clamp(gr.z*.75+gr.w*.35,0.,1.)); cg=mix(cg,cg*vec3(1.38,1.14,.85),smoothstep(.45,.80,n1.g*.6+n2.g*.4)*.75); cg*=(.78+.5*n1.r)*(.80+.42*n0.g); cg=mix(cg,cg*vec3(1.25,1.02,.80),smoothstep(60.,130.,vP.y)); }
+  vec4 w=vec4(max(0.,1.-ws),ws,0.,0.); w.xy*=1.-wr; w.z=wr; w*=1.-wg; w.w=wg; vec4 hh=vec4(di.z,sd.z,rk.z*1.05,gr.z*1.05)+w*1.3; hh*=step(e_,w); float mx=max(max(hh.x,hh.y),max(hh.z,hh.w))-.22; w=max(hh-mx,0.)*step(e_,w); w/=dot(w,vec4(1.))+1e-5;
   vec3 c=cd*w.x+cs*w.y+cr*w.z+cg*w.w; float hx=di.z*w.x+sd.z*w.y+rk.z*w.z+gr.z*w.w;
   vec2 dn=((di.xy*2.-1.)*w.x+(sd.xy*2.-1.)*w.y*.8+(gr.xy*2.-1.)*w.w*.8)*(1.-.45*far); vec3 n=normalize(gn*(1.-w.z)+rn*w.z+vec3(dn.x,0.,dn.y));
   c=mix(c,mix(cs*.62,mix(vec3(.17,.16,.14),vec3(.33,.31,.27),di.w)*(.6+.7*di.z),smoothstep(.40,.56,di.z)),ub*.75);
@@ -76,8 +76,8 @@ void main(){ vec3 gx=dFdx(vP),gy=dFdy(vP); vec2 uv=vP.xz/${W}+.5; float dist=len
   float gl=wet*(1.-w.w*.8)*(1.-w.x*.25)*smoothstep(.06,.0,vD); if(gl>.01){ vec3 sn=normalize(mix(gn,n,.45)), R=reflect(-V,sn); R.y=abs(R.y)+.02; float F=.03+.6*pow(1.-clamp(dot(sn,V),0.,1.),5.); vec3 H_=normalize(V+uSun); c+=gl*(sky(normalize(R))*F*ao+uSunC*sh*nl*(.35*pow(max(dot(sn,H_),0.),90.))); }
   c+=cg*w.w*uSunC*sh*pow(max(dot(-V,uSun),0.),4.)*.55;
   // дальние реки и озёра рисует сама земля: так русло не рвётся на крупных плитках
-  float rv=smoothstep(.02,.10,b.y)*smoothstep(.6,1.,vP.y+b.y)*smoothstep(.72,.95,dist/uFin); if(rv>0.){ vec2 rp=texture(tWaves,vP.xz*.09-g.xy*uClock*.02).xy*2.-1.; vec3 wn=normalize(vec3(-a.z-rp.x*.10,1.,-a.w-rp.y*.10)), R=reflect(-V,wn); R.y=abs(R.y); float F=.03+.97*pow(1.-clamp(dot(wn,V),0.,1.),5.); vec3 tb=clamp(g.w*14.-.08,0.,1.)*vec3(.135,.088,.048)+vec3(.010,.060,.062);
-    vec3 wc=mix(c*exp(-vec3(.5,.14,.12)*b.y*2.5),tb*(uSunC*.6*sh+uAmbT),.35+.45*smoothstep(.1,1.4,b.y)); wc=mix(wc,sky(normalize(R)),F); wc=mix(wc,(uSunC*.55*sh+uAmbT)*.7,smoothstep(.25,.9,b.z)*.8); c=mix(c,wc,rv); }
+  float rv=smoothstep(.02,.10,b.y)*smoothstep(.6,1.,vP.y+b.y)*smoothstep(.72,.95,dist/uFin); if(rv>0.){ vec2 rp=texture(tWaves,vP.xz*.09-g.xy*uClock*.02).xy*2.-1.; vec3 wn=normalize(vec3(-a.z-rp.x*.10,1.,-a.w-rp.y*.10)), R=reflect(-V,wn); R.y=abs(R.y); float F=.03+.97*pow(1.-clamp(dot(wn,V),0.,1.),5.); vec3 tb=clamp(g.w*14.-.08,0.,1.)*vec3(.135,.088,.048)+vec3(.012,.085,.110);
+    vec3 wc=mix(c*exp(-vec3(.5,.14,.12)*b.y*2.5),tb*(uSunC*.6*sh+uAmbT),.55+.35*smoothstep(.1,1.2,b.y)); wc=mix(wc,sky(normalize(R)),F); wc=mix(wc,(uSunC*.55*sh+uAmbT)*.7,smoothstep(.25,.9,b.z)*.8); c=mix(c,wc,rv); }
   c=fog(c,vP); vec4 P=texelFetch(tP1,ivec2(0),0);
   if(uTool>0&&P.w>.5){ float r=length(vP.xz-P.xz), wd=max(.10,dist*.003); float ring=smoothstep(wd,0.,abs(r-uR))+.10*step(r,uR); c=mix(c,(uTool==1?vec3(1.5,.55,.12):uTool==2?vec3(.42,1.3,.32):vec3(.25,.9,1.7))*max(.35,dot(uAmbT,vec3(.6))+uSunC.g*.25),clamp(ring,0.,1.)*.8); }
   o=vec4(c,1.); }`;

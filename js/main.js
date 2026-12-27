@@ -29,30 +29,33 @@ function boot() {
   const gl = renderer.getContext();
   if (!gl.getExtension('EXT_color_buffer_float')) return fail('Видеокарта этого устройства не умеет считать физику воды (нет EXT_color_buffer_float). Попробуй другой браузер или устройство.'), false;
   renderer.autoClear = false; renderer.outputColorSpace = T.LinearSRGBColorSpace; renderer.toneMapping = T.NoToneMapping;
-  canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); S.ready = false; fail('Видеокарта сбросила игру. Обнови страницу, а в меню можно снизить качество.'); });
+  // телефон может отобрать видеокарту у свёрнутой игры: возвращаемся сами, остров берётся из сохранения
+  canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); S.ready = false; fail('Видеокарта сбросила игру. Сейчас запущу её заново.'); const t = Date.now(), often = t - +(store.get('lost') || 0) < 60000; store.set('lost', t);
+    if (often) return tier > 0 && !params.has('g') && store.set('g2', tier - 1), fail('Видеокарта сбросила игру. Обнови страницу: качество графики я снизил.'); // второй сброс подряд: игре не хватает памяти
+    const again = () => { if (document.hidden) document.addEventListener('visibilitychange', again, { once: true }); else setTimeout(() => location.reload(), 600); }; again(); });
   // если видеокарта не осилила шейдеры, один раз опускаемся на уровень ниже
-  renderer.debug.onShaderError = (g, p, vs, fs) => { console.error('Шейдер не собрался', g.getProgramInfoLog(p), g.getShaderInfoLog(vs), g.getShaderInfoLog(fs)); if (tier > 0 && !params.has('g')) { store.set('g2', tier - 1); location.reload(); } };
+  renderer.debug.onShaderError = (g, p, vs, fs) => { console.error('Шейдер не собрался', g.getProgramInfoLog(p), g.getShaderInfoLog(vs), g.getShaderInfoLog(fs)); if (tier > 0 && !params.has('g')) { store.set('g2', tier - 1); location.reload(); } else if (!broken) { broken = true; fail('Видеокарта не смогла собрать картинку. Обнови браузер или открой игру на другом устройстве.'); } }; let broken = false;
   view = new View(renderer, tier); $('hour').value = params.get('hour') || store.get('hour') || 9.5; view.setHour(+$('hour').value); hourUI(); resize(); return true;
 }
-async function newIsland(seed, saved) {
+async function newIsland(seed, saved, keep) { // keep: остров выбран в меню, его надо запомнить
   S.seed = seed;
   S.ready = false; $('load').classList.remove('off'); const bar = $('bar').firstElementChild;
   $('msg').textContent = 'Поднимаю остров со дна'; bar.style.width = '5%'; await nextFrame(); await nextFrame();
-  island = generateIsland(N, seed); sim?.dispose(); sim = new Sim(renderer, N, island, saved); indexTrees(); sim.onPick = onProbe; view.setIsland(sim, island);
+  island = generateIsland(N, seed); sim?.dispose(); sim = new Sim(renderer, N, island, saved); if (saved?.moved) sim.ground = saved.data; /* сменилась точность: деревья встают на новую сетку */ indexTrees(); sim.onPick = onProbe; view.setIsland(sim, island);
   if (saved) { sim.springs.forEach((s) => { s.q = s.own ? 16 : 30; }); sim.setSprings(); } applyEro(); applyWave(); applyRain(false);
   $('msg').textContent = saved ? 'Возвращаю твой остров' : 'Пускаю реки к морю';
   const total = saved ? 60 : +(params.get('warm') || 700), ero = sim.erosion; sim.erosion = 0.15;
   for (let i = 0; i < total; i++) { sim.step(); if (i % 10 === 9) { bar.style.width = 10 + 90 * i / total + '%'; await nextFrame(); } }
-  sim.erosion = ero; sim.show(); sim.show(); sim.edited = !!saved; sim.readWet(); $('msg').textContent = 'Навожу красоту'; await nextFrame(); await nextFrame();
-  me.x = island.start.x; me.z = island.start.z; me.look = Math.atan2(-me.x, -me.z); sim.ready = false; tick(0.016); renderer.getContext().finish(); await nextFrame(); last = saveT = performance.now(); S.ready = true; showUndo(); $('load').classList.add('off');
+  sim.erosion = ero; sim.show(); sim.show(); sim.changed = !!saved; sim.edited = !saved && !!keep; sim.readWet(); $('msg').textContent = 'Навожу красоту'; await nextFrame(); await nextFrame();
+  me.x = island.start.x; me.z = island.start.z; me.look = Math.atan2(-me.x, -me.z); sim.stale(); fly = null; tick(0.016); renderer.getContext().finish(); await nextFrame(); last = saveT = performance.now(); S.ready = true; showUndo(); $('load').classList.add('off'); doSave();
 }
 
 /* ---------- кадр ---------- */
-let last = 0, ema = 16, scale = 1, scaleT = 0;
-function resize() { const w = innerWidth, h = innerHeight, base = Math.min(devicePixelRatio || 1, TIERS[tier].dpr); renderer.setPixelRatio(base * scale); renderer.setSize(w, h, false); view.cam.aspect = w / h; view.cam.fov = w < h ? 68 : 58; view.cam.updateProjectionMatrix(); }
+let last = 0, ema = 16, slow = 0, scale = clamp(+(store.get('sc') || 1) || 1, 0.5, 1), scaleT = 0;
+function resize() { const w = innerWidth, h = innerHeight, base = Math.min(devicePixelRatio || 1, TIERS[tier].dpr); renderer.setDrawingBufferSize(w, h, base * scale); view.cam.aspect = w / h; view.cam.fov = w < h ? 68 : 58; view.cam.updateProjectionMatrix(); }
 let bad = 1, badT = -1e9, goal = 16.7, cuts = [];
 function adapt(ms, now) { // цель 60 кадров: при просадке сразу снижаем разрешение картинки, потом осторожно возвращаем
-  if (ms < 100) ema += (ms - ema) * 0.06; if (now - scaleT < 1000) return; let s = scale;
+  slow = ms < 100 ? 0 : slow + 1; if (!slow || slow > 3) ema += (ms - ema) * 0.06; /* одиночный рывок не в счёт */ if (now - scaleT < 1000) return; let s = scale;
   if (ema > goal * 1.12) {
     cuts.push(ema); const n = cuts.length;
     // три раза облегчили картинку, а кадров не прибавилось: телефон сам держит 30 (экономия заряда), портить картинку незачем
@@ -68,7 +71,7 @@ function frame(now) {
 function tick(dt) {
   flight(dt); S.walk ? moveWalk(dt) : moveOrbit(dt); rumble(dt); view.cam.updateMatrixWorld();
   aim(); sim.pick(O, D, S.tool === 3);
-  if (S.down && S.tool >= 1 && S.tool <= 3) { sim.brush(S.tool, S.size, dt * (S.tool === 3 ? 9 : 5), S.fresh); S.fresh = false; }
+  if (S.down && S.tool >= 1 && S.tool <= 3) { sim.brush(S.tool, S.size, dt * (S.tool === 3 ? 9 : 5), S.fresh); S.fresh = false; if (S.tap) use(false); }
   sim.advance(dt * S.speed); view.calm = Math.min(S.speed, 1.5);
   if (S.walk) sim.readProbe(me.x, me.z, me.x, me.z, me.x, me.z); else sim.readProbe(me.x, me.z, view.cam.position.x, view.cam.position.z, orb.x, orb.z);
   view.u.uTool.value = S.tool && (S.hover || S.down || S.walk) ? (S.tool === 4 ? 3 : S.tool) : 0; view.u.uR.value = S.tool === 4 ? 4 : S.size;
@@ -90,7 +93,7 @@ function moveOrbit(dt) {
   orb.dist += (orb.dt - orb.dist) * Math.min(1, dt * 10); const c = view.cam, k = Math.cos(orb.pitch);
   if (sim.ready) { const a = sim.vals; orb.y += (Math.max(a[12] + a[13], 0) + 2 - orb.y) * Math.min(1, dt * 3); }
   c.position.set(orb.x + Math.sin(orb.yaw) * k * orb.dist, orb.y + Math.sin(orb.pitch) * orb.dist, orb.z + Math.cos(orb.yaw) * k * orb.dist);
-  const g = Math.max(sim.ready ? sim.vals[8] + sim.vals[9] : 0, sim.edited ? -99 : groundAt(c.position.x, c.position.z)), m = WORLD / 2, inside = Math.max(Math.abs(c.position.x), Math.abs(c.position.z)) < m;
+  const g = Math.max(sim.ready ? sim.vals[8] + sim.vals[9] : 0, sim.changed ? -99 : groundAt(c.position.x, c.position.z)), m = WORLD / 2, inside = Math.max(Math.abs(c.position.x), Math.abs(c.position.z)) < m;
   orb.lift = Math.max(0, (orb.lift || 0) + (Math.max(inside ? g : 0, 0) + 2.2 - c.position.y - (orb.lift || 0)) * Math.min(1, dt * 12)); c.position.y += orb.lift;
   c.rotation.set(-Math.atan2(c.position.y - orb.y, k * orb.dist), orb.yaw, 0);
 }
@@ -101,7 +104,7 @@ function moveWalk(dt) {
   const l = Math.hypot(f, r); if (l > 1) { f /= l; r /= l; }
   const sp = (keys.has('ShiftLeft') ? 11 : 5.5) * (1 - swim * 0.55), s = Math.sin(me.yaw), c = Math.cos(me.yaw), push = clamp(depth / 0.9, 0, 1) * 0.85;
   me.x = clamp(me.x + ((c * r - s * f) * sp + vx * push) * dt, -LIM, LIM); me.z = clamp(me.z + ((-s * r - c * f) * sp + vz * push) * dt, -LIM, LIM);
-  if (depth < 1) blockTrees(ground);
+  if (depth < 1 && a[22] < 0.4) blockTrees(ground); // поваленное дерево не мешает
   if (!sim.ready) return;
   if (me.y === 0) me.y = ground;
   const foot = Math.max(ground, ground + depth - 1.35); // в глубокой воде плывём
@@ -120,10 +123,10 @@ function blockTrees(ground) {
 }
 
 /* ---------- сохранение на устройстве ---------- */
-let saveT = 0, saving = false;
+let saveT = 0, saving = false, noSave = false;
 async function doSave() {
-  if (saving || !S.ready || !sim.edited || params.has('seed')) return; saving = true; const s = sim, seed = S.seed;
-  try { const d = await s.save(); if (d && s === sim) await saveIsland({ ...d, seed }); s.edited = false; } catch (e) { console.warn('Не сохранилось', e); } saving = false;
+  if (saving || !S.ready || !sim.edited || params.has('seed')) return; saving = true; const s = sim, seed = S.seed; s.edited = false; // правки во время записи попадут в следующее сохранение
+  try { const d = await s.save(); if (d && s === sim) await saveIsland({ ...d, seed }); else s.edited = true; } catch (e) { s.edited = true; console.warn('Не сохранилось', e); if (!noSave) { noSave = true; tip('Остров не сохраняется: в браузере нет места или включён режим инкогнито'); } } saving = false;
 }
 function autosave(now) { if (now - saveT > 45000 && !S.down) { saveT = now; doSave(); } }
 
@@ -142,7 +145,8 @@ const ptr = new Map(); let gest = null, joy = null;
 const isUse = () => S.tool > 0;
 canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 canvas.addEventListener('pointerdown', (e) => {
-  $('menu').hidden = true; try { canvas.setPointerCapture(e.pointerId); } catch { /* указатель уже отпущен */ }
+  if (!$('menu').hidden) { $('menu').hidden = true; if (!S.walk) return; } // касание закрывает меню, а не копает
+  try { canvas.setPointerCapture(e.pointerId); } catch { /* указатель уже отпущен */ }
   const p = { x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, b: e.button, type: e.pointerType, moved: 0, t: performance.now() }; ptr.set(e.pointerId, p);
   if (S.walk) {
     if (e.pointerType === 'mouse') { if (document.pointerLockElement !== canvas) { try { canvas.requestPointerLock()?.catch?.(() => {}); } catch { /* без захвата тоже можно */ } } else if (e.button === 0) use(true); return; }
@@ -175,7 +179,7 @@ canvas.addEventListener('pointermove', (e) => {
 const up = (e) => {
   const p = ptr.get(e.pointerId); if (!p) return; ptr.delete(e.pointerId);
   if (p.joy) { joy = null; me.mx = me.my = 0; $('stick').firstElementChild.style.transform = ''; }
-  if (p.wait) { clearTimeout(p.wait); p.wait = 0; if (!ptr.size && e.type === 'pointerup') { use(true); setTimeout(() => use(false), 60); return; } }
+  if (p.wait) { clearTimeout(p.wait); p.wait = 0; if (!ptr.size && e.type === 'pointerup') { use(true); S.tap = S.down; return; /* короткое касание: ровно один мазок */ } }
   if (!ptr.size || S.walk && p.type === 'mouse') use(false);
 };
 canvas.addEventListener('pointerup', up); canvas.addEventListener('pointercancel', up);
@@ -184,13 +188,14 @@ addEventListener('blur', () => { keys.clear(); use(false); });
 addEventListener('keydown', (e) => {
   if (e.target.matches?.('select')) return; if (e.code === 'Space') e.preventDefault(); keys.add(e.code); if (e.repeat) return;
   const d = /^Digit([1-5])$/.exec(e.code); if (d) setTool(+d[1] - 1); if (e.code === 'KeyF' && S.ready) setWalk(!S.walk); if (e.code === 'KeyZ' && S.ready) $('undo').click();
+  if (e.code === 'Escape') $('menu').hidden = true;
   if (e.code === 'BracketLeft') setSize(S.size - 1.5); if (e.code === 'BracketRight') setSize(S.size + 1.5);
 });
 addEventListener('keyup', (e) => keys.delete(e.code)); addEventListener('resize', () => view && resize());
-document.addEventListener('visibilitychange', () => { S.paused = document.hidden; if (document.hidden) doSave(); sound.pause(document.hidden); last = performance.now(); });
+document.addEventListener('visibilitychange', () => { S.paused = document.hidden; if (document.hidden) { ptr.clear(); joy = null; me.mx = me.my = 0; use(false); if (sim) sim.edited ||= sim.changed; doSave(); store.set('sc', scale.toFixed(2)); } sound.pause(document.hidden); last = performance.now(); });
 function turn(dx, dy) { orb.yaw -= dx * 0.005; orb.pitch = clamp(orb.pitch + dy * 0.004, 0.06, 1.5); }
 function look(dx, dy) { me.yaw -= dx; me.pitch = clamp(me.pitch - dy, -1.5, 1.5); }
-function use(on) { if (on && S.tool === 4) { placeSpring(); return; } sound.start(); if (on && !S.down && isUse()) { S.fresh = true; sim.snapshot(); showUndo(); } S.down = on && isUse(); }
+function use(on) { if (on && S.tool === 4) { placeSpring(); return; } sound.start(); if (on && !S.down && isUse()) { S.fresh = true; sim.snapshot(); showUndo(); } S.down = on && isUse(); S.tap = false; }
 
 /* ---------- кнопки ---------- */
 const NAMES = ['Осмотр', 'Копать', 'Насыпать', 'Лить', 'Родник'];
@@ -199,8 +204,8 @@ let tipT; function tip(t) { if (!t) return; $('tip').textContent = t; $('tip').c
 function setTool(t) { S.tool = t; S.down = false; document.querySelectorAll('#tools button').forEach((b) => { b.classList.toggle('on', +b.dataset.t === t); b.setAttribute('aria-pressed', +b.dataset.t === t); }); $('sizeBox').hidden = t < 1 || t > 3; $('act').textContent = NAMES[t]; $('act').hidden = !(S.walk && touch && t > 0); tip(HINT[t] + (touch && t && !S.walk && !store.get('two') ? '. Двумя пальцами крутишь камеру' : '')); if (touch && t) store.set('two', 1); }
 function setSize(v) { S.size = clamp(v, 2.5, 26); $('size').value = S.size; }
 function setWalk(on) {
-  S.walk = on; use(false); $('walk').textContent = on ? 'Сверху' : 'Пешком'; $('walk').classList.toggle('on', on); $('cross').hidden = !on; $('stick').hidden = !(on && touch); $('act').hidden = !(on && touch && S.tool > 0);
-  if (on) { me.y = 0; sim.ready = false; me.yaw = orb.yaw; if (me.look !== undefined) { me.yaw = me.look; me.pitch = -0.12; me.look = undefined; } else { me.x = orb.x; me.z = orb.z; } if (S.size > 8) setSize(4); tip(touch ? 'Левый палец: идти. Правый: смотреть' : 'Щёлкни по игре, чтобы смотреть мышью. WASD: идти, пробел: прыжок'); }
+  S.walk = on; use(false); $('walk').textContent = on ? 'Сверху' : 'Пешком'; $('walk').classList.toggle('on', on); $('cross').hidden = !on; $('stick').hidden = !(on && touch); $('act').hidden = !(on && touch && S.tool > 0); $('jump').hidden = !(on && touch);
+  if (on) { me.y = 0; sim.stale(); me.yaw = orb.yaw; if (me.look !== undefined) { me.yaw = me.look; me.pitch = -0.12; me.look = undefined; } else { me.x = orb.x; me.z = orb.z; } if (S.size > 8) setSize(4); tip(touch ? 'Левый палец: идти. Правый: смотреть' : 'Щёлкни по игре, чтобы смотреть мышью. WASD: идти, пробел: прыжок'); }
   else { document.exitPointerLock?.(); orb.x = me.x; orb.z = me.z; orb.yaw = me.yaw; orb.dt = Math.min(orb.dt, 90); orb.dist = 20; orb.lift = 0; orb.pitch = 0.5; }
 }
 const ERO = [[0, 'выключен'], [1, 'обычный'], [4, 'сильный'], [12, 'бешеный']];
@@ -211,7 +216,7 @@ $('size').addEventListener('input', (e) => { S.size = +e.target.value; });
 const WAVE = [[0.4, 'штиль'], [1.3, 'лёгкие'], [3.1, 'крутые'], [4.4, 'большие'], [6, 'шторм']];
 function applyWave() { const w = WAVE[+$('wave').value]; $('waveV').textContent = w[1]; view.waves = w[0]; if (sim) sim.wave = 0.35 + w[0] * 0.42; }
 $('wave').value = store.get('wave') ?? 2; $('wave').addEventListener('input', () => { applyWave(); store.set('wave', $('wave').value); });
-$('ero').value = 1; $('ero').addEventListener('input', applyEro);
+$('ero').value = store.get('ero') ?? 1; $('ero').addEventListener('input', () => { applyEro(); store.set('ero', $('ero').value); });
 $('menuB').addEventListener('click', () => { $('menu').hidden = !$('menu').hidden; fpsUI(); });
 function fpsUI() { $('fps').textContent = `Сейчас ${Math.round(1000 / ema)} кадров в секунду, чёткость ${Math.round(scale * 100)}%`; } setInterval(() => $('menu').hidden || fpsUI(), 1000);
 $('walk').addEventListener('click', () => { if (S.ready) setWalk(!S.walk); });
@@ -235,7 +240,7 @@ function flight(dt) {
 let sure = -1e9;
 $('fresh').addEventListener('click', () => {
   if (performance.now() - sure > 4000) { sure = performance.now(); $('fresh').textContent = 'Этот остров пропадёт. Нажми ещё раз'; setTimeout(() => { $('fresh').textContent = 'Новый остров'; }, 4000); return; }
-  sure = -1e9; $('fresh').textContent = 'Новый остров'; $('menu').hidden = true; if (S.walk) setWalk(false); newIsland((Math.random() * 1e9) | 0); });
+  sure = -1e9; $('fresh').textContent = 'Новый остров'; $('menu').hidden = true; if (S.walk) setWalk(false); newIsland((Math.random() * 1e9) | 0, null, true).catch((e) => { console.error(e); fail('Не получилось создать остров: ' + e.message); }); });
 $('undo').addEventListener('click', () => { if (S.ready && sim.restore()) { S.down = false; tip('Вернул как было'); showUndo(); } });
 function showUndo() { $('undo').disabled = !sim.undo.length; }
 const sndUI = () => { $('snd').textContent = sound.on ? 'Выключить звук' : 'Включить звук'; };
@@ -245,6 +250,10 @@ $('hour').addEventListener('input', (e) => { view.setHour(+e.target.value); hour
 function hourUI() { const h = +$('hour').value; $('hourV').textContent = `${Math.floor(h)}:${String(Math.round(h % 1 * 60)).padStart(2, '0')}`; }
 $('qual').value = N; $('qual').addEventListener('change', async (e) => { store.set('n2', e.target.value); await doSave(); location.reload(); });
 $('act').addEventListener('pointerdown', (e) => { e.preventDefault(); $('act').setPointerCapture(e.pointerId); use(true); }); for (const t of ['pointerup', 'pointercancel']) $('act').addEventListener(t, () => use(false));
+$('jump').addEventListener('pointerdown', (e) => { e.preventDefault(); me.jump = true; });
+const full = () => document.fullscreenElement; $('full').hidden = !document.fullscreenEnabled; $('full').addEventListener('click', () => { (full() ? document.exitFullscreen() : document.documentElement.requestFullscreen({ navigationUI: 'hide' })).catch(() => {}); }); document.addEventListener('fullscreenchange', () => { $('full').textContent = full() ? 'Выйти из полного экрана' : 'Во весь экран'; });
+// ползунок отпускает клавиатуру, иначе стрелки крутят его, а не камеру
+document.querySelectorAll('input[type=range]').forEach((r) => r.addEventListener('change', () => r.blur()));
 $('help').textContent = touch ? 'Осмотр: один палец крутит камеру, два пальца двигают и приближают.\nС инструментом: один палец работает, два крутят камеру.' : 'Левая кнопка: инструмент. Правая: крутить камеру. Колесо: ближе и дальше. WASD: двигаться. Клавиши 1-5: инструменты, [ и ]: размер, F: пешком, Z: отменить.';
 setTool(0);
 

@@ -220,5 +220,7 @@ export function generateIsland(N, seed) {
       const s = Math.hypot(x - p[0], z - p[1]) + sl * 25; if (s < best) { best = s; start = { x, z, tx: p[0], tz: p[1] }; } } }
   const shore = shoreField(h, M, noise);
   const open = (l) => l.filter((t) => Math.hypot(t.x - start.x, t.z - start.z) > 9); // у места старта ничего не загораживает вид
-  return { shore, data, veg, trees: open(trees), bushes: open(bushes), rocks, springs, start, rivers };
+  // на гребнях и у обрывов грунт сразу осыпается, дерево там стояло бы криво
+  const firm = (t) => { const k = at(t.x, t.z); for (const [d, r] of [[1, 1], [-1, 1], [N, 1], [-N, 1], [N + 1, 1.414], [N - 1, 1.414], [1 - N, 1.414], [-N - 1, 1.414]]) if (Math.abs(B[k + d] - B[k]) > 0.85 * r * l) return false; return true; };
+  return { shore, data, veg, trees: open(trees).filter(firm), bushes: open(bushes), rocks, springs, start, rivers };
 }

@@ -11,6 +11,6 @@ const srv = http.createServer((q, r) => { const f = path.join(root, q.url.split(
     const s = game.sim, N = s.N, read = () => { const t = [...s.av, ...s.ag].find((x) => x.textures[0] === s.A), a = new Float32Array(N * N * 4); game.view.r.readRenderTargetPixels(t, 0, 0, N, N, a); let land = 0, bad = 0, river = 0; for (let i = 0; i < a.length; i += 4) { land += a[i] + a[i + 2]; if (!(Math.abs(a[i]) + a[i + 1] < 500) || a[i + 1] < 0) bad++; if (a[i] > 2 && a[i + 1] > 0.05) river++; } return { land, bad, river }; };
     const a = read(); for (let i = 0; i < 300; i++) s.step(); game.tick(0.02); const b = read(); document.getElementById('tsu').click(); s.step(260); game.tick(0.02); return [a, b, read()]; // потом цунами
   });
-  const [a, z, t] = res, drift = Math.abs(z.land - a.land) / 512 ** 2; if (z.bad || t.bad) errs.push('Сломанных клеток: ' + z.bad + ', при цунами ' + t.bad); if (drift > 0.002) errs.push('Земля теряется: ' + drift + ' м на клетку'); if (z.river < 200) errs.push('Реки пересохли: ' + z.river);
+  const [a, z, t] = res, drift = Math.max(Math.abs(z.land - a.land), Math.abs(t.land - a.land)) / 512 ** 2; if (z.bad || t.bad) errs.push('Сломанных клеток: ' + z.bad + ', при цунами ' + t.bad); if (drift > 0.002) errs.push('Земля теряется: ' + drift + ' м на клетку'); if (z.river < 200) errs.push('Реки пересохли: ' + z.river);
   console.log(errs.length ? errs.join('\n') : 'OK: ошибок нет', JSON.stringify(res)); await b.close(); srv.close(); process.exit(errs.length ? 1 : 0);
 })();
