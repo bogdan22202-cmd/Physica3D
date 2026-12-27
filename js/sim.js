@@ -71,8 +71,8 @@ float slump(vec4 a, vec4 n, float dist, float wa, float wn){ float dh=a.x-n.x, w
 void main(){ ivec2 c=ivec2(gl_FragCoord.xy); vec4 a=rd(tA,c), g=rd(tG,c); if(a.x<-14.){ oA=a; oG=g; return; } vec4 v=rd(tV,c);
   float out_=0.; for(int j=-1;j<=1;j++) for(int i=-1;i<=1;i++){ if(i==0&&j==0) continue; ivec2 q=c+ivec2(i,j); if(any(lessThan(q,ivec2(0)))||any(greaterThanEqual(q,ivec2(N)))) continue; vec4 b=rd(tA,q); if(b.x<-14.) continue; out_+=slump(a,b,L*length(vec2(i,j)),v.w,rd(tV,q).w); }
   a.x-=out_; a.w=max(0.,a.w-out_);
-  float sp=length(v.xy), sea=mix(.04,1.,smoothstep(1.2,2.8,a.x+a.y)), C=min(a.y,1.6)*.045*smoothstep(.5,5.,sp)*sea, ch=0.;
-  if(C>a.z){ ch=min((C-a.z)*min(.5,.45*uEro*dt), .08); float so=min(ch,a.w); ch=so+(ch-so)*.05; a.w-=so; a.x-=ch; a.z+=ch; }
+  float sp=length(v.xy), sea=mix(.04,1.,smoothstep(1.2,2.8,a.x+a.y)), C=min(a.y,1.6)*.045*sqrt(max(uEro,1.))*smoothstep(.5,5.,sp)*sea, ch=0.;
+  if(C>a.z){ ch=min((C-a.z)*min(.5,.45*uEro*dt), .08); float so=min(ch,a.w); ch=so+(ch-so)*min(.3,.05*max(uEro,1.)); a.w-=so; a.x-=ch; a.z+=ch; }
   else { float dep=(a.z-C)*min(1., (a.y<.02?4.:.5)*max(1.,uEro*.5)*dt); a.z-=dep; a.x+=dep; a.w+=dep; ch=-dep; }
   float kill=smoothstep(.0,.02,abs(ch)/dt)*.9+smoothstep(.05,.4,a.y)*.25+smoothstep(.02,.2,abs(out_)/dt)*1.5;
   g.x=clamp(g.x+dt*((a.x>2.2&&a.w>.3&&a.y<.02)?.010:0.)-dt*kill*g.x*2.,0.,1.); g.y=max(0.,g.y-dt*.02); g.z=clamp(g.z+dt*.22*smoothstep(.7,2.2,a.y),0.,1.); oA=a; oG=g; }`;

@@ -37,7 +37,9 @@ function boot() {
   renderer.debug.onShaderError = (g, p, vs, fs) => { console.error('Шейдер не собрался', g.getProgramInfoLog(p), g.getShaderInfoLog(vs), g.getShaderInfoLog(fs)); if (tier > 0 && !params.has('g')) { store.set('g2', tier - 1); location.reload(); } else if (!broken) { broken = true; fail('Видеокарта не смогла собрать картинку. Обнови браузер или открой игру на другом устройстве.'); } }; let broken = false;
   view = new View(renderer, tier); $('hour').value = params.get('hour') || store.get('hour') || 9.5; view.setHour(+$('hour').value); hourUI(); resize(); return true;
 }
-async function newIsland(seed, saved, keep) { // keep: остров выбран в меню, его надо запомнить
+// Увеличь GEN, если поменялась генерация: нетронутые острова тогда создаются заново, а не берутся из сохранения
+const GEN = 1;
+async function newIsland(seed, saved) {
   S.seed = seed;
   S.ready = false; $('load').classList.remove('off'); const bar = $('bar').firstElementChild;
   $('msg').textContent = 'Поднимаю остров со дна'; bar.style.width = '5%'; await nextFrame(); await nextFrame();
@@ -46,22 +48,24 @@ async function newIsland(seed, saved, keep) { // keep: остров выбран
   $('msg').textContent = saved ? 'Возвращаю твой остров' : 'Пускаю реки к морю';
   const total = saved ? 60 : +(params.get('warm') || 700), ero = sim.erosion; sim.erosion = 0.15;
   for (let i = 0; i < total; i++) { sim.step(); if (i % 10 === 9) { bar.style.width = 10 + 90 * i / total + '%'; await nextFrame(); } }
-  sim.erosion = ero; sim.show(); sim.show(); sim.changed = !!saved; sim.edited = !saved && !!keep; sim.readWet(); $('msg').textContent = 'Навожу красоту'; await nextFrame(); await nextFrame();
+  sim.erosion = ero; sim.show(); sim.show(); sim.changed = !!saved && saved.changed !== false; sim.edited = !saved; sim.readWet(); $('msg').textContent = 'Навожу красоту'; await nextFrame(); await nextFrame();
   me.x = island.start.x; me.z = island.start.z; me.look = Math.atan2(-me.x, -me.z); sim.stale(); fly = null; tick(0.016); renderer.getContext().finish(); await nextFrame(); last = saveT = performance.now(); S.ready = true; showUndo(); $('load').classList.add('off'); doSave();
 }
 
 /* ---------- кадр ---------- */
 let last = 0, ema = 16, slow = 0, scale = clamp(+(store.get('sc') || 1) || 1, 0.5, 1), scaleT = 0;
 function resize() { const w = innerWidth, h = innerHeight, base = Math.min(devicePixelRatio || 1, TIERS[tier].dpr); renderer.setDrawingBufferSize(w, h, base * scale); view.cam.aspect = w / h; view.cam.fov = w < h ? 68 : 58; view.cam.updateProjectionMatrix(); }
-let bad = 1, badT = -1e9, goal = 16.7, cuts = [];
+let bad = 1, badT = -1e9, goal = 16.7, cuts = [], rest = 25000, degT = 0;
 function adapt(ms, now) { // цель 60 кадров: при просадке сразу снижаем разрешение картинки, потом осторожно возвращаем
   slow = ms < 100 ? 0 : slow + 1; if (!slow || slow > 3) ema += (ms - ema) * 0.06; /* одиночный рывок не в счёт */ if (now - scaleT < 1000) return; let s = scale;
   if (ema > goal * 1.12) {
     cuts.push(ema); const n = cuts.length;
     // три раза облегчили картинку, а кадров не прибавилось: телефон сам держит 30 (экономия заряда), портить картинку незачем
     if (n >= 4 && ema > 30 && ema < 36 && Math.abs(cuts[n - 4] - ema) < 1.2) { goal = 33.4; s = Math.max(scale, 0.9); cuts = []; }
-    else { bad = scale; badT = now; s = Math.max(0.5, scale * clamp(Math.sqrt(goal * 0.98 / ema), 0.78, 0.95)); if (scale <= 0.72) view.degrade(); } // мельчить дальше некрасиво, снимаем дорогие эффекты
-  } else { cuts = []; if (goal > 20 && ema < 25) goal = 16.7; if (ema < goal * 1.04 && now - badT > 6000) { s = Math.min(1, scale * 1.06); if (s > bad * 0.97 && now - badT < 25000) s = scale; } }
+    else { if (n === 1) rest = now - badT < rest * 2 ? Math.min(rest * 2, 300000) : 25000; /* не вышло вернуть чёткость: следующую попытку откладываем */ bad = scale; badT = now; s = Math.max(0.5, scale * clamp(Math.sqrt(goal * 0.98 / ema), 0.78, 0.95)); if (scale <= 0.72 && n > 3) view.degrade(); } // мельчить дальше некрасиво, снимаем дорогие эффекты
+  } else { cuts = []; if (goal > 20 && ema < 25) goal = 16.7;
+    if (scale < 0.65 && now - degT > 8000 && now - badT > 3000 && view.degrade()) { degT = now; rest = 25000; badT = Math.min(badT, now - 15000); } // кадров хватает, но картинка мутная: меняем дорогой эффект на чёткость
+    if (ema < goal * 1.04 && now - badT > 6000) { s = Math.min(1, scale * 1.06); if (s > bad * 0.97 && now - badT < rest) s = scale; } }
   if (Math.abs(s - scale) > 0.01) { scale = s; resize(); } scaleT = now;
 }
 function frame(now) {
@@ -94,7 +98,7 @@ function moveOrbit(dt) {
   if (sim.ready) { const a = sim.vals; orb.y += (Math.max(a[12] + a[13], 0) + 2 - orb.y) * Math.min(1, dt * 3); }
   c.position.set(orb.x + Math.sin(orb.yaw) * k * orb.dist, orb.y + Math.sin(orb.pitch) * orb.dist, orb.z + Math.cos(orb.yaw) * k * orb.dist);
   const g = Math.max(sim.ready ? sim.vals[8] + sim.vals[9] : 0, sim.changed ? -99 : groundAt(c.position.x, c.position.z)), m = WORLD / 2, inside = Math.max(Math.abs(c.position.x), Math.abs(c.position.z)) < m;
-  orb.lift = Math.max(0, (orb.lift || 0) + (Math.max(inside ? g : 0, 0) + 2.2 - c.position.y - (orb.lift || 0)) * Math.min(1, dt * 12)); c.position.y += orb.lift;
+  orb.lift = Math.max(0, (orb.lift || 0) + (Math.max(inside ? g : 0, 0) + 2.2 + view.waves * 0.5 * (inside && sim.ready ? clamp((sim.vals[9] - 3) / 6, 0, 1) : 1) - c.position.y - (orb.lift || 0)) * Math.min(1, dt * 12)); c.position.y += orb.lift;
   c.rotation.set(-Math.atan2(c.position.y - orb.y, k * orb.dist), orb.yaw, 0);
 }
 function pan(r, f) { const s = Math.sin(orb.yaw), c = Math.cos(orb.yaw); orb.x = clamp(orb.x + c * r - s * f, -LIM, LIM); orb.z = clamp(orb.z - s * r - c * f, -LIM, LIM); }
@@ -111,7 +115,7 @@ function moveWalk(dt) {
   if (me.y <= foot + 0.05) { me.y += (foot - me.y) * Math.min(1, dt * 14); me.vy = keys.has('Space') || me.jump ? 5.2 : 0; if (me.vy) me.y += 0.07; me.jump = false; } else me.vy -= 14 * dt;
   me.y = Math.max(me.y + me.vy * dt, Math.min(foot, me.y + 6 * dt)); if (me.y < foot - 1.5) me.y = foot;
   me.bob += Math.min(1, l) * sp * dt * (me.y < foot + 0.1 ? 1 : 0);
-  view.cam.position.set(me.x, me.y + 1.72 + Math.sin(me.bob * 1.6) * 0.045, me.z); view.cam.rotation.set(me.pitch, me.yaw, 0);
+  view.cam.position.set(me.x, me.y + 1.72 + Math.sin(me.bob * 1.6) * 0.045 + swim * view.waves * 0.4 * clamp((depth - 3) / 6, 0, 1), me.z); view.cam.rotation.set(me.pitch, me.yaw, 0);
 }
 
 /* ---------- стволы деревьев не пускают сквозь себя ---------- */
@@ -126,7 +130,7 @@ function blockTrees(ground) {
 let saveT = 0, saving = false, noSave = false;
 async function doSave() {
   if (saving || !S.ready || !sim.edited || params.has('seed')) return; saving = true; const s = sim, seed = S.seed; s.edited = false; // правки во время записи попадут в следующее сохранение
-  try { const d = await s.save(); if (d && s === sim) await saveIsland({ ...d, seed }); else s.edited = true; } catch (e) { s.edited = true; console.warn('Не сохранилось', e); if (!noSave) { noSave = true; tip('Остров не сохраняется: в браузере нет места или включён режим инкогнито'); } } saving = false;
+  try { const d = await s.save(); if (d && s === sim) await saveIsland({ ...d, seed, changed: s.changed, gen: GEN }); else s.edited = true; } catch (e) { s.edited = true; console.warn('Не сохранилось', e); if (!noSave) { noSave = true; tip('Остров не сохраняется: в браузере нет места или включён режим инкогнито'); } } saving = false;
 }
 function autosave(now) { if (now - saveT > 45000 && !S.down) { saveT = now; doSave(); } }
 
@@ -240,7 +244,7 @@ function flight(dt) {
 let sure = -1e9;
 $('fresh').addEventListener('click', () => {
   if (performance.now() - sure > 4000) { sure = performance.now(); $('fresh').textContent = 'Этот остров пропадёт. Нажми ещё раз'; setTimeout(() => { $('fresh').textContent = 'Новый остров'; }, 4000); return; }
-  sure = -1e9; $('fresh').textContent = 'Новый остров'; $('menu').hidden = true; if (S.walk) setWalk(false); newIsland((Math.random() * 1e9) | 0, null, true).catch((e) => { console.error(e); fail('Не получилось создать остров: ' + e.message); }); });
+  sure = -1e9; $('fresh').textContent = 'Новый остров'; $('menu').hidden = true; if (S.walk) setWalk(false); newIsland((Math.random() * 1e9) | 0).catch((e) => { console.error(e); fail('Не получилось создать остров: ' + e.message); }); });
 $('undo').addEventListener('click', () => { if (S.ready && sim.restore()) { S.down = false; tip('Вернул как было'); showUndo(); } });
 function showUndo() { $('undo').disabled = !sim.undo.length; }
 const sndUI = () => { $('snd').textContent = sound.on ? 'Выключить звук' : 'Включить звук'; };
@@ -261,6 +265,7 @@ if (boot()) {
   window.game = { S, doSave, orb, me, tick, setWalk, setTool, get sim() { return sim; }, get view() { return view; }, get island() { return island; }, aim };
   const start = async () => {
     const saved = params.has('seed') ? null : await loadIsland(N).catch(() => null);
+    if (saved?.changed === false && (saved.gen !== GEN || saved.moved)) return newIsland(saved.seed);
     if (saved) { try { return await newIsland(saved.seed, saved); } catch (e) { console.warn(e); } }
     return newIsland(+(params.get('seed') || 7));
   };
