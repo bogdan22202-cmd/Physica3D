@@ -17,8 +17,8 @@ vec3 sky(vec3 d){ vec3 c=skyBase(d); if(d.y>.015){ vec2 p=d.xz/(d.y+.12)*.055+uC
     float k=smoothstep(mix(.52,.30,uRainy),mix(.74,.62,uRainy),n)*smoothstep(.015,.16,d.y);
     float lit=1.-smoothstep(.55,.9,n)*.35; c=mix(c, mix(vec3(1.02,1.,.97),vec3(.5,.54,.58),uRainy)*lit+.25*pow(max(dot(d,uSun),0.),8.), k*.85); } return c; }
 vec3 fog(vec3 c, vec3 p){ vec3 v=p-uCam; float t=length(v); vec3 d=v/t; d.y=max(d.y,.0);
-  return mix(c, skyBase(normalize(d+vec3(0,.02,0))), 1.-exp(-pow(t*mix(.00042,.0011,uRainy),1.35))); }
-vec3 tone(vec3 x){ x*=.82; x=(x*(2.51*x+.03))/(x*(2.43*x+.59)+.14); return pow(clamp(x,0.,1.),vec3(1./2.2)); }
+  return mix(c, skyBase(normalize(d+vec3(0,.02,0))), 1.-exp(-pow(t*mix(.00030,.0011,uRainy),1.35))); }
+vec3 tone(vec3 x){ x*=.60; x=(x*(2.51*x+.03))/(x*(2.43*x+.59)+.14); return pow(clamp(x,0.,1.),vec3(1./2.2)); }
 `;
 
 const GRID_V = (water) => `precision highp float; precision highp int; precision highp sampler2D;
@@ -32,17 +32,18 @@ const LAND_F = `${COMMON}
 in vec3 vP; in float vD; out vec4 o; uniform sampler2D s0,s1,s2,tLight,tTrees,tP1; uniform float uR; uniform int uTool;
 void main(){ vec2 uv=vP.xz/${W}+.5; vec4 a=texture(s0,uv), b=texture(s1,uv), g=texture(s2,uv), li=texture(tLight,uv);
   float dist=length(vP-uCam);
-  vec4 n1=texture(tNoise,vP.xz*.021), n2=texture(tNoise,vP.xz*.13), n3=texture(tNoise,vP.xz*.71);
+  vec4 n1=texture(tNoise,vP.xz*.021); vec2 q2=mat2(.8,.6,-.6,.8)*vP.xz*.13, q3=mat2(.42,-.91,.91,.42)*vP.xz*.57; vec4 n2=texture(tNoise,q2), n3=texture(tNoise,q3);
   float slope=length(a.xy), det=1.-smoothstep(60.,260.,dist);
   // камень с полосами слоёв
   vec4 ns=texture(tNoise,vec2(vP.x+vP.z,vP.y*1.6)*.05);
-  float lay=.5+.5*sin(vP.y*1.9+n1.r*9.+ns.g*4.);
-  vec3 rock=mix(vec3(.21,.20,.19),vec3(.42,.385,.335),clamp(lay*.45+ns.r*.55,0.,1.))*(.72+.5*n3.g);
+  float lay=.5+.5*sin(vP.y*2.3+n1.r*3.+ns.g*2.);
+  vec3 rock=mix(vec3(.21,.20,.19),vec3(.42,.385,.335),clamp(lay*.14+ns.r*.5+n2.g*.36,0.,1.))*(.72+.5*n3.g);
   vec3 dirt=mix(vec3(.23,.145,.085),vec3(.40,.27,.165),n2.r)*(.78+.42*n3.r);
-  vec3 sand=mix(vec3(.68,.565,.38),vec3(.80,.70,.50),n2.g)*(.88+.22*n3.r);
-  vec3 grass=mix(vec3(.105,.20,.045),vec3(.30,.36,.09),n1.g*.55+n2.r*.45)*(.7+.55*n3.g);
+  vec3 sand=mix(vec3(.56,.45,.29),vec3(.70,.59,.40),n2.g)*(.88+.22*n3.r);
+  vec3 grass=mix(vec3(.075,.155,.035),vec3(.25,.30,.075),n1.g*.55+n2.r*.45)*(.7+.55*n3.g);
   float soilA=texture(s1,uv).x; // высота
   float fsand=smoothstep(3.6,1.4,soilA+n1.r*2.-1.);
+  if(dist<45.){ float hf=texture(tNoise,q3*5.3).g*.6+texture(tNoise,q3.yx*13.).g*.4, k=(1.-smoothstep(12.,45.,dist)); hf=mix(1.,.62+hf*.76,k); grass*=hf*hf; dirt*=hf; sand*=mix(1.,hf,.35); rock*=hf; }
   vec3 c=mix(dirt,sand,fsand);
   float rk=smoothstep(.62,.95,slope+(n2.r-.5)*.35);
   rk=max(rk, smoothstep(.35,.05,uSoil(uv))*.9);
@@ -52,8 +53,8 @@ void main(){ vec2 uv=vP.xz/${W}+.5; vec4 a=texture(s0,uv), b=texture(s1,uv), g=t
   float wet=b.w*(1.-vg*.6); c*=mix(vec3(1.),vec3(.52,.50,.48),wet);
   // нормаль с мелким рельефом
   float bump=(det*.55)*(1.-.5*fsand); vec2 e=vec2(.0035,0.);
-  vec2 bn=vec2(texture(tNoise,vP.xz*.13+e.xy).r-n2.r, texture(tNoise,vP.xz*.13+e.yx).r-n2.r)*6.
-        +vec2(texture(tNoise,vP.xz*.71+e.xy).g-n3.g, texture(tNoise,vP.xz*.71+e.yx).g-n3.g)*3.;
+  vec2 bn=vec2(texture(tNoise,q2+e.xy).r-n2.r, texture(tNoise,q2+e.yx).r-n2.r)*6.
+        +vec2(texture(tNoise,q3+e.xy).g-n3.g, texture(tNoise,q3+e.yx).g-n3.g)*3.;
   vec3 n=normalize(vec3(-a.x-bn.x*bump,1.,-a.y-bn.y*bump));
   vec2 tu=uv; float tsh=texture(tTrees,tu).r*smoothstep(.1,.5,g.z);
   float sh=li.x*(1.-.62*tsh), nl=max(dot(n,uSun),0.);
@@ -94,13 +95,13 @@ void main(){ float dist=length(vP-uCam); vec3 V=(uCam-vP)/dist;
   vec2 rn=(r1.xy*.9+r2.xy*.6)*amp + r3.xy*.07*sea;
   vec3 n=normalize(vec3(-sl.x-rn.x,1.,-sl.y-rn.y)); float nv=max(dot(n,V),.0);
   if(nv<.02){ n=normalize(n+V*(.03-nv)); nv=.03; }
-  float F=.02+.98*pow(1.-nv,5.); F*=smoothstep(.0,.10,d)*.95;
+  float F=.02+.98*pow(1.-nv,5.); F=mix(F,F+.10,smoothstep(.8,2.5,vP.y)); F*=smoothstep(.0,.10,d)*.95;
   vec3 R=reflect(-V,n); R.y=abs(R.y); vec3 rc=sky(R);
   ${!far && refl ? `{ float t=2.; for(int i=0;i<${refl};i++){ vec3 p=vP+R*t; vec2 u=p.xz/${W}+.5; if(any(lessThan(u,vec2(0)))||any(greaterThan(u,vec2(1)))) break;
       float h=textureLod(s1,u,0.).x; if(p.y<h&&h>.3){ vec3 gn=normalize(vec3(-textureLod(s0,u,0.).x,1.,-textureLod(s0,u,0.).y)); float vg=textureLod(s2,u,0.).z;
         vec3 gc=mix(vec3(.30,.27,.22),vec3(.13,.21,.06),vg)*(sunCol()*max(dot(gn,uSun),0.)*textureLod(tLight,u,0.).x+vec3(.35,.45,.6)); rc=fog(gc,p); break; }
       t=t*1.22+.8; } }` : ''}
-  float turb=clamp(se*22.,0.,1.);
+  float turb=clamp(se*14.-.08,0.,1.)*.85;
   vec3 amb=mix(vec3(.42,.56,.78),vec3(.4,.45,.5),uRainy);
   vec3 L_=sunCol()*(.35+.65*li)*max(uSun.y,0.)+amb*.6;
   vec3 deep=vec3(.006,.060,.095)*1.25, shal=vec3(.02,.21,.22), mud=vec3(.30,.20,.11);
@@ -108,12 +109,12 @@ void main(){ float dist=length(vP-uCam); vec3 V=(uCam-vP)/dist;
   vec3 sc=mix(mix(shal,deep,1.-exp(-d*.17)),mud,turb)*L_;
   // просвет солнца сквозь гребни
   sc+=vec3(.02,.20,.17)*sunCol()*.35*pow(max(dot(-V,uSun)*.5+.5,0.),3.)*smoothstep(.05,.5,length(sl))*(1.-turb);
-  float op=1.-exp(-path*mix(.17,2.6,turb));
+  float op=1.-exp(-path*mix(mix(.17,.62,smoothstep(.8,2.5,vP.y)),2.6,turb));
   vec3 H_=normalize(V+uSun); float gl=pow(max(dot(n,H_),0.),mix(900.,260.,smoothstep(50.,800.,dist)));
   vec3 spec=sunCol()*gl*7.*li*(1.-uRainy)*smoothstep(.02,.3,d);
   // пена
   vec2 fq=vP.xz; float ft=mix(texture(tNoise,(fq-f1)*.23).g,texture(tNoise,(fq-f2)*.23+.4).g,w)*.6+mix(texture(tNoise,(fq-f1)*.9).r,texture(tNoise,(fq-f2)*.9+.2).r,w)*.4;
-  float fm=smoothstep(1.02-fo*.9,1.30-fo*.75,ft+.32)*smoothstep(0.,.35,fo);
+  float fm=smoothstep(1.02-fo*.60,1.30-fo*.48,ft+.32)*smoothstep(0.,.35,fo);
   ${far ? '' : `float edge=smoothstep(.22,.03,d)*smoothstep(1.2,.6,vP.y)*smoothstep(.35,.7,ft+.18); fm=max(fm,edge*.7);`}
   float cr=smoothstep(.34,.62,ft*.9+length(sl)*1.6-.25)*sea*smoothstep(.10,.30,length(sl)); fm=max(fm,cr*.65);
   vec3 fc=mix(vec3(.93),vec3(.70,.60,.48),turb*.7)*(sunCol()*.36*(.4+.6*li)+amb*.55);

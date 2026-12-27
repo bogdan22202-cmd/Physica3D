@@ -33,7 +33,7 @@ float face(vec4 a, vec4 b, float q, float qm, float qp){
   if(d<1e-4) return 0.;
   q = mix(q, .5*(qm+qp), .02);
   q += dt*G*d*(ha-hb);
-  float n = 0.045 + .05*smoothstep(1.,3.,.5*(a.x+b.x));       // дно гладкое, русла шероховатые
+  float n = 0.045 + .075*smoothstep(1.,3.,.5*(a.x+b.x));       // дно гладкое, русла шероховатые
   q /= 1. + dt*G*n*n*abs(q)/(L*pow(d, 2.3333)+1e-5);
   float don = q>0. ? a.y : b.y, m = .24*don*L*L/dt;            // не вылить больше, чем есть
   return clamp(q,-m,m);

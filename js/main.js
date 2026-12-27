@@ -37,7 +37,7 @@ async function newIsland(seed) {
   const total = +(params.get('warm') || 900), ero = sim.erosion; sim.erosion = 0.15;
   for (let i = 0; i < total; i++) { sim.step(0.033); if (i % 30 === 29) { bar.style.width = 10 + 90 * i / total + '%'; await nextFrame(); } }
   sim.erosion = ero;
-  me.x = island.start.x; me.z = island.start.z; sim.ready = false; last = performance.now(); S.ready = true; $('load').classList.add('off');
+  me.x = island.start.x; me.z = island.start.z; me.look = Math.atan2(me.x - (island.start.tx ?? 0), me.z - (island.start.tz ?? 0)); sim.ready = false; last = performance.now(); S.ready = true; $('load').classList.add('off');
 }
 
 /* ---------- кадр ---------- */
@@ -167,7 +167,7 @@ function setTool(t) { S.tool = t; S.down = false; document.querySelectorAll('#to
 function setSize(v) { S.size = clamp(v, 2.5, 26); $('size').value = S.size; }
 function setWalk(on) {
   S.walk = on; use(false); $('walk').textContent = on ? 'Сверху' : 'Пешком'; $('walk').classList.toggle('on', on); $('cross').hidden = !on; $('stick').hidden = !(on && touch); $('act').hidden = !(on && touch && S.tool > 0);
-  if (on) { me.y = 0; sim.ready = false; me.yaw = orb.yaw; if (!S.walked) S.walked = true; else { me.x = orb.x; me.z = orb.z; } if (S.size > 8) setSize(4); tip(touch ? 'Левый палец: идти. Правый: смотреть' : 'Щёлкни по игре, чтобы смотреть мышью. WASD: идти, пробел: прыжок'); }
+  if (on) { me.y = 0; sim.ready = false; me.yaw = orb.yaw; if (me.look !== undefined) { me.yaw = me.look; me.pitch = -0.12; me.look = undefined; } else { me.x = orb.x; me.z = orb.z; } if (S.size > 8) setSize(4); tip(touch ? 'Левый палец: идти. Правый: смотреть' : 'Щёлкни по игре, чтобы смотреть мышью. WASD: идти, пробел: прыжок'); }
   else { document.exitPointerLock?.(); orb.x = me.x; orb.z = me.z; orb.yaw = me.yaw; orb.dt = Math.min(orb.dt, 90); orb.dist = 20; orb.lift = 0; orb.pitch = 0.5; }
 }
 const ERO = [[0, 'выключен'], [1, 'обычный'], [4, 'сильный'], [12, 'бешеный']];

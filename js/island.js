@@ -189,9 +189,12 @@ export function generateIsland(N, seed) {
     if (rand() > dens) continue;
     trees.push({ x, z, b, palm, s: 0.7 + rand() * 0.65, r: rand() * 6.283 });
   }
-  const springs = rivers.map((r) => { const p = r.pts[3]; return { x: p[0], z: p[1], r: 4.5, q: 5.5, own: false }; });
+  const springs = rivers.map((r) => { const p = r.pts[3]; return { x: p[0], z: p[1], r: 4.5, q: 10, own: false }; });
   // Точка старта пешком: берег, самая пологая суша рядом с устьем
   let start = { x: 0, z: 0 };
-  if (rivers[0]) { const p = rivers[0].pts[Math.floor(rivers[0].pts.length * 0.78)]; start = { x: p[0] + 9, z: p[1] + 9 }; }
+  if (rivers[0]) { const p = rivers[0].pts[Math.floor(rivers[0].pts.length * 0.78)]; let best = 1e9;
+    for (let j = 1; j < N - 1; j++) for (let i = 1; i < N - 1; i++) { const k = j * N + i; if (B[k] < 3 || B[k] > 12 || chan[k] < 2.2) continue;
+      const x = (i + 0.5) * l - WORLD / 2, z = (j + 0.5) * l - WORLD / 2, sl = Math.abs(B[k + 1] - B[k - 1]) + Math.abs(B[k + N] - B[k - N]);
+      const s = Math.hypot(x - p[0], z - p[1]) + sl * 25; if (s < best) { best = s; start = { x, z, tx: p[0], tz: p[1] }; } } }
   return { data, veg, trees, springs, start, rivers };
 }
