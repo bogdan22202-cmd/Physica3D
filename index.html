@@ -34,6 +34,7 @@
   <p id="windV"></p>
   <label class="row">Размыв земли <b id="eroV"></b><input id="ero" type="range" min="0" max="3" step="1"></label>
   <label class="row">Время суток <b id="hourV"></b><input id="hour" type="range" min="0" max="23.75" step="0.25" value="9.5"></label>
+  <label class="row">Длительность суток <select id="dayMinutes"><option value="30">30 мин</option><option value="60">60 мин</option><option value="90" selected>90 мин</option><option value="120">120 мин</option><option value="180">180 мин</option></select></label>
   <button id="clock" class="wide">Время идёт само</button>
   <button id="tsu" class="wide">Пустить цунами</button>
   <button id="mega" class="wide">Пустить мегацунами</button>
@@ -73,6 +74,7 @@
   <div id="hydroBox" hidden>
     <div id="hydroBuild">
       <label class="row"><span id="hydroLabel">Высота над берегами</span><b id="hydroV">5 м</b><input id="hydroValue" type="range" min="1" max="30" step="1" value="5" aria-label="Параметр сооружения"></label>
+      <label id="hydroLengthBox" class="row">Длина стены <b id="hydroLengthV">По точкам</b><input id="hydroLength" type="range" min="0" max="250" step="5" value="0" aria-label="Длина стены"></label>
       <p id="hydroHint" aria-live="polite"></p>
       <button id="hydroCancel" class="wide" hidden>Отменить первую точку</button>
     </div>

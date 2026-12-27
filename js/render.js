@@ -153,11 +153,18 @@ export class View {
       if (!this.frustum.intersectsBox(B)) return; if (split) { const h = s / 2; rec(x, z, h); rec(x + h, z, h); rec(x, z + h, h); rec(x + h, z + h, h); return; } if (out.length < 1600) out.push([d, x, z, s]); };
     if (water) rec(-4 * WORLD, -4 * WORLD, 8 * WORLD); else rec(-HW, -HW, WORLD); out.sort((a, b) => a[0] - b[0]); out.forEach(([, x, z, s], i) => { A[i * 4] = x; A[i * 4 + 1] = z; A[i * 4 + 2] = s / P; A[i * 4 + 3] = s; }); o.g.instanceCount = out.length; o.a.clearUpdateRanges(); o.a.addUpdateRange(0, out.length * 4); o.a.needsUpdate = true;
   }
-  updateHydro(sim,pending) {
-    if(this.hydroSim===sim && this.hydroVersion===sim.hydroVersion && this.hydroPending===pending)return;
-    if(this.hydroMesh){this.scene.remove(this.hydroMesh);this.hydroMesh.geometry.dispose();this.hydroMesh.material.dispose();}
-    this.hydroSim=sim;this.hydroVersion=sim.hydroVersion;this.hydroPending=pending;
-    this.hydroMesh=hydroMesh(sim.hydro,sim.N,pending,this.u);if(this.hydroMesh)this.scene.add(this.hydroMesh);
+  updateHydro(sim,pending,preview) {
+    const change=(name,items,point)=>{
+      const old=this[name];if(old){this.scene.remove(old);old.geometry.dispose();old.material.dispose();}
+      this[name]=hydroMesh(items,sim.N,point,this.u,name==='hydroGuide');if(this[name])this.scene.add(this[name]);
+    };
+    if(this.hydroSim!==sim||this.hydroVersion!==sim.hydroVersion){
+      change('hydroMesh',sim.hydro,null);this.hydroVersion=sim.hydroVersion;
+    }
+    if(this.hydroSim!==sim||this.hydroPending!==pending||this.hydroPreview!==preview){
+      change('hydroGuide',preview?[preview]:[],pending);this.hydroPending=pending;this.hydroPreview=preview;
+    }
+    this.hydroSim=sim;
   }
   render(sim, dt) {
     const u = this.u, c = this.cam, q = this.q, r = this.r, W_ = this.weather; this.sim = sim; u.uClock.value += dt; u.uWind.value.copy(W_.vec); u.uGO.value.copy(W_.offset); this.sky.off.copy(W_.offset); u.uCam.value.copy(c.position); const rainy = u.uRainy.value; sim.tsuShown(u.uTs.value);
@@ -172,7 +179,7 @@ export class View {
     const ground = sim.ready ? Math.max(0, sim.vals[8]) : 0, f = this.tmp.set(0, 0, -1).applyQuaternion(c.quaternion).clone(), hgt = Math.max(1.5, c.position.y - ground), reach = Math.min(900, f.y < -0.04 ? hgt / -f.y : hgt * 12), far = Math.max(26, reach * (hgt < 6 ? 0.35 : 0.9)); u.uFw.value.set(f.x, f.z).normalize();
     { // камера под водой
       const a = sim.vals, k = sim.ready && a[9] > 0.4 ? Math.min(1, Math.max(0, (a[8] + a[9] - 0.05 - c.position.y) / 0.35)) : 0, m = this.mud = (this.mud || 0) + ((sim.flood > 0 && a[8] > -8 ? 1 : 0) - (this.mud || 0)) * Math.min(1, dt * 0.7); this.sub = k; u.uSub.value.set(0.012 + 0.125 * m, 0.115 - 0.03 * m, 0.135 - 0.09 * m, k * (0.05 + 0.13 * m)); }
-    u.uFlH.value = sim.floodH; this.logs.visible = sim.changed && !!sim.logs; this.spray.visible = !!w && !this.sub; if (this.logs.visible) { sim.drift(dt * (this.calm ?? 1)); u.tLogs.value = sim.logs[0].textures[0]; u.tLogB.value = sim.logs[0].textures[1]; u.tTrees_.value = sim.trees; }
+    u.uFlH.value = sim.floodH; this.logs.visible = sim.changed && !!sim.logs; this.spray.visible = !!w && !this.sub; if (this.logs.visible) { if(this.calm!==0)sim.drift(dt * (this.calm ?? 1)); u.tLogs.value = sim.logs[0].textures[0]; u.tLogB.value = sim.logs[0].textures[1]; u.tTrees_.value = sim.trees; }
     if (sim.tumble(dt * (this.calm ?? 1))) this.rolled = sim.rockPos; const moved = this.rolled && this.follow(dt); this.puff.visible = !this.sub && this.tier > 0 && (sim.flood > 0 || sim.stir > 0);
     this.sortView(f); if (moved) this.stones(); if (n % q.every === 0) this.shadows(f.clone().multiplyScalar(Math.min(reach, hgt < 6 ? 30 : reach)).add(c.position), far);
     if (this.farOk && this.half > 300) u.uShP2.value.w = 0; else if (n % 12 === 1 || !u.uShP2.value.w) this.shadows(f.clone().setY(0).multiplyScalar(260).add(c.position).setY(ground), 0, true), this.farOk = true; // первый раз рисуем всегда: пустую карту теней видеокарта не принимает и бросает весь кадр

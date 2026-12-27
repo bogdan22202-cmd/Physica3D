@@ -8,6 +8,7 @@ export const KINDS = {
   rain: { name: 'Дождь', wind: 0.95, wave: 2.8, rain: 1, next: ['clear', 'storm', 'windy'] },
   storm: { name: 'Шторм', wind: 2.3, wave: 5.8, rain: 1, next: ['rain', 'windy'] },
 };
+export const advanceHour = (hour, seconds, dayMinutes) => (hour + seconds * 24 / (dayMinutes * 60)) % 24;
 const ease = (a, b, k) => a + (b - a) * k;
 export class Weather {
   constructor(mode = 'auto', kind = 'clear') {

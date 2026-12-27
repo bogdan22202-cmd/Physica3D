@@ -222,14 +222,34 @@ export class Sim {
   step(n = 1) { for (let k = 0; k < n; k++) { this.task(0); this.task(1); this.task(2); } }
   // Вызывается каждый кадр: распределяет работу равномерно
   advance(time) {
+    if(!(time>0))return; // пауза не запускает даже первый проход
     this.gT = (this.gT || 0) + time;
-    this.acc += Math.min(time / this.DT, 6); let whole = Math.floor(this.acc); const fast = whole >= 1 && time > this.DT;
-    if (fast) { if (this.phase) { for (let i = this.phase; i < 3; i++) this.task(i); this.phase = 0; whole--; } this.step(Math.max(0, whole)); this.acc -= Math.floor(this.acc); this.mark(); this.hh.reverse(); this.ss.reverse(); this.run('HEIGHTS', this.hh[1]); this.surf(); this.mix = 1; return; }
-    const P = 5; let want = Math.min(P, Math.floor(this.acc * P) + 1);
-    if (this.acc >= 1) want = P;
-    while (this.phase < want) { const i = this.phase++; if (i < 3) this.task(i); else if (i === 3) this.run('HEIGHTS', this.spare || (this.spare = this.mkH())); else { this.nextS ||= this.mkS(); this.u.tH.value = this.spare.texture; this.run('SURFACE', this.nextS); } }
-    if (this.acc >= 1) { this.acc -= 1; this.phase = 0; this.mark(); [this.hh[0], this.hh[1], this.spare] = [this.hh[1], this.spare, this.hh[0]]; [this.ss[0], this.ss[1], this.nextS] = [this.ss[1], this.nextS, this.ss[0]]; }
-    this.mix = Math.min(1, this.acc);
+    // Сохраняем небольшое отставание вместо потери времени при просадке FPS.
+    // Ограничиваем очередь и число шагов за кадр, чтобы не перегрузить GPU.
+    this.acc = Math.min(12,this.acc + time / this.DT);
+    const whole=Math.min(6,Math.floor(this.acc+1e-9));
+    const prepare=want=>{
+      while(this.phase<want){
+        const i=this.phase++;
+        if(i<3)this.task(i);
+        else if(i===3)this.run('HEIGHTS',this.spare||(this.spare=this.mkH()));
+        else {this.nextS ||= this.mkS();this.u.tH.value=this.spare.texture;this.run('SURFACE',this.nextS);}
+      }
+    };
+    if(whole>=2){
+      // Два последних состояния всегда разделены ровно одним физическим шагом.
+      // Промежуточные кадры при ускорении строить незачем.
+      for(let i=this.phase;i<3;i++)this.task(i);
+      this.phase=0;
+      this.step(whole-2);this.show();this.step();this.show();
+    }else if(whole===1){
+      prepare(5);this.phase=0;this.mark();
+      [this.hh[0],this.hh[1],this.spare]=[this.hh[1],this.spare,this.hh[0]];
+      [this.ss[0],this.ss[1],this.nextS]=[this.ss[1],this.nextS,this.ss[0]];
+    }
+    this.acc=Math.max(0,this.acc-whole);
+    if(this.acc<1)prepare(Math.floor(this.acc*5));
+    this.mix=Math.min(1,this.acc);
   }
   mkH() { return this.hh[0].clone(); }
   mkS() { return this.ss[0].clone(); }
@@ -253,7 +273,7 @@ export class Sim {
     const tex = (a) => { const t = new T.DataTexture(a, ROCKS, ROCKS, T.RGBAFormat, T.FloatType); t.needsUpdate = true; return t; }; this.rockT = tex(d); const mk = () => new T.WebGLRenderTarget(ROCKS, ROCKS, { type: T.FloatType, depthBuffer: false, minFilter: T.NearestFilter, magFilter: T.NearestFilter }); this.rk = [mk(), mk()]; this.rockBuf = new Float32Array(n * 4); this.rockPos = ok ? s.slice() : null; this.setRocks(s); }
   setRocks(s) { const t = new T.DataTexture(s, ROCKS, ROCKS, T.RGBAFormat, T.FloatType); t.needsUpdate = true; this.u.tLog.value = t; this.run('COPY1', this.rk[0]); t.dispose(); }
   tumble(dt) { // возвращает true, когда пришли новые места камней
-    if (this.rk && this.roll > 0) { this.roll -= dt; const u = this.u; this.rk.reverse(); u.uDt.value = Math.min(dt, 0.25); u.tTree.value = this.rockT; u.tLog.value = this.rk[1].texture; u.tH.value = this.hh[1].texture; u.tS.value = this.ss[1].textures[2]; u.tDebris.value = this.ss[1].textures[0]; this.run('ROCK', this.rk[0]); u.tTree.value = this.trees;
+    if (dt>0 && this.rk && this.roll > 0) { this.roll -= dt; const u = this.u; this.rk.reverse(); u.uDt.value = Math.min(dt, 0.25); u.tTree.value = this.rockT; u.tLog.value = this.rk[1].texture; u.tH.value = this.hh[1].texture; u.tS.value = this.ss[1].textures[2]; u.tDebris.value = this.ss[1].textures[0]; this.run('ROCK', this.rk[0]); u.tTree.value = this.trees;
       if (!this.rbusy && (this.rn = (this.rn || 0) + 1) % 3 === 0) { this.rbusy = true; const s0 = this.rkGen; this.r.readRenderTargetPixelsAsync(this.rk[0], 0, 0, ROCKS, ROCKS, this.rockBuf).then(() => { this.rbusy = false; if (s0 === this.rkGen) { this.rockPos = this.rockBuf.slice(); this.rockNew = true; } }, () => { this.rbusy = false; }); } }
     const f = this.rockNew; this.rockNew = false; return f; }
   drift(dt) { if (!this.logs) return; const u = this.u; this.logs.reverse(); u.uDt.value = Math.min(dt, 0.25); u.tLog.value = this.logs[1].textures[0]; u.tLogB.value = this.logs[1].textures[1]; u.tHa.value = this.hh[0].texture; u.uMix.value = this.mix; u.tH.value = this.hh[1].texture; u.tS.value = this.ss[1].textures[2]; u.tDebris.value = this.ss[1].textures[0]; this.run('LOG', this.logs[0]); }
@@ -262,7 +282,10 @@ export class Sim {
   // Снимок перед каждым мазком, чтобы его можно было отменить
   snapshot() { const t = this.undo.length >= 3 ? this.undo.shift() : { rt: this.mk(), soil: this.mkSoil() }; this.run('COPY', t.rt); this.u.tDebris.value = this.soil; this.run('SOIL0', t.soil); t.painted = this.painted; t.rocks = this.rockPos; t.springs = this.springs.map((s) => ({ ...s })); t.hydro=copyHydro(this.hydro); this.undo.push(t); }
   restore() {
-    const t = this.undo.pop(); if (!t) return false; const d = this.other(this.ag, this.used()); [this.A, this.G] = t.rt.textures; this.run('COPY', d); [this.A, this.G] = d.textures; this.u.tDebris.value = t.soil.texture; this.run('SOIL0', this.so[1]); this.so.reverse(); this.useSoil(); this.painted = t.painted; t.soil.dispose(); if (this.rk) { this.rkGen = (this.rkGen || 0) + 1; const s = new Float32Array(ROCKS * ROCKS * 4); if (t.rocks) s.set(t.rocks); else { const d = this.rockT.image.data; for (let i = 0; i < this.nRocks; i++) s.set([d[i * 4], d[i * 4 + 1], -999, 0], i * 4); } this.setRocks(s); this.rockPos = s; this.rockNew = true; } this.stir = this.roll = 0; this.springs = t.springs; this.setSprings(); this.hydro=copyHydro(t.hydro);this.setHydro(); t.rt.dispose(); this.tsu = null; this.flood = 0; this.u.uTs.value.w = 0; for (const x of this.logs || []) { this.r.setRenderTarget(x); this.r.setClearColor(0, 0); this.r.clear(true, false, false); } this.show(); this.show(); this.lightDirty = 2; this.edited = this.changed = true; return true; }
+    const t = this.undo.pop(); if (!t) return false; const d = this.other(this.ag, this.used()); [this.A, this.G] = t.rt.textures; this.run('COPY', d); [this.A, this.G] = d.textures; this.u.tDebris.value = t.soil.texture; this.run('SOIL0', this.so[1]); this.so.reverse(); this.useSoil(); this.painted = t.painted; t.soil.dispose(); if (this.rk) { this.rkGen = (this.rkGen || 0) + 1; const s = new Float32Array(ROCKS * ROCKS * 4); if (t.rocks) s.set(t.rocks); else { const d = this.rockT.image.data; for (let i = 0; i < this.nRocks; i++) s.set([d[i * 4], d[i * 4 + 1], -999, 0], i * 4); } this.setRocks(s); this.rockPos = s; this.rockNew = true; } this.stir = this.roll = 0; this.springs = t.springs; this.setSprings(); this.hydro=copyHydro(t.hydro);this.setHydro(); t.rt.dispose(); this.tsu = null; this.flood = 0; this.u.uTs.value.w = 0; for (const x of this.logs || []) { this.r.setRenderTarget(x); this.r.setClearColor(0, 0); this.r.clear(true, false, false); } // Отмена не должна завершать незаконченный шаг от старого состояния.
+    this.phase=0;this.acc=0;this.mix=1;this.gT=0;this.Gp=this.G;this.Vt=this.init[2];
+    for(const q of this.q){this.r.setRenderTarget(q);this.r.setClearColor(0,0);this.r.clear(true,false,false);}this.Q=this.q[0].texture;
+    this.show(); this.show(); this.lightDirty = 2; this.edited = this.changed = true; return true; }
   async save() {
     const N = this.N, find = (t) => { for (const p of [...this.av, ...this.ag]) { const i = p.textures.indexOf(t); if (i >= 0) return [p, i]; } }, a = find(this.A), g = find(this.G); if (!a) return null;
     const data = new Float32Array(N * N * 4), half = g && new Uint16Array(N * N * 4), read = (t, buf) => this.r.readRenderTargetPixelsAsync(t[0], 0, 0, N, N, buf, undefined, t[1]); const soil = this.painted ? new Uint16Array(SOIL * SOIL * 4) : null; await Promise.all([read(a, data), g && read(g, half), soil && this.r.readRenderTargetPixelsAsync(this.so[0], 0, 0, SOIL, SOIL, soil)]); if (this.r.getContext().isContextLost()) return null; // видеокарта сбросилась: в буфере мусор

@@ -45,15 +45,24 @@ export function makeHydroMaps(items,N) {
   }
   return {walls,pumps,active};
 }
+// Ноль оставляет свободный выбор второго конца; иначе второй клик задаёт направление.
+export function planHydro(kind,a,b,height,rate,length=0) {
+  const d=Math.hypot(b.x-a.x,b.z-a.z);
+  if(kind!=='pump'&&length>0&&d>0){
+    b={x:a.x+(b.x-a.x)*length/d,z:a.z+(b.z-a.z)*length/d,y:a.y};
+  }
+  return {kind,a,b,crest:Math.max(a.y,b.y)+height,rate,open:false,on:true};
+}
 export function validHydro(items,s,N) {
   if(items.length>=MAX_HYDRO) return 'Лимит сооружений: '+MAX_HYDRO;
   const length=Math.hypot(s.a.x-s.b.x,s.a.z-s.b.z);
+  if([s.a,s.b].some(p=>Math.abs(p.x)>WORLD/2-WORLD/N||Math.abs(p.z)>WORLD/2-WORLD/N))return 'Конец сооружения вне карты';
   if(length>500) return 'Выбери точки не дальше 500 м друг от друга';
   if(s.kind==='pump') {
     const {ai,bi}=pumpCells(s,N); if(ai===bi) return 'Разнеси водозабор и выпуск хотя бы на одну клетку';
     for(const p of items.filter(p=>p.kind==='pump')){const v=pumpCells(p,N);if([v.ai,v.bi].some(k=>k===ai||k===bi))return 'Здесь уже есть водозабор или выпуск насоса';}
   } else {
-    if (length>250) return 'Длина стены не более 250 м';
+    if (length>250.001) return 'Длина стены не более 250 м';
     const e=wallEdges(s,N); if(!e.length) return 'Выбери точки хотя бы через одну клетку';
     const keys=new Set(e.map(v=>((v.z*N+v.x)*2+v.axis)));
     for(const p of items.filter(p=>p.kind!=='pump'))if(wallEdges(p,N).some(v=>keys.has((v.z*N+v.x)*2+v.axis)))return 'Стены не должны накладываться друг на друга';
@@ -62,13 +71,13 @@ export function validHydro(items,s,N) {
 }
 
 // Все сооружения – одна геометрия, не отдельная сцена из сотен объектов.
-export function hydroMesh(items,N,pending,uniforms) {
-  const P=[],C=[],L=WORLD/N, toWorld=v=>v*L-WORLD/2;
-  const box=(ax,az,bx,bz,bottom,top,width,color,by=bottom,ty=top)=>{
+export function hydroMesh(items,N,pending,uniforms,guide=false) {
+  const P=[],C=[],Wood=[],L=WORLD/N, toWorld=v=>v*L-WORLD/2;
+  const box=(ax,az,bx,bz,bottom,top,width,color,by=bottom,ty=top,wood=0)=>{
     const dx=bx-ax,dz=bz-az,len=Math.hypot(dx,dz)||1,wx=-dz/len*width/2,wz=dx/len*width/2;
     const a=[ax+wx,bottom,az+wz],b=[bx+wx,by,bz+wz],c=[bx-wx,by,bz-wz],d=[ax-wx,bottom,az-wz];
     const e=[a[0],top,a[2]],f=[b[0],ty,b[2]],g=[c[0],ty,c[2]],h=[d[0],top,d[2]];
-    const face=(a,b,c,d,k)=>{ P.push(...a,...b,...c,...a,...c,...d);for(let i=0;i<6;i++)C.push(...color.map(x=>x*k));};
+    const face=(a,b,c,d,k)=>{ P.push(...a,...b,...c,...a,...c,...d);for(let i=0;i<6;i++){C.push(...color.map(x=>x*k));Wood.push(wood);}};
     face(a,b,f,e,.78);face(c,d,h,g,.64);face(d,a,e,h,.7);face(b,c,g,f,.85);face(e,f,g,h,1);face(a,d,c,b,.5);
   };
   const marker=(x,y,z,col)=>box(x-1.6,z,x+1.6,z,y-.3,y+3.8,3.2,col);
@@ -79,16 +88,32 @@ export function hydroMesh(items,N,pending,uniforms) {
       box(ax,az,bx,bz,ay-.35,ay+.35,Math.max(.8,L*.12),color,by-.35,by+.35);
       marker(ax,s.a.y,az,[.08,.55,.72]);marker(bx,s.b.y,bz,[.78,.32,.05]); continue;
     }
-    const e=wallEdges(s,N), gate=s.kind==='gate',open=gate&&s.open,col=gate?[.60,.32,.07]:[.36,.40,.43];
-    for(const v of e)box(toWorld(v.a[0]),toWorld(v.a[1]),toWorld(v.b[0]),toWorld(v.b[1]),open?s.crest-.9:-70,s.crest,gate?Math.max(.8,L*.22):Math.max(1.5,L*.40),col);
-    if(gate&&e.length) for(const v of [e[0].a,e[e.length-1].b]){const x=toWorld(v[0]),z=toWorld(v[1]);box(x-1.2,z,x+1.2,z,-70,s.crest+1.2,2.4,[.32,.35,.37]);}
+    const e=wallEdges(s,N), gate=s.kind==='gate',open=gate&&s.open;
+    const col=guide?[.86,.59,.19]:gate?[.48,.255,.105]:[.37,.18,.065],post=guide?[.63,.4,.08]:[.24,.105,.036],cap=guide?[.97,.75,.28]:[.52,.30,.13];
+    const width=gate?Math.max(.8,L*.22):Math.max(1.5,L*.40);
+    // Горизонтальные доски и вертикальные стойки, повторяющие физические грани.
+    const bottom=open?s.crest-.9:-70,beam=.28;
+    for(const v of e){
+      const ax=toWorld(v.a[0]),az=toWorld(v.a[1]),bx=toWorld(v.b[0]),bz=toWorld(v.b[1]);
+      box(ax,az,bx,bz,bottom,s.crest-beam,width,col,bottom,s.crest-beam,1);
+      box(ax,az,bx,bz,s.crest-beam,s.crest,width*1.15,cap,s.crest-beam,s.crest,2);
+    }
+    if(e.length) {
+      const corners=[e[0].a,...e.map(v=>v.b)];
+      const stride=gate?Math.max(1,corners.length-1):Math.max(1,Math.round(4/L));
+      for(let i=0;i<corners.length;i++)if(i%stride===0||i===corners.length-1){
+        const x=toWorld(corners[i][0]),z=toWorld(corners[i][1]),r=width*.64;
+        box(x-r,z,x+r,z,-70,s.crest+.4,2*r,post,-70,s.crest+.4,2);
+        if(gate)box(x-r*1.1,z,x+r*1.1,z,s.crest+.4,s.crest+1.1,2.2*r,cap,s.crest+.4,s.crest+1.1,2);
+      }
+    }
   }
   if(pending)marker(pending.x,pending.y,pending.z,[.95,.60,.10]);
   if(!P.length)return null;
-  const g=new T.BufferGeometry();g.setAttribute('position',new T.BufferAttribute(new Float32Array(P),3));g.setAttribute('aColor',new T.BufferAttribute(new Float32Array(C),3));
+  const g=new T.BufferGeometry();g.setAttribute('position',new T.BufferAttribute(new Float32Array(P),3));g.setAttribute('aColor',new T.BufferAttribute(new Float32Array(C),3));g.setAttribute('aWood',new T.BufferAttribute(new Float32Array(Wood),1));
   const m=new T.RawShaderMaterial({glslVersion:T.GLSL3,side:T.DoubleSide,uniforms,
-    vertexShader:`precision highp float; uniform mat4 modelViewMatrix,projectionMatrix; in vec3 position,aColor; out vec3 col; out float dist; void main(){vec4 p=modelViewMatrix*vec4(position,1.);dist=length(p.xyz);col=aColor;gl_Position=projectionMatrix*p;}`,
-    fragmentShader:`precision highp float; uniform vec3 uSunC,uAmbT; uniform float uNight; in vec3 col; in float dist; out vec4 o; void main(){vec3 c=col*(.25+uAmbT*.55+uSunC*.28);c=mix(c,vec3(.15,.26,.30),1.-exp(-dist*.00012));o=vec4(c,1.);}`
+    vertexShader:`precision highp float; uniform mat4 modelViewMatrix,projectionMatrix; in vec3 position,aColor; in float aWood; out vec3 col,vWorld; out float dist,vWood; void main(){vec4 p=modelViewMatrix*vec4(position,1.);dist=length(p.xyz);col=aColor;vWorld=position;vWood=aWood;gl_Position=projectionMatrix*p;}`,
+    fragmentShader:`precision highp float; uniform vec3 uSunC,uAmbT; uniform float uNight; in vec3 col,vWorld; in float dist,vWood; out vec4 o; void main(){float wood=1.; if(vWood>.5){float long_=vWorld.x+vWorld.z;float grain=.91+.09*sin(vWorld.y*24.+sin(long_*.3)*2.)+.045*sin(vWorld.y*70.+long_*.5);float line=smoothstep(.035,.14,fract(vWorld.y/.42));float board=.91+.09*sin(floor(vWorld.y/.42)*7.1);wood=vWood<1.5?mix(.7,1.,line)*grain*board:.94+.07*sin(long_*13.+sin(vWorld.y*2.));}vec3 c=wood*col*(.25+uAmbT*.55+uSunC*.28);c=mix(c,vec3(.15,.26,.30),1.-exp(-dist*.00012));o=vec4(c,1.);}`
   });
   const mesh=new T.Mesh(g,m);mesh.frustumCulled=false;mesh.renderOrder=2;return mesh;
 }

@@ -4,8 +4,8 @@ import { Sim, MAX_SPRINGS } from './sim.js';
 import { View, TIERS } from './render.js';
 import { Sound } from './sound.js';
 import { loadIsland, saveIsland, loadMade, saveMade, resample } from './store.js';
-import { KINDS } from './weather.js';
-import { validHydro } from './hydro.js';
+import { KINDS, advanceHour } from './weather.js';
+import { validHydro, planHydro } from './hydro.js';
 
 const $ = (id) => document.getElementById(id), canvas = $('c');
 const params = new URLSearchParams(location.search);
@@ -19,6 +19,7 @@ const nextFrame = () => new Promise((r) => requestAnimationFrame(r));
 let N = +(params.get('n') || store.get('n3') || 1024); if (![256, 384, 512, 768, 1024, 1536].includes(N)) N = 1024;
 let tier = +(params.get('g') ?? store.get('g2') ?? (touch ? 1 : 2)); if (![0, 1, 2, 3].includes(tier)) tier = 1;
 let renderer, view, sim, island, hour = +(params.get('hour') || store.get('hour') || 9.5), clock = !params.has('hour') && store.get('clock') !== '0';
+let dayMinutes=+(store.get('dayMinutes')||90); if(![30,60,90,120,180].includes(dayMinutes))dayMinutes=90;
 const S = { tool: 0, size: 7, speed: 1, walk: false, down: false, fresh: true, px: innerWidth / 2, py: innerHeight / 2, hover: !touch, springTap: false, ready: false, paused: false };
 // Камера: облёт вокруг точки или вид от первого лица
 const orb = { x: 0, y: 8, z: 0, yaw: 0.7, pitch: 0.24, dist: 1900, dt: 1900 }, LIM = WORLD * 0.47, FAR = 3800;
@@ -52,7 +53,7 @@ async function flow(progress) {
   for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) { const k = (j * N + i) * 4; if (D[k] < -0.5) continue; const a = i >> 1, b = j >> 1, u = i & 1 ? 1 : -1, v = j & 1 ? 1 : -1; let s = 0, w = 0; for (const [x, y, q] of [[a, b, 9], [a + u, b, 3], [a, b + v, 3], [a + u, b + v, 1]]) { const t = top(x, y); if (t > -1e8) { s += t * q; w += q; } } D[k + 1] = Math.max(D[k + 1], w > 5 ? Math.min(s / w - D[k], 6) : 0); }
 }
 async function newIsland(seed, saved) {
-  S.seed = seed; S.hydroFirst=null; S.hydroTap=null;
+  S.seed = seed; S.hydroFirst=null; S.hydroTap=null; S.hydroAim=null; S.hydroPreview=null; S.hydroPreviewKey=null;
   S.ready = false; $('load').classList.remove('off'); const bar = $('bar').firstElementChild;
   $('msg').textContent = 'Поднимаю остров со дна'; bar.style.width = '5%'; await nextFrame(); await nextFrame();
   const ver = !saved || saved.gen >= 6 ? 4 : saved.gen >= 4 ? 3 : saved.gen >= 3 ? 2 : 1; S.gen = [0, 1, 3, 5, GEN][ver]; /* перекопанный старый остров остаётся прежним */ const key = `${GEN}.${ver}:${N}:${seed}`, cache = !params.has('seed'); let made = cache ? await loadMade(key).catch(() => null) : null; const old = sim; sim = null;
@@ -98,23 +99,23 @@ function even(ms, now) { // на быстрых экранах: либо каж�
 function frame(now) {
   requestAnimationFrame(frame); const p = pace, d = now - p.prev; p.prev = now; if (!S.ready || S.paused) return; refresh(d); let ms = now - last; if (ms < p.vs * (p.div - 0.5)) return; if (gpuBusy() && ms < 250) return;
   last = now; p.shown++; p.worst = Math.max(p.worst, ms); if (now - p.from > 1000) { p.fps = Math.round(p.shown * 1000 / (now - p.from)); p.gap = Math.round(p.worst); p.shown = p.worst = 0; p.from = now; $('menu').hidden || fpsUI(); }
-  ms = Math.min(200, ms); even(ms, now); adapt(ms, now); autosave(now); const k = Math.round(ms / p.vs); tick(Math.min((k > 0 && k < 5 ? k * p.vs : ms) / 1000, 0.066)); // шаг кратен обновлению экрана: движение без дрожи
+  ms = Math.min(200, ms); even(ms, now); adapt(ms, now); autosave(now); const k = Math.round(ms / p.vs); tick(Math.min((k > 0 && k < 5 ? k * p.vs : ms) / 1000, 0.066),ms/1000); // шаг кратен обновлению экрана: движение без дрожи
   const gl = renderer.getContext(), f = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0); if (f) p.gl.push(f); gl.flush();
 }
 let clockT = 0;
 function weather(dt) { // погода, время суток и всё, что от них зависит
   const w = view.weather, k = S.speed ? 1 : 0; w.update(dt * k); view.waves = w.wave; view.u.uRainy.value = w.wet; sim.wave = 0.35 + w.wave * 0.42; sim.rain = w.rain;
-  if (!clock || !S.speed) return; hour = (hour + dt * S.speed / 90) % 24; clockT += dt; if (clockT < 1) return; clockT = 0; view.setHour(hour, true); $('menu').hidden || hourUI();
+  if (!clock || !S.speed) return; hour = advanceHour(hour,dt,dayMinutes); clockT += dt; if (clockT < 1) return; clockT = 0; view.setHour(hour, true); $('menu').hidden || hourUI();
 }
-function tick(dt) {
+function tick(dt, elapsed=dt) {
   flight(dt); S.walk ? moveWalk(dt) : moveOrbit(dt); rumble(dt); view.cam.updateMatrixWorld();
   aim(); sim.pick(O, D, S.tool === 3);
   if (S.down && S.tool >= 1 && S.tool <= 3) { sim.brush(S.tool, S.size, dt * power(), S.fresh, S.tool === 2 ? MATS[S.mat] : null); S.fresh = false; if (S.tap) use(false); }
-  sim.advance(dt * S.speed); view.calm = Math.min(S.speed, 1.5);
+  sim.advance(elapsed * S.speed); view.calm = Math.min(S.speed, 1.5);
   if (S.walk) sim.readProbe(me.x, me.z, me.x, me.z, me.x, me.z); else sim.readProbe(me.x, me.z, view.cam.position.x, view.cam.position.z, orb.x, orb.z);
   view.u.uTool.value = S.tool <= 4 && S.tool && (S.hover || S.down || S.walk) ? (S.tool === 4 ? 3 : S.tool) : 0; view.u.uR.value = S.tool === 4 ? 4 : Math.max(S.size, sim.L * 1.35);
-  weather(dt);
-  view.updateHydro(sim,S.hydroFirst); view.render(sim, dt); sound.update(sim, S, view, dt);
+  weather(elapsed);
+  view.updateHydro(sim,S.hydroFirst,S.hydroPreview); view.render(sim, dt); sound.update(sim, S, view, dt);
 }
 function rumble(dt) { // земля дрожит, когда стена воды рядом с камерой
   const w = sim.tsu; S.roar = 0; if (!w || !S.speed) return; const c = view.cam, d = Math.abs(c.position.x * w.dx + c.position.z * w.dz - w.pos), n = clamp(1 - d / (300 + w.height * 9), 0, 1) * clamp((w.pos - w.from) / 120, 0, 1); S.roar = n * n; const t = performance.now() / 1000, k = S.roar * (0.004 + w.height * 0.0001);
@@ -176,6 +177,7 @@ const MATS = { dirt: { mix: [0, 0, 0] }, sand: { mix: [0, 1, 0] }, clay: { mix: 
 function soilUI(v) { if ((S.tool !== 1 && S.tool !== 2) || v[19] < 0.5) return; let b = -1; for (let i = 0; i < 3; i++) if (v[24 + i] > 0.5 && (b < 0 || v[24 + i] > v[24 + b])) b = i; const t = 'тут: ' + (v[27] < 0.12 ? 'камень' : b < 0 ? 'земля' : SOIL[b]); if (t !== soilUI.t) $('soilV').textContent = soilUI.t = t; }
 function onProbe(v) {
   soilUI(v);
+  if(S.hydroFirst&&S.tool>=5&&S.tool<=6){S.hydroAim=v[19]>=.5?{x:v[16],y:v[17],z:v[18]}:null;updateHydroPreview();}
   if(S.hydroTap && --S.hydroTap.wait <= 0){const tap=S.hydroTap;S.hydroTap=null;if(tap.tool===S.tool && S.ready)hydroPoint(v);}
   if (!S.springTap || S.springTap-- > 1) return; S.springTap = 0;
   if (v[19] < 0.5) return; const x = v[16], z = v[18], near = sim.springs.findIndex((s) => Math.hypot(s.x - x, s.z - z) < 7);
@@ -251,17 +253,17 @@ function editor(on) { $('dock').classList.toggle('open', on); $('dock').inert = 
 $('edit').addEventListener('click', () => editor(!$('dock').classList.contains('open')));
 function setTool(t) { if (t === S.tool) t = 0; /* повторное нажатие снимает выбор */ S.tool = t; S.down = false; cancelHydro(); setHydroRange(); hydroUI(); document.querySelectorAll('#tools button').forEach((b) => { b.classList.toggle('on', +b.dataset.t === t); b.setAttribute('aria-pressed', +b.dataset.t === t); }); $('sizeBox').hidden = t < 1 || t > 3; $('mats').hidden = t !== 2; $('powBox').hidden = t < 1 || t > 3; powUI(); $('act').textContent = NAMES[t]; $('act').hidden = !(S.walk && touch && t > 0 && t < 8); tip(HINT[t] + (touch && t && !S.walk && !store.get('two') ? '. Двумя пальцами крутишь камеру' : '')); if (touch && t) store.set('two', 1); }
 // Строительство по двум точкам. Кнопка «Управление» действует на выбранный объект.
-let hydroHeight=5, hydroRate=30;
-function cancelHydro(){ S.hydroFirst=null;S.hydroTap=null; if($('hydroCancel')) $('hydroCancel').hidden=true; }
+let hydroHeight=5, hydroRate=30,hydroLength=0;
+function cancelHydro(){ S.hydroFirst=null;S.hydroTap=null;S.hydroAim=null;S.hydroPreview=null;S.hydroPreviewKey=null; if($('hydroCancel')) $('hydroCancel').hidden=true; }
 function setHydroRange(){
   const p=S.tool===7,r=$('hydroValue');r.min=p?5:1;r.max=p?500:30;r.step=p?5:1;r.value=p?hydroRate:hydroHeight;
-  $('hydroLabel').textContent=p?'Расход насоса':'Высота над берегами';$('hydroV').textContent=r.value+(p?' м³/с':' м');
+  $('hydroLengthBox').hidden=p; $('hydroLabel').textContent=p?'Расход насоса':hydroLength?'Высота от первой точки':'Высота над берегами';$('hydroV').textContent=r.value+(p?' м³/с':' м');
 }
 function hydroUI(selected){
   const mode=S.tool,items=sim?.hydro||[],list=$('hydroList');$('hydroBox').hidden=mode<5;
   $('hydroBuild').hidden=mode===8;$('hydroManage').hidden=mode!==8;
   $('hydroCancel').hidden=!S.hydroFirst;
-  $('hydroHint').textContent=mode===7?(S.hydroFirst?'2. Укажи место выпуска воды':'1. Укажи место водозабора'):(S.hydroFirst?'2. Укажи второй конец стены':'1. Укажи первый конец стены');
+  $('hydroHint').textContent=mode===7?(S.hydroFirst?'2. Укажи место выпуска воды':'1. Укажи место водозабора'):(S.hydroFirst?(hydroLength?'2. Укажи направление стены':'2. Укажи второй конец стены'):'1. Укажи первый конец стены');
   const old=selected??list.value;list.replaceChildren();for(let i=0;i<items.length;i++){const o=document.createElement('option');o.value=i;const s=items[i];o.textContent=({dam:'Дамба',gate:'Шлюз',pump:'Насос'}[s.kind])+' '+(i+1);list.append(o);}
   if(items.length) list.value=Math.min(+old||0,items.length-1);const s=items[+list.value];
   $('hydroToggle').hidden=!s||s.kind==='dam';$('hydroDelete').disabled=!s;
@@ -269,17 +271,25 @@ function hydroUI(selected){
   if(s)$('hydroToggle').textContent=s.kind==='gate'?(s.open?'Закрыть':'Открыть'):(s.on?'Выключить':'Включить');
 }
 function hydroChanged(){sim.setHydro();sim.changed=sim.edited=true;sim.lightDirty=2;sim.readWet();showUndo();hydroUI();doSave();}
+function updateHydroPreview(){
+  if(!S.hydroFirst||!S.hydroAim||S.tool<5||S.tool>6||(!hydroLength&&S.hydroAim.y<-6)){S.hydroPreview=null;S.hydroPreviewKey=null;return;}
+  const s=planHydro(S.tool===5?'dam':'gate',S.hydroFirst,S.hydroAim,hydroHeight,hydroRate,hydroLength);
+  const key=[s.kind,Math.round(s.b.x/sim.L),Math.round(s.b.z/sim.L),Math.round(s.crest*4)].join(':');
+  if(key===S.hydroPreviewKey)return;
+  S.hydroPreviewKey=key;S.hydroPreview=validHydro(sim.hydro,s,sim.N)?null:s;
+}
 function hydroPoint(v){
   if(v[19]<.5){tip('Точка вне карты');return;}
   const b={x:v[16],y:v[17],z:v[18]},kind=['dam','gate','pump'][S.tool-5];
   if(!kind)return;
-  if(b.y < -6){tip('Сооружения работают на суше и мелководье');return;}
+  if(b.y < -6 && !(S.hydroFirst&&hydroLength&&kind!=='pump')){tip('Сооружения работают на суше и мелководье');return;}
   if(!S.hydroFirst){S.hydroFirst=b;hydroUI();return;}
-  const a=S.hydroFirst,s={kind,a,b,crest:Math.max(a.y,b.y)+hydroHeight,rate:hydroRate,open:false,on:true};
+  const a=S.hydroFirst,s=planHydro(kind,a,b,hydroHeight,hydroRate,hydroLength);
   const err=validHydro(sim.hydro,s,sim.N);if(err){tip(err);return;}
   sim.snapshot();sim.hydro.push(s);cancelHydro();hydroChanged();tip(NAMES[S.tool]+' построен'+(S.tool===5?'а':'')+'; управление — в редакторе');
 }
-$('hydroValue').addEventListener('input',e=>{const value=+e.target.value;if(S.tool===7)hydroRate=value;else hydroHeight=value;$('hydroV').textContent=value+(S.tool===7?' м³/с':' м');});
+$('hydroValue').addEventListener('input',e=>{const value=+e.target.value;if(S.tool===7)hydroRate=value;else hydroHeight=value;$('hydroV').textContent=value+(S.tool===7?' м³/с':' м');updateHydroPreview();});
+$('hydroLength').addEventListener('input',e=>{hydroLength=+e.target.value;$('hydroLengthV').textContent=hydroLength?hydroLength+' м':'По точкам';setHydroRange();hydroUI();updateHydroPreview();});
 $('hydroCancel').addEventListener('click',()=>{cancelHydro();hydroUI();});
 $('hydroList').addEventListener('change',()=>hydroUI());
 $('hydroToggle').addEventListener('click',()=>{if(!S.ready)return;const i=+$('hydroList').value,s=sim.hydro[i];if(!s||s.kind==='dam')return;sim.snapshot();if(s.kind==='gate')s.open=!s.open;else s.on=!s.on;hydroChanged();hydroUI(i);});
@@ -334,6 +344,7 @@ $('gfx').value = tier; $('gfx').addEventListener('change', (e) => { store.set('g
   tier = +e.target.value; const old = view; view = new View(renderer, tier); view.weather = old.weather; view.cam.position.copy(old.cam.position); view.cam.rotation.copy(old.cam.rotation); view.waves = old.waves; old.dispose(); view.setHour(hour); view.setIsland(sim, island); scale = 1; cuts = []; bad = 1; badT = -1e9; rest = 25000; goal = 16.7; ema = 16; resize(); tick(0.001); }); });
 async function busy(text, work) { if (!S.ready) return; S.ready = false; $('msg').textContent = text; $('bar').firstElementChild.style.width = '50%'; $('load').classList.remove('off'); await nextFrame(); await nextFrame(); try { await work(); renderer.getContext().finish(); last = performance.now(); scaleT = last + 1500; S.ready = true; $('load').classList.add('off'); } catch (e) { console.error(e); fail('Не получилось: ' + e.message); } }
 $('hour').addEventListener('input', (e) => { hour = +e.target.value; view.setHour(hour); hourUI(); }); $('hour').addEventListener('change', () => store.set('hour', hour));
+$('dayMinutes').value=dayMinutes; $('dayMinutes').addEventListener('change',e=>{dayMinutes=+e.target.value;store.set('dayMinutes',dayMinutes);});
 const clockUI = () => { $('clock').textContent = clock ? 'Остановить время суток' : 'Пустить время суток'; }; clockUI(); $('clock').addEventListener('click', () => { clock = !clock; store.set('clock', clock ? 1 : 0); clockUI(); });
 $('sky').addEventListener('change', (e) => { view.weather.set(e.target.value); store.set('weather', e.target.value); });
 function hourUI() { if (document.activeElement !== $('hour')) $('hour').value = hour; const m = Math.floor(hour * 60 + 0.01); $('hourV').textContent = `${m / 60 | 0}:${String(m % 60).padStart(2, '0')}`; }
