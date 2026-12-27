@@ -20,7 +20,7 @@ let tier = +(params.get('g') ?? store.get('g2') ?? (touch ? 1 : 2)); if (![0, 1,
 let renderer, view, sim, island, hour = +(params.get('hour') || store.get('hour') || 9.5), clock = !params.has('hour') && store.get('clock') !== '0';
 const S = { tool: 0, size: 7, speed: 1, walk: false, down: false, fresh: true, px: innerWidth / 2, py: innerHeight / 2, hover: !touch, springTap: false, ready: false, paused: false };
 // Камера: облёт вокруг точки или вид от первого лица
-const orb = { x: 0, y: 8, z: 0, yaw: 0.7, pitch: 0.24, dist: 760, dt: 760 }, LIM = WORLD * 0.47, FAR = 1500;
+const orb = { x: 0, y: 8, z: 0, yaw: 0.7, pitch: 0.24, dist: 1050, dt: 1050 }, LIM = WORLD * 0.47, FAR = 2100;
 const me = { x: 0, y: 0, z: 0, vy: 0, yaw: 0, pitch: -0.12, mx: 0, my: 0, bob: 0, water: 0 };
 const keys = new Set(), ndc = new T.Vector2(), O = new T.Vector3(), D = new T.Vector3();
 
@@ -39,7 +39,7 @@ function boot() {
   view = new View(renderer, tier); const mode = params.get('weather') || (params.has('seed') ? 'clear' : store.get('weather') || 'auto'); view.weather.set(KINDS[mode] ? mode : 'auto'); $('sky').value = view.weather.mode; view.setHour(hour); hourUI(); resize(); return true;
 }
 // Увеличь GEN, если поменялась генерация: нетронутые острова тогда создаются заново, а не берутся из сохранения
-const GEN = 3;
+const GEN = 4;
 function make(n, seed, ver) { // в отдельном потоке, а если браузер его не даёт, то здесь же
   return new Promise((ok) => { let w; const here = () => { w?.terminate(); ok(generateIsland(n, seed, ver)); }; try { w = new Worker(new URL('./maker.js', import.meta.url), { type: 'module' }); w.onmessage = (e) => { w.terminate(); ok(e.data); }; w.onerror = here; w.postMessage({ N: n, seed, ver }); } catch { here(); } });
 }
@@ -54,10 +54,10 @@ async function newIsland(seed, saved) {
   S.seed = seed;
   S.ready = false; $('load').classList.remove('off'); const bar = $('bar').firstElementChild;
   $('msg').textContent = 'Поднимаю остров со дна'; bar.style.width = '5%'; await nextFrame(); await nextFrame();
-  const ver = saved && !(saved.gen >= 3) ? 1 : 2; S.gen = ver > 1 ? GEN : 1; /* перекопанный старый остров остаётся прежним */ const key = `${GEN}.${ver}:${N}:${seed}`, cache = !params.has('seed'); let made = cache ? await loadMade(key).catch(() => null) : null; const old = sim; sim = null;
+  const ver = !saved || saved.gen >= 4 ? 3 : saved.gen >= 3 ? 2 : 1; S.gen = ver > 2 ? GEN : ver > 1 ? 3 : 1; /* перекопанный старый остров остаётся прежним */ const key = `${GEN}.${ver}:${N}:${seed}`, cache = !params.has('seed'); let made = cache ? await loadMade(key).catch(() => null) : null; const old = sim; sim = null;
   if (made) island = made; else { const job = make(N, seed, ver); view.compile(); island = await job; }
   old?.dispose(); if (!saved) { $('msg').textContent = 'Пускаю реки к морю'; if (N >= 512) await flow((k) => { bar.style.width = 15 + 45 * k + '%'; }); }
-  sim = new Sim(renderer, N, island, saved); if (saved?.moved || saved?.changed === false) sim.ground = saved.data; /* сменилась точность: деревья встают на новую сетку */ indexTrees(); sim.onPick = onProbe; view.setIsland(sim, island);
+  sim = new Sim(renderer, N, island, saved); if (saved?.moved || saved?.changed === false) sim.ground = saved.data; /* сменилась точность: деревья встают на новую сетку */ sim.plant(island.trees); indexTrees(); sim.onPick = onProbe; view.setIsland(sim, island);
   if (saved) { sim.springs.forEach((s) => { s.q = s.own ? 9 : S.gen < 3 ? 14 : s.q; }); sim.setSprings(); } applyEro(); weather(0);
   $('msg').textContent = saved ? 'Возвращаю твой остров' : 'Пускаю реки к морю';
   const total = saved ? 24 : +(params.get('warm') || (N >= 512 ? 140 : 700)), ero = sim.erosion; sim.erosion = 0.15; let t0 = performance.now();
@@ -116,7 +116,7 @@ function tick(dt) {
   view.render(sim, dt); sound.update(sim, S, view, dt);
 }
 function rumble(dt) { // земля дрожит, когда стена воды рядом с камерой
-  const w = sim.tsu; S.roar = 0; if (!w || !S.speed) return; const c = view.cam, d = Math.abs(c.position.x * w.dx + c.position.z * w.dz - w.pos), n = clamp(1 - d / 500, 0, 1) * clamp((w.pos - w.from) / 120, 0, 1); S.roar = n * n; const t = performance.now() / 1000, k = S.roar * 0.006;
+  const w = sim.tsu; S.roar = 0; if (!w || !S.speed) return; const c = view.cam, d = Math.abs(c.position.x * w.dx + c.position.z * w.dz - w.pos), n = clamp(1 - d / (300 + w.height * 9), 0, 1) * clamp((w.pos - w.from) / 120, 0, 1); S.roar = n * n; const t = performance.now() / 1000, k = S.roar * (0.004 + w.height * 0.0001);
   c.rotation.x += Math.sin(t * 31) * k; c.rotation.y += Math.sin(t * 27 + 2) * k * 0.7;
 }
 function aim() {
@@ -260,15 +260,15 @@ $('menuB').addEventListener('click', () => { $('menu').hidden = !$('menu').hidde
 function fpsUI() { const p = pace; $('fps').textContent = p.fps ? `Нарисовано ${p.fps} кадров за секунду (экран ${Math.round(1000 / p.vs)} Гц)\nСамый долгий кадр ${p.gap} мс, чёткость ${Math.round(scale * 100)}%` : ''; const w = view.weather, v = Math.round(w.vec.z * 7); $('windV').textContent = `${KINDS[w.kind].name}. Ветер ${w.side}, ${v} м/с`; }
 $('walk').addEventListener('click', () => { if (S.ready) setWalk(!S.walk); });
 $('speed').addEventListener('click', () => { S.speed = { 1: 3, 3: 8, 8: 0, 0: 1 }[S.speed]; $('speed').textContent = S.speed ? `Время ×${S.speed}` : 'Пауза'; $('speed').classList.toggle('on', S.speed !== 1); });
-$('tsu').addEventListener('click', () => { $('menu').hidden = true; tsunami(); });
-function tsunami() { // волна приходит с той стороны, где берег ближе всего к камере; сверху камера сама встаёт лицом к морю
+$('tsu').addEventListener('click', () => { $('menu').hidden = true; tsunami(24); }); $('mega').addEventListener('click', () => { $('menu').hidden = true; tsunami(62); });
+function tsunami(high) { // волна приходит с той стороны, где берег ближе всего к камере; сверху камера сама встаёт лицом к морю
   if (sim.tsu) return tip('Одна большая волна уже идёт');
   const p = S.walk ? me : Math.hypot(orb.x, orb.z) > 150 ? orb : island.start, l = Math.hypot(p.x, p.z) || 1, ox = p.x / l, oz = p.z / l, hAt = (r) => island.data[(clamp(((oz * r) / WORLD + 0.5) * N | 0, 0, N - 1) * N + clamp(((ox * r) / WORLD + 0.5) * N | 0, 0, N - 1)) * 4];
-  let r = 880; while (r > 100 && hAt(r) < 0.6) r -= 4;
-  sim.tsunami(-ox, -oz, -r - 620, -r, 24); tip('Море отступает. Идёт цунами!');
+  let r = WORLD * 0.49; while (r > 100 && hAt(r) < 0.6) r -= 4;
+  const mega = high > 30; sim.snapshot(); showUndo(); /* разрушения можно отменить */ sim.tsunami(-ox, -oz, -r - (mega ? 900 : 620), -r, high); tip(mega ? 'Море уходит от берега. Идёт волна в 60 метров, беги в горы!' : 'Море отступает. Идёт цунами!');
   if (S.walk) return; const x = ox * (r - 10), z = oz * (r - 10), yaw = Math.atan2(-ox, -oz); let best = null; // ищем место, откуда берег не загорожен холмами
-  for (const pitch of [0.2, 0.3, 0.42]) for (const a of [0.45, -0.45, 0.8, -0.8, 0.1, 1.1, -1.1]) { if (best) break; let ok = true; for (let d = 40; d <= 250 && ok; d += 8) ok = groundAt(x + Math.sin(yaw + a) * Math.cos(pitch) * d, z + Math.cos(yaw + a) * Math.cos(pitch) * d) + 9 < Math.sin(pitch) * d + 2; if (ok) best = [a, pitch]; }
-  const [a, pitch] = best || [0.45, 0.6]; fly = { x, z, yaw: yaw + a, pitch, dist: 235, t: 0 };
+  for (const pitch of [0.2, 0.3, 0.42]) for (const a of [0.45, -0.45, 0.8, -0.8, 0.1, 1.1, -1.1]) { if (best) break; let ok = true; for (let d = 40; d <= 250 && ok; d += 8) ok = groundAt(x + Math.sin(yaw + a) * Math.cos(pitch) * d, z + Math.cos(yaw + a) * Math.cos(pitch) * d) + 9 < Math.sin(pitch) * d + 2; /* камера видит берег */ if (ok) best = [a, pitch]; }
+  const [a, pitch] = best || [0.45, 0.6]; fly = { x, z, yaw: yaw + a, pitch, dist: mega ? 420 : 235, t: 0 };
 }
 let fly = null; for (const e of ['pointerdown', 'wheel', 'keydown']) addEventListener(e, () => { fly = null; }, { passive: true, capture: true });
 function flight(dt) {
@@ -305,7 +305,7 @@ if (boot()) {
     const saved = params.has('seed') ? null : await loadIsland(N).catch(() => null);
     if (saved?.changed === false && (saved.gen !== GEN || saved.moved)) return newIsland(saved.seed);
     if (saved) { try { return await newIsland(saved.seed, saved); } catch (e) { console.warn(e); } }
-    return newIsland(+(params.get('seed') || 7));
+    return newIsland(+(params.get('seed') || 9));
   };
   start().then(() => { if (!params.has('still')) requestAnimationFrame(frame); }, (e) => { console.error(e); fail('Не получилось запустить игру: ' + e.message); });
   if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
