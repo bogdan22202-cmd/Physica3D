@@ -5,6 +5,7 @@ import { View, TIERS } from './render.js';
 import { Sound } from './sound.js';
 import { loadIsland, saveIsland, loadMade, saveMade, resample } from './store.js';
 import { KINDS } from './weather.js';
+import { validHydro } from './hydro.js';
 
 const $ = (id) => document.getElementById(id), canvas = $('c');
 const params = new URLSearchParams(location.search);
@@ -51,7 +52,7 @@ async function flow(progress) {
   for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) { const k = (j * N + i) * 4; if (D[k] < -0.5) continue; const a = i >> 1, b = j >> 1, u = i & 1 ? 1 : -1, v = j & 1 ? 1 : -1; let s = 0, w = 0; for (const [x, y, q] of [[a, b, 9], [a + u, b, 3], [a, b + v, 3], [a + u, b + v, 1]]) { const t = top(x, y); if (t > -1e8) { s += t * q; w += q; } } D[k + 1] = Math.max(D[k + 1], w > 5 ? Math.min(s / w - D[k], 6) : 0); }
 }
 async function newIsland(seed, saved) {
-  S.seed = seed;
+  S.seed = seed; S.hydroFirst=null; S.hydroTap=null;
   S.ready = false; $('load').classList.remove('off'); const bar = $('bar').firstElementChild;
   $('msg').textContent = 'Поднимаю остров со дна'; bar.style.width = '5%'; await nextFrame(); await nextFrame();
   const ver = !saved || saved.gen >= 6 ? 4 : saved.gen >= 4 ? 3 : saved.gen >= 3 ? 2 : 1; S.gen = [0, 1, 3, 5, GEN][ver]; /* перекопанный старый остров остаётся прежним */ const key = `${GEN}.${ver}:${N}:${seed}`, cache = !params.has('seed'); let made = cache ? await loadMade(key).catch(() => null) : null; const old = sim; sim = null;
@@ -65,7 +66,7 @@ async function newIsland(seed, saved) {
   if (!saved) { const d = await sim.save(); if (d) { sim.ground = island.data = d.data; view.setIsland(sim, island); } } /* камни и деревья встают на землю, которая уже улеглась */
   if (cache && !made) { const { ver: _, soil, data, veg, trees, bushes, rocks, springs, start, shore } = island; saveMade(key, { ver, soil, data: data.slice(), veg, trees: trees.map(({ h, d, ...t }) => t), bushes, rocks, springs, start, shore }).catch(() => {}); }
   sim.erosion = ero; sim.show(); sim.show(); sim.changed = !!saved && saved.changed !== false; sim.edited = !saved; sim.readWet(); $('msg').textContent = 'Навожу красоту'; await nextFrame(); await nextFrame();
-  me.x = island.start.x; me.z = island.start.z; me.look = Math.atan2(-me.x, -me.z); sim.stale(); fly = null; tick(0.016); renderer.getContext().finish(); await nextFrame(); last = saveT = performance.now(); S.ready = true; showUndo(); $('load').classList.add('off'); doSave();
+  me.x = island.start.x; me.z = island.start.z; me.look = Math.atan2(-me.x, -me.z); sim.stale(); fly = null; tick(0.016); renderer.getContext().finish(); await nextFrame(); last = saveT = performance.now(); S.ready = true; showUndo(); hydroUI(); $('load').classList.add('off'); doSave();
 }
 
 /* ---------- кадр ---------- */
@@ -111,16 +112,16 @@ function tick(dt) {
   if (S.down && S.tool >= 1 && S.tool <= 3) { sim.brush(S.tool, S.size, dt * power(), S.fresh, S.tool === 2 ? MATS[S.mat] : null); S.fresh = false; if (S.tap) use(false); }
   sim.advance(dt * S.speed); view.calm = Math.min(S.speed, 1.5);
   if (S.walk) sim.readProbe(me.x, me.z, me.x, me.z, me.x, me.z); else sim.readProbe(me.x, me.z, view.cam.position.x, view.cam.position.z, orb.x, orb.z);
-  view.u.uTool.value = S.tool && (S.hover || S.down || S.walk) ? (S.tool === 4 ? 3 : S.tool) : 0; view.u.uR.value = S.tool === 4 ? 4 : Math.max(S.size, sim.L * 1.35);
+  view.u.uTool.value = S.tool <= 4 && S.tool && (S.hover || S.down || S.walk) ? (S.tool === 4 ? 3 : S.tool) : 0; view.u.uR.value = S.tool === 4 ? 4 : Math.max(S.size, sim.L * 1.35);
   weather(dt);
-  view.render(sim, dt); sound.update(sim, S, view, dt);
+  view.updateHydro(sim,S.hydroFirst); view.render(sim, dt); sound.update(sim, S, view, dt);
 }
 function rumble(dt) { // земля дрожит, когда стена воды рядом с камерой
   const w = sim.tsu; S.roar = 0; if (!w || !S.speed) return; const c = view.cam, d = Math.abs(c.position.x * w.dx + c.position.z * w.dz - w.pos), n = clamp(1 - d / (300 + w.height * 9), 0, 1) * clamp((w.pos - w.from) / 120, 0, 1); S.roar = n * n; const t = performance.now() / 1000, k = S.roar * (0.004 + w.height * 0.0001);
   c.rotation.x += Math.sin(t * 31) * k; c.rotation.y += Math.sin(t * 27 + 2) * k * 0.7;
 }
 function aim() {
-  if (S.walk) ndc.set(0, 0); else ndc.set(S.px / innerWidth * 2 - 1, 1 - S.py / innerHeight * 2);
+  if (S.walk) ndc.set(0, 0); else ndc.set((S.hydroTap?.px ?? S.px) / innerWidth * 2 - 1, 1 - (S.hydroTap?.py ?? S.py) / innerHeight * 2);
   O.copy(view.cam.position); D.set(ndc.x, ndc.y, 0.5).unproject(view.cam).sub(O).normalize();
 }
 const groundAt = (x, z) => island.data[(clamp((z / WORLD + 0.5) * N | 0, 0, N - 1) * N + clamp((x / WORLD + 0.5) * N | 0, 0, N - 1)) * 4];
@@ -175,6 +176,7 @@ const MATS = { dirt: { mix: [0, 0, 0] }, sand: { mix: [0, 1, 0] }, clay: { mix: 
 function soilUI(v) { if ((S.tool !== 1 && S.tool !== 2) || v[19] < 0.5) return; let b = -1; for (let i = 0; i < 3; i++) if (v[24 + i] > 0.5 && (b < 0 || v[24 + i] > v[24 + b])) b = i; const t = 'тут: ' + (v[27] < 0.12 ? 'камень' : b < 0 ? 'земля' : SOIL[b]); if (t !== soilUI.t) $('soilV').textContent = soilUI.t = t; }
 function onProbe(v) {
   soilUI(v);
+  if(S.hydroTap && --S.hydroTap.wait <= 0){const tap=S.hydroTap;S.hydroTap=null;if(tap.tool===S.tool && S.ready)hydroPoint(v);}
   if (!S.springTap || S.springTap-- > 1) return; S.springTap = 0;
   if (v[19] < 0.5) return; const x = v[16], z = v[18], near = sim.springs.findIndex((s) => Math.hypot(s.x - x, s.z - z) < 7);
   sim.snapshot(); showUndo(); if (near >= 0) { sim.springs.splice(near, 1); sim.setSprings(); sim.edited = true; return tip('Родник закрыт'); }
@@ -185,7 +187,7 @@ const placeSpring = () => { S.springTap = 3; };
 
 /* ---------- управление ---------- */
 const ptr = new Map(); let gest = null, joy = null;
-const isUse = () => S.tool > 0;
+const isUse = () => S.tool > 0 && S.tool < 8;
 canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 canvas.addEventListener('pointerdown', (e) => {
   if (!$('menu').hidden) { $('menu').hidden = true; if (!S.walk) return; } // касание закрывает меню, а не копает
@@ -196,8 +198,8 @@ canvas.addEventListener('pointerdown', (e) => {
     if (!joy && e.clientX < innerWidth * 0.45) { joy = p; p.joy = true; } return;
   }
   S.px = e.clientX; S.py = e.clientY;
-  if (ptr.size >= 2) { use(false); gest = null; return; }
-  if (e.button === 0 && isUse() && !e.shiftKey) { if (e.pointerType === 'mouse') use(true); else p.wait = setTimeout(() => { p.wait = 0; if (ptr.size === 1) use(true); }, 70); }
+  if (ptr.size >= 2) { for(const v of ptr.values())v.multi=true; use(false); gest = null; return; }
+  if (e.button === 0 && isUse() && !e.shiftKey) { if(S.tool>=5){p.hydro=true;return;} if (e.pointerType === 'mouse') use(true); else p.wait = setTimeout(() => { p.wait = 0; if (ptr.size === 1) use(true); }, 70); }
 });
 canvas.addEventListener('pointermove', (e) => {
   const p = ptr.get(e.pointerId);
@@ -221,6 +223,7 @@ canvas.addEventListener('pointermove', (e) => {
 });
 const up = (e) => {
   const p = ptr.get(e.pointerId); if (!p) return; ptr.delete(e.pointerId);
+  if (p.hydro && e.type==='pointerup' && !ptr.size && p.moved<16 && !p.multi) { S.px=e.clientX;S.py=e.clientY;use(true); }
   if (p.joy) { joy = null; me.mx = me.my = 0; $('stick').firstElementChild.style.transform = ''; }
   if (p.wait) { clearTimeout(p.wait); p.wait = 0; if (!ptr.size && e.type === 'pointerup') { use(true); S.tap = S.down; return; /* короткое касание: ровно один мазок */ } }
   if (!ptr.size || S.walk && p.type === 'mouse') use(false);
@@ -229,24 +232,58 @@ canvas.addEventListener('pointerup', up); canvas.addEventListener('pointercancel
 canvas.addEventListener('wheel', (e) => { e.preventDefault(); if (S.walk) { setSize(S.size - Math.sign(e.deltaY)); return; } orb.dt = clamp(orb.dt * Math.exp(e.deltaY * 0.0011), 12, FAR); }, { passive: false });
 addEventListener('blur', () => { keys.clear(); use(false); });
 addEventListener('keydown', (e) => {
-  if (e.target.matches?.('select')) return; if (e.code === 'Space') e.preventDefault(); keys.add(e.code); if (e.repeat) return;
-  const d = /^Digit([1-4])$/.exec(e.code); if (d) { editor(true); setTool(+d[1]); } if (e.code === 'KeyF' && S.ready) setWalk(!S.walk); if (e.code === 'KeyZ' && S.ready) $('undo').click();
-  if (e.code === 'Escape') $('menu').hidden = true;
+  if (e.target.matches?.('select,input,button')) return; if (e.code === 'Space') e.preventDefault(); keys.add(e.code); if (e.repeat) return;
+  const d = /^Digit([1-8])$/.exec(e.code); if (d) { editor(true); setTool(+d[1]); } if (e.code === 'KeyF' && S.ready) setWalk(!S.walk); if (e.code === 'KeyZ' && S.ready) $('undo').click();
+  if (e.code === 'Escape') { $('menu').hidden = true; cancelHydro(); }
   if (e.code === 'BracketLeft') setSize(S.size - 1.5); if (e.code === 'BracketRight') setSize(S.size + 1.5);
 });
 addEventListener('keyup', (e) => keys.delete(e.code)); addEventListener('resize', () => view && resize());
 document.addEventListener('visibilitychange', () => { S.paused = document.hidden; if (document.hidden) { ptr.clear(); joy = null; me.mx = me.my = 0; use(false); if (sim) sim.edited ||= sim.changed; doSave(); store.set('sc', scale.toFixed(2)); } sound.pause(document.hidden); last = performance.now(); });
 function turn(dx, dy) { orb.yaw -= dx * 0.005; orb.pitch = clamp(orb.pitch + dy * 0.004, 0.06, 1.5); }
 function look(dx, dy) { me.yaw -= dx; me.pitch = clamp(me.pitch - dy, -1.5, 1.5); }
-function use(on) { if (on && S.tool === 4) { placeSpring(); return; } sound.start(); if (on && !S.down && isUse()) { S.fresh = true; sim.snapshot(); showUndo(); } S.down = on && isUse(); S.tap = false; }
+function use(on) { if (on && S.tool === 4) { placeSpring(); return; } if(on && S.tool>=5 && S.tool<=7){if(S.ready&&!S.hydroTap)S.hydroTap={tool:S.tool,px:S.px,py:S.py,wait:3};return;} sound.start(); if (on && !S.down && isUse()) { S.fresh = true; sim.snapshot(); showUndo(); } S.down = on && isUse(); S.tap = false; }
 
 /* ---------- кнопки ---------- */
-const NAMES = ['', 'Копать', 'Насыпать', 'Лить', 'Родник'];
-const HINT = ['', 'Веди по земле, чтобы выкопать русло', 'Выбери, чем насыпать, и веди по земле', 'Держи, чтобы лить. Сколько воды, выбери ползунком', 'Нажми на землю, и там забьёт родник'];
+const NAMES = ['', 'Копать', 'Насыпать', 'Лить', 'Родник','Дамба','Шлюз','Насос','Управление'];
+const HINT = ['', 'Веди по земле, чтобы выкопать русло', 'Выбери, чем насыпать, и веди по земле', 'Держи, чтобы лить. Сколько воды, выбери ползунком', 'Нажми на землю, и там забьёт родник','Выбери два конца дамбы','Выбери два конца шлюза','Выбери водозабор и выпуск','Выбери сооружение из списка'];
 let tipT; function tip(t) { if (!t) return; $('tip').textContent = t; $('tip').classList.add('show'); clearTimeout(tipT); tipT = setTimeout(() => $('tip').classList.remove('show'), 3600); }
 function editor(on) { $('dock').classList.toggle('open', on); $('dock').inert = !on; $('edit').classList.toggle('on', on); $('edit').setAttribute('aria-expanded', on); if (!on) setTool(0); }
 $('edit').addEventListener('click', () => editor(!$('dock').classList.contains('open')));
-function setTool(t) { if (t === S.tool) t = 0; /* повторное нажатие снимает выбор */ S.tool = t; S.down = false; document.querySelectorAll('#tools button').forEach((b) => { b.classList.toggle('on', +b.dataset.t === t); b.setAttribute('aria-pressed', +b.dataset.t === t); }); $('sizeBox').hidden = t < 1 || t > 3; $('mats').hidden = t !== 2; $('powBox').hidden = t < 1 || t > 3; powUI(); $('act').textContent = NAMES[t]; $('act').hidden = !(S.walk && touch && t > 0); tip(HINT[t] + (touch && t && !S.walk && !store.get('two') ? '. Двумя пальцами крутишь камеру' : '')); if (touch && t) store.set('two', 1); }
+function setTool(t) { if (t === S.tool) t = 0; /* повторное нажатие снимает выбор */ S.tool = t; S.down = false; cancelHydro(); setHydroRange(); hydroUI(); document.querySelectorAll('#tools button').forEach((b) => { b.classList.toggle('on', +b.dataset.t === t); b.setAttribute('aria-pressed', +b.dataset.t === t); }); $('sizeBox').hidden = t < 1 || t > 3; $('mats').hidden = t !== 2; $('powBox').hidden = t < 1 || t > 3; powUI(); $('act').textContent = NAMES[t]; $('act').hidden = !(S.walk && touch && t > 0 && t < 8); tip(HINT[t] + (touch && t && !S.walk && !store.get('two') ? '. Двумя пальцами крутишь камеру' : '')); if (touch && t) store.set('two', 1); }
+// Строительство по двум точкам. Кнопка «Управление» действует на выбранный объект.
+let hydroHeight=5, hydroRate=30;
+function cancelHydro(){ S.hydroFirst=null;S.hydroTap=null; if($('hydroCancel')) $('hydroCancel').hidden=true; }
+function setHydroRange(){
+  const p=S.tool===7,r=$('hydroValue');r.min=p?5:1;r.max=p?500:30;r.step=p?5:1;r.value=p?hydroRate:hydroHeight;
+  $('hydroLabel').textContent=p?'Расход насоса':'Высота над берегами';$('hydroV').textContent=r.value+(p?' м³/с':' м');
+}
+function hydroUI(selected){
+  const mode=S.tool,items=sim?.hydro||[],list=$('hydroList');$('hydroBox').hidden=mode<5;
+  $('hydroBuild').hidden=mode===8;$('hydroManage').hidden=mode!==8;
+  $('hydroCancel').hidden=!S.hydroFirst;
+  $('hydroHint').textContent=mode===7?(S.hydroFirst?'2. Укажи место выпуска воды':'1. Укажи место водозабора'):(S.hydroFirst?'2. Укажи второй конец стены':'1. Укажи первый конец стены');
+  const old=selected??list.value;list.replaceChildren();for(let i=0;i<items.length;i++){const o=document.createElement('option');o.value=i;const s=items[i];o.textContent=({dam:'Дамба',gate:'Шлюз',pump:'Насос'}[s.kind])+' '+(i+1);list.append(o);}
+  if(items.length) list.value=Math.min(+old||0,items.length-1);const s=items[+list.value];
+  $('hydroToggle').hidden=!s||s.kind==='dam';$('hydroDelete').disabled=!s;
+  $('hydroInfo').textContent=!s?'Сооружений пока нет':s.kind==='pump'?(s.on?(sim.activePumps.has(+list.value)?'Работает: ':'Неактивен на текущей сетке: '):'Выключен: ')+s.rate+' м³/с':(s.kind==='gate'?(s.open?'Открыт. ':'Закрыт. '):'')+'Гребень: '+s.crest.toFixed(1)+' м над морем';
+  if(s)$('hydroToggle').textContent=s.kind==='gate'?(s.open?'Закрыть':'Открыть'):(s.on?'Выключить':'Включить');
+}
+function hydroChanged(){sim.setHydro();sim.changed=sim.edited=true;sim.lightDirty=2;sim.readWet();showUndo();hydroUI();doSave();}
+function hydroPoint(v){
+  if(v[19]<.5){tip('Точка вне карты');return;}
+  const b={x:v[16],y:v[17],z:v[18]},kind=['dam','gate','pump'][S.tool-5];
+  if(!kind)return;
+  if(b.y < -6){tip('Сооружения работают на суше и мелководье');return;}
+  if(!S.hydroFirst){S.hydroFirst=b;hydroUI();return;}
+  const a=S.hydroFirst,s={kind,a,b,crest:Math.max(a.y,b.y)+hydroHeight,rate:hydroRate,open:false,on:true};
+  const err=validHydro(sim.hydro,s,sim.N);if(err){tip(err);return;}
+  sim.snapshot();sim.hydro.push(s);cancelHydro();hydroChanged();tip(NAMES[S.tool]+' построен'+(S.tool===5?'а':'')+'; управление — в редакторе');
+}
+$('hydroValue').addEventListener('input',e=>{const value=+e.target.value;if(S.tool===7)hydroRate=value;else hydroHeight=value;$('hydroV').textContent=value+(S.tool===7?' м³/с':' м');});
+$('hydroCancel').addEventListener('click',()=>{cancelHydro();hydroUI();});
+$('hydroList').addEventListener('change',()=>hydroUI());
+$('hydroToggle').addEventListener('click',()=>{if(!S.ready)return;const i=+$('hydroList').value,s=sim.hydro[i];if(!s||s.kind==='dam')return;sim.snapshot();if(s.kind==='gate')s.open=!s.open;else s.on=!s.on;hydroChanged();hydroUI(i);});
+$('hydroDelete').addEventListener('click',()=>{if(!S.ready)return;const i=+$('hydroList').value;if(!sim.hydro[i])return;sim.snapshot();sim.hydro.splice(i,1);hydroChanged();});
 function setMat(m) { S.mat = m; document.querySelectorAll('#mats button').forEach((b) => { b.classList.toggle('on', b.dataset.m === m); b.setAttribute('aria-pressed', b.dataset.m === m); }); }
 document.querySelectorAll('#mats button').forEach((b) => b.addEventListener('click', () => { setMat(b.dataset.m); store.set('mat', S.mat); })); setMat(MATS[store.get('mat')] ? store.get('mat') : 'dirt');
 // Сила инструмента: для воды это объём в секунду, он не зависит от размера пятна; для земли скорость
@@ -257,7 +294,7 @@ function powUI() { if (!POW[S.tool] && POW[S.tool] !== 0) return; $('pow').value
 $('pow').addEventListener('input', (e) => { POW[S.tool] = +e.target.value; powUI(); store.set('pow' + S.tool, POW[S.tool]); });
 function setSize(v) { S.size = clamp(v, 2.5, 26); $('size').value = S.size; }
 function setWalk(on) {
-  S.walk = on; use(false); $('walk').textContent = on ? 'Сверху' : 'Пешком'; $('walk').classList.toggle('on', on); $('cross').hidden = !on; $('stick').hidden = !(on && touch); $('act').hidden = !(on && touch && S.tool > 0); $('jump').hidden = !(on && touch);
+  S.walk = on; use(false); $('walk').textContent = on ? 'Сверху' : 'Пешком'; $('walk').classList.toggle('on', on); $('cross').hidden = !on; $('stick').hidden = !(on && touch); $('act').hidden = !(on && touch && S.tool > 0 && S.tool < 8); $('jump').hidden = !(on && touch);
   if (on) { me.y = 0; sim.stale(); me.yaw = orb.yaw; if (me.look !== undefined) { me.yaw = me.look; me.pitch = -0.12; me.look = undefined; } else { me.x = orb.x; me.z = orb.z; } if (S.size > 8) setSize(4); tip(touch ? 'Левый палец: идти. Правый: смотреть' : 'Щёлкни по игре, чтобы смотреть мышью. WASD: идти, пробел: прыжок'); }
   else { document.exitPointerLock?.(); orb.x = me.x; orb.z = me.z; orb.yaw = me.yaw; orb.dt = Math.min(orb.dt, 90); orb.dist = 20; orb.lift = 0; orb.pitch = 0.5; }
 }
@@ -289,7 +326,7 @@ let sure = -1e9;
 $('fresh').addEventListener('click', () => {
   if (performance.now() - sure > 4000) { sure = performance.now(); $('fresh').textContent = 'Этот остров пропадёт. Нажми ещё раз'; setTimeout(() => { $('fresh').textContent = 'Новый остров'; }, 4000); return; }
   sure = -1e9; $('fresh').textContent = 'Новый остров'; $('menu').hidden = true; if (S.walk) setWalk(false); newIsland((Math.random() * 1e9) | 0).catch((e) => { console.error(e); fail('Не получилось создать остров: ' + e.message); }); });
-$('undo').addEventListener('click', () => { if (S.ready && sim.restore()) { S.down = false; tip('Вернул как было'); showUndo(); } });
+$('undo').addEventListener('click', () => { if (S.ready && sim.restore()) { S.down = false; cancelHydro(); hydroUI(); tip('Вернул как было'); showUndo(); } });
 function showUndo() { $('undo').disabled = !sim.undo.length; }
 const sndUI = () => { $('snd').textContent = sound.on ? 'Выключить звук' : 'Включить звук'; };
 $('snd').addEventListener('click', () => { sound.toggle(); store.set('snd', sound.on ? 1 : 0); sndUI(); }); sndUI();
@@ -306,7 +343,7 @@ $('jump').addEventListener('pointerdown', (e) => { e.preventDefault(); me.jump =
 const full = () => document.fullscreenElement; $('full').hidden = !document.fullscreenEnabled; $('full').addEventListener('click', () => { (full() ? document.exitFullscreen() : document.documentElement.requestFullscreen({ navigationUI: 'hide' })).catch(() => {}); }); document.addEventListener('fullscreenchange', () => { $('full').textContent = full() ? 'Выйти из полного экрана' : 'Во весь экран'; });
 // ползунок отпускает клавиатуру, иначе стрелки крутят его, а не камеру
 document.querySelectorAll('input[type=range]').forEach((r) => r.addEventListener('change', () => r.blur()));
-$('help').textContent = touch ? 'Один палец крутит камеру, два двигают и приближают.\nИнструменты лежат в «Редакторе»: выбери один, и палец начнёт работать. Нажми на него ещё раз, чтобы убрать.' : 'Левая кнопка: инструмент. Правая: крутить камеру. Колесо: ближе и дальше. WASD: двигаться. Клавиши 1-4: инструменты, [ и ]: размер, F: пешком, Z: отменить.';
+$('help').textContent = touch ? 'Один палец крутит камеру, два двигают и приближают.\nИнструменты лежат в «Редакторе»: выбери один, и палец начнёт работать. Нажми на него ещё раз, чтобы убрать.' : 'Левая кнопка: инструмент. Правая: крутить камеру. Колесо: ближе и дальше. WASD: двигаться. Клавиши 1-8: инструменты, [ и ]: размер, F: пешком, Z: отменить.';
 setTool(0);
 
 if (boot()) {

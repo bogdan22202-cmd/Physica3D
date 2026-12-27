@@ -10,6 +10,7 @@ import * as G from './veg.js';
 import { Ocean } from './ocean.js';
 import { LOGS } from './sim.js';
 import { Weather } from './weather.js';
+import { hydroMesh } from './hydro.js';
 
 export const SUN = new T.Vector3(-0.52, 0.5, 0.42).normalize(); // откуда светит: днём солнце, ночью луна
 // Растения разложены по участкам 168 м: невидимый участок отбрасывается целиком
@@ -151,6 +152,12 @@ export class View {
       if (water) { if (!w) return; if (lo > 1 && Math.hypot(dx, dz, Math.max(0, c.y - hi - 6)) > fin) return; /* высота камеры считается от земли, а не от моря: иначе ручьи на горе пропадали раньше, чем их начинала рисовать земля */ B.min.set(x - 6, Math.min(-amp, lo), z - 6); B.max.set(x + s + 6, Math.max(amp, hi + (sim.changed ? 200 : 4)), z + s + 6); } else { if (hi < -30) return; B.min.set(x, lo - 28, z); B.max.set(x + s, hi + (sim.changed ? 200 : 4), z + s); }
       if (!this.frustum.intersectsBox(B)) return; if (split) { const h = s / 2; rec(x, z, h); rec(x + h, z, h); rec(x, z + h, h); rec(x + h, z + h, h); return; } if (out.length < 1600) out.push([d, x, z, s]); };
     if (water) rec(-4 * WORLD, -4 * WORLD, 8 * WORLD); else rec(-HW, -HW, WORLD); out.sort((a, b) => a[0] - b[0]); out.forEach(([, x, z, s], i) => { A[i * 4] = x; A[i * 4 + 1] = z; A[i * 4 + 2] = s / P; A[i * 4 + 3] = s; }); o.g.instanceCount = out.length; o.a.clearUpdateRanges(); o.a.addUpdateRange(0, out.length * 4); o.a.needsUpdate = true;
+  }
+  updateHydro(sim,pending) {
+    if(this.hydroSim===sim && this.hydroVersion===sim.hydroVersion && this.hydroPending===pending)return;
+    if(this.hydroMesh){this.scene.remove(this.hydroMesh);this.hydroMesh.geometry.dispose();this.hydroMesh.material.dispose();}
+    this.hydroSim=sim;this.hydroVersion=sim.hydroVersion;this.hydroPending=pending;
+    this.hydroMesh=hydroMesh(sim.hydro,sim.N,pending,this.u);if(this.hydroMesh)this.scene.add(this.hydroMesh);
   }
   render(sim, dt) {
     const u = this.u, c = this.cam, q = this.q, r = this.r, W_ = this.weather; this.sim = sim; u.uClock.value += dt; u.uWind.value.copy(W_.vec); u.uGO.value.copy(W_.offset); this.sky.off.copy(W_.offset); u.uCam.value.copy(c.position); const rainy = u.uRainy.value; sim.tsuShown(u.uTs.value);

@@ -24,8 +24,8 @@ input[type=range]{accent-color:var(--on);height:28px;margin:0}
 #dock.open button{opacity:1;transform:none}
 #dock.open button:nth-child(3){transition-delay:.04s}#dock.open button:nth-child(2){transition-delay:.08s}#dock.open button:nth-child(1){transition-delay:.12s}
 @media (prefers-reduced-motion:reduce){#dock,#dock.open,#dock button{transition:none!important}}
-#tools{display:flex;gap:2px;background:var(--bg);border-radius:18px;padding:5px}
-#tools button{display:grid;justify-items:center;gap:3px;min-width:58px;height:52px;padding:6px 2px 4px;border-radius:13px;font-size:12px}
+#tools{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:2px;background:var(--bg);border-radius:18px;padding:5px}
+#tools button{display:grid;justify-items:center;gap:3px;min-width:54px;height:52px;padding:6px 2px 4px;border-radius:13px;font-size:12px}
 #tools svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 #tools .on{background:var(--on);color:#23180a}
 #mats{display:flex;gap:2px;background:var(--bg);border-radius:18px;padding:5px}
@@ -54,3 +54,8 @@ input[type=range]{accent-color:var(--on);height:28px;margin:0}
 #undo{position:fixed;top:calc(10px + env(safe-area-inset-top,0px));left:calc(10px + env(safe-area-inset-left,0px));width:46px;padding:0;display:grid;place-items:center}
 #undo svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 #undo:disabled{opacity:.4}
+
+#hydroBox{background:rgba(10,30,38,.94);width:min(252px,calc(100vw - 105px));border-radius:14px;padding:10px;display:grid;gap:8px;font-size:12px;max-height:calc(100dvh - 210px);overflow:auto}
+#hydroBox p{margin:8px 0;color:#cee3e5}#hydroBox .wide{font-size:12px;min-height:36px;padding:0 9px;text-align:center}#hydroList{width:100%;min-width:0}#hydroBox input{width:100%}#hydroBox .hydroActions{display:flex;gap:6px}#hydroBox .hydroActions button{flex:1}
+#tools{width:min(252px,calc(100vw - 102px))}#tools button{min-width:0;font-size:11px}#tools button:last-child{font-size:10px}
+@media(max-height:480px){#hydroBox{max-height:calc(100dvh - 202px)}}
