@@ -189,6 +189,12 @@ export function generateIsland(N, seed) {
     if (rand() > dens) continue;
     trees.push({ x, z, b, palm, s: 0.7 + rand() * 0.65, r: rand() * 6.283 });
   }
+  // Виды деревьев, кусты и валуны берут свой генератор, чтобы старые сохранения не съехали
+  const rb = rng(seed ^ 0x51ab), slopeAt = (k) => Math.hypot(B[k + 1] - B[k - 1], B[k + N] - B[k - N]) / (2 * l), at = (x, z) => ((z / WORLD + 0.5) * N | 0) * N + ((x / WORLD + 0.5) * N | 0);
+  for (const t of trees) t.kind = t.palm ? 'palm' : rb() < 0.10 + 0.75 * smooth(34, 7, t.b + noise(t.x * 0.02, t.z * 0.02) * 16) ? 'leaf' : 'fir';
+  const bushes = [], rocks = [];
+  for (let t = 0; t < 9000 && bushes.length < 1500; t++) { const x = (rb() - 0.5) * WORLD * 0.84, z = (rb() - 0.5) * WORLD * 0.84, k = at(x, z); if (B[k] < 2.8 || chan[k] < 1.5 || data[k * 4 + 3] < 1.5 || rb() > 0.12 + smooth(-0.1, 0.3, fbm(x * 0.02 + 11, z * 0.02, 3))) continue; bushes.push({ x, z, b: B[k], s: 0.6 + rb() * 0.9, r: rb() * 6.283 }); }
+  for (let t = 0; t < 30000 && rocks.length < 620; t++) { const x = (rb() - 0.5) * WORLD * 0.84, z = (rb() - 0.5) * WORLD * 0.84, k = at(x, z), b = B[k]; if (b < -4) continue; const sl = slopeAt(k), river = chan[k] > 0.75 && chan[k] < 1.9, shore = b < 1.6; if (rb() > (river ? 0.5 : shore ? 0.05 : 0.012 + 0.22 * smooth(0.45, 0.8, sl))) continue; const s = (river ? 0.25 : 0.35) + Math.pow(rb(), 3.2) * (river ? 1.1 : 2.6); rocks.push({ x, z, s, r: rb() * 6.283, sx: 0.8 + rb() * 0.6, sy: 0.55 + rb() * 0.45, sz: 0.8 + rb() * 0.5 }); }
   const springs = rivers.map((r) => { const p = r.pts[3]; return { x: p[0], z: p[1], r: 4.5, q: 10, own: false }; });
   // Точка старта пешком: берег, самая пологая суша рядом с устьем
   let start = { x: 0, z: 0 };
@@ -196,5 +202,5 @@ export function generateIsland(N, seed) {
     for (let j = 1; j < N - 1; j++) for (let i = 1; i < N - 1; i++) { const k = j * N + i; if (B[k] < 3 || B[k] > 12 || chan[k] < 2.2) continue;
       const x = (i + 0.5) * l - WORLD / 2, z = (j + 0.5) * l - WORLD / 2, sl = Math.abs(B[k + 1] - B[k - 1]) + Math.abs(B[k + N] - B[k - N]);
       const s = Math.hypot(x - p[0], z - p[1]) + sl * 25; if (s < best) { best = s; start = { x, z, tx: p[0], tz: p[1] }; } } }
-  return { data, veg, trees, springs, start, rivers };
+  return { data, veg, trees, bushes, rocks, springs, start, rivers };
 }

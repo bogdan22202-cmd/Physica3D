@@ -15,21 +15,24 @@ const sound = new Sound(store.get('snd') !== '0');
 const nextFrame = () => new Promise((r) => requestAnimationFrame(r));
 
 let N = +(params.get('n') || store.get('n') || (touch ? 384 : 512)); if (![256, 384, 512, 768].includes(N)) N = 384;
+let tier = +(params.get('g') ?? store.get('g') ?? (touch ? 1 : 2)); if (![0, 1, 2].includes(tier)) tier = 1;
 let renderer, view, sim, island;
 const S = { tool: 0, size: 7, speed: 1, walk: false, down: false, fresh: true, px: innerWidth / 2, py: innerHeight / 2, hover: !touch, springTap: false, ready: false, paused: false };
 // Камера: облёт вокруг точки или вид от первого лица
-const orb = { x: 0, y: 8, z: 0, yaw: 0.7, pitch: 0.5, dist: 330, dt: 330 };
+const orb = { x: 0, y: 8, z: 0, yaw: 0.7, pitch: 0.33, dist: 315, dt: 315 };
 const me = { x: 0, y: 0, z: 0, vy: 0, yaw: 0, pitch: -0.12, mx: 0, my: 0, bob: 0, water: 0 };
 const keys = new Set(), ndc = new T.Vector2(), O = new T.Vector3(), D = new T.Vector3();
 
 /* ---------- запуск ---------- */
 function boot() {
-  try { renderer = new T.WebGLRenderer({ canvas, antialias: !touch, powerPreference: 'high-performance' }); } catch { return fail('Этот браузер не поддерживает WebGL 2. Обнови браузер или открой игру на другом устройстве.'), false; }
+  try { renderer = new T.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' }); } catch { return fail('Этот браузер не поддерживает WebGL 2. Обнови браузер или открой игру на другом устройстве.'), false; }
   const gl = renderer.getContext();
   if (!gl.getExtension('EXT_color_buffer_float')) return fail('Видеокарта этого устройства не умеет считать физику воды (нет EXT_color_buffer_float). Попробуй другой браузер или устройство.'), false;
-  renderer.autoClear = true; renderer.outputColorSpace = T.LinearSRGBColorSpace; renderer.toneMapping = T.NoToneMapping;
+  renderer.autoClear = false; renderer.outputColorSpace = T.LinearSRGBColorSpace; renderer.toneMapping = T.NoToneMapping;
   canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); S.ready = false; fail('Видеокарта сбросила игру. Обнови страницу, а в меню можно снизить качество.'); });
-  view = new View(renderer, touch ? 10 : 22, touch); resize(); return true;
+  // если видеокарта не осилила шейдеры, один раз опускаемся на уровень ниже
+  renderer.debug.onShaderError = (g, p, vs, fs) => { console.error('Шейдер не собрался', g.getProgramInfoLog(p), g.getShaderInfoLog(vs), g.getShaderInfoLog(fs)); if (tier > 0 && !params.has('g')) { store.set('g', tier - 1); location.reload(); } };
+  view = new View(renderer, tier); $('hour').value = params.get('hour') || store.get('hour') || 9.5; view.setHour(+$('hour').value); hourUI(); resize(); return true;
 }
 async function newIsland(seed, saved) {
   S.seed = seed;
@@ -40,17 +43,17 @@ async function newIsland(seed, saved) {
   $('msg').textContent = saved ? 'Возвращаю твой остров' : 'Пускаю реки к морю';
   const total = saved ? 90 : +(params.get('warm') || 900), ero = sim.erosion; sim.erosion = 0.15;
   for (let i = 0; i < total; i++) { sim.step(0.033); if (i % 30 === 29) { bar.style.width = 10 + 90 * i / total + '%'; await nextFrame(); } }
-  sim.erosion = ero;
-  me.x = island.start.x; me.z = island.start.z; me.look = Math.atan2(me.x - (island.start.tx ?? 0), me.z - (island.start.tz ?? 0)); sim.ready = false; last = saveT = performance.now(); S.ready = true; showUndo(); $('load').classList.add('off');
+  sim.erosion = ero; $('msg').textContent = 'Навожу красоту'; await nextFrame(); await nextFrame();
+  me.x = island.start.x; me.z = island.start.z; me.look = Math.atan2(me.x - (island.start.tx ?? 0), me.z - (island.start.tz ?? 0)); sim.ready = false; tick(0.016); renderer.getContext().finish(); await nextFrame(); last = saveT = performance.now(); S.ready = true; showUndo(); $('load').classList.add('off');
 }
 
 /* ---------- кадр ---------- */
 let last = 0, ema = 16, scale = 1, scaleT = 0;
-function resize() { const w = innerWidth, h = innerHeight, base = Math.min(devicePixelRatio || 1, touch ? 1.75 : 2); renderer.setPixelRatio(base * scale); renderer.setSize(w, h, false); view.cam.aspect = w / h; view.cam.fov = w < h ? 68 : 58; view.cam.updateProjectionMatrix(); }
+function resize() { const w = innerWidth, h = innerHeight, base = Math.min(devicePixelRatio || 1, touch ? 1.5 : 1.75); renderer.setPixelRatio(base * scale); renderer.setSize(w, h, false); view.cam.aspect = w / h; view.cam.fov = w < h ? 68 : 58; view.cam.updateProjectionMatrix(); }
 function adapt(ms, now) { // держим плавность: при просадке снижаем разрешение картинки
   ema += (ms - ema) * 0.05; if (now - scaleT < 1500) return;
-  const s = ema > 24 ? Math.max(0.5, scale * 0.85) : ema < 17.5 ? Math.min(1, scale * 1.08) : scale;
-  if (s <= 0.5 && ema > 30) view.noGrass = true; // совсем слабому устройству трава не по силам
+  const s = ema > 24 ? Math.max(0.55, scale * 0.85) : ema < 17.5 ? Math.min(1, scale * 1.08) : scale;
+  if (s <= 0.6 && ema > 26) view.degrade(); // картинку уменьшать дальше некуда, снимаем дорогие эффекты
   if (Math.abs(s - scale) > 0.01) { scale = s; resize(); } scaleT = now;
 }
 function frame(now) {
@@ -211,6 +214,9 @@ $('undo').addEventListener('click', () => { if (S.ready && sim.restore()) { S.do
 function showUndo() { $('undo').disabled = !sim.undo.length; }
 const sndUI = () => { $('snd').textContent = sound.on ? 'Выключить звук' : 'Включить звук'; };
 $('snd').addEventListener('click', () => { sound.toggle(); store.set('snd', sound.on ? 1 : 0); sndUI(); }); sndUI();
+$('gfx').value = tier; $('gfx').addEventListener('change', async (e) => { store.set('g', e.target.value); await doSave(); location.reload(); });
+$('hour').addEventListener('input', (e) => { view.setHour(+e.target.value); hourUI(); }); $('hour').addEventListener('change', (e) => store.set('hour', e.target.value));
+function hourUI() { const h = +$('hour').value; $('hourV').textContent = `${Math.floor(h)}:${String(Math.round(h % 1 * 60)).padStart(2, '0')}`; }
 $('qual').value = N; $('qual').addEventListener('change', async (e) => { store.set('n', e.target.value); await doSave(); location.reload(); });
 $('act').addEventListener('pointerdown', (e) => { e.preventDefault(); $('act').setPointerCapture(e.pointerId); use(true); }); for (const t of ['pointerup', 'pointercancel']) $('act').addEventListener(t, () => use(false));
 $('help').textContent = touch ? 'Осмотр: один палец крутит камеру, два пальца двигают и приближают.\nС инструментом: один палец работает, два крутят камеру.' : 'Левая кнопка: инструмент. Правая: крутить камеру. Колесо: ближе и дальше. WASD: двигаться. Клавиши 1-5: инструменты, [ и ]: размер, F: пешком, Z: отменить.';

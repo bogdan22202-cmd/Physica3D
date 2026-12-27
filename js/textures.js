@@ -1,0 +1,44 @@
+// Материалы земли, коры, листьев и пены рисует видеокарта при запуске, картинок в игре нет.
+// Каждый слой: нормаль (r, g), высота b, оттенок a. Все слои бесшовные.
+import * as T from '../lib/three.min.js';
+export const LAYER = { rock: 0, sand: 1, grass: 2, dirt: 3, bark: 4, foam: 5, leaf: 6 };
+const GEN = `out vec4 o; uniform int uLayer;
+uint H(uvec2 v){ v=v*1664525u+1013904223u; v.x+=v.y*1664525u; v.y+=v.x*1664525u; v^=v>>16u; v.x+=v.y*1664525u; v.y+=v.x*1664525u; v^=v>>16u; return v.x^v.y; }
+float h1(vec2 p, vec2 per, float s){ ivec2 i=ivec2(mod(p,per)); return float(H(uvec2(i)+uvec2(uint(s)*131u+7u,uint(s)*57u))&0xffffffu)/16777215.; }
+vec2 h2(vec2 p, vec2 per, float s){ return vec2(h1(p,per,s),h1(p,per,s+31.)); }
+float vn(vec2 p, vec2 per, float s){ vec2 i=floor(p),f=fract(p); f=f*f*f*(f*(f*6.-15.)+10.); return mix(mix(h1(i,per,s),h1(i+vec2(1,0),per,s),f.x),mix(h1(i+vec2(0,1),per,s),h1(i+1.,per,s),f.x),f.y); }
+float fbm(vec2 u, float f, int oc, float s){ float a=.5,r=0.,n=0.; for(int i=0;i<oc;i++){ r+=a*vn(u*f,vec2(f),s+float(i)); n+=a; f*=2.; a*=.52; } return r/n; }
+vec3 wor(vec2 u, vec2 f, float s, out vec2 id){ vec2 p=u*f,i=floor(p),q=fract(p); float a=9.,b=9.; id=vec2(0); for(int y=-1;y<=1;y++)for(int x=-1;x<=1;x++){ vec2 g=vec2(x,y),c=i+g; vec2 d=g+h2(c,f,s)*.9+.05-q; float l=dot(d,d); if(l<a){ b=a;a=l;id=mod(c,f); } else if(l<b) b=l; } return vec3(sqrt(a),sqrt(b),0); }
+// штрихи-травинки: x — высота, y — оттенок
+vec2 blades(vec2 u, float f, float s, float len, float wid){ vec2 p=u*f,i=floor(p),q=fract(p); vec2 r=vec2(0); for(int y=-2;y<=2;y++)for(int x=-2;x<=2;x++){ vec2 g=vec2(x,y),c=i+g; float a=h1(c,vec2(f),s)*6.283; vec2 b=g+h2(c,vec2(f),s+3.)-q, d=vec2(cos(a),sin(a))*len*(.6+.8*h1(c,vec2(f),s+9.));
+  float t=clamp(dot(-b,d)/dot(d,d),0.,1.), l=length(b+d*t)/(wid*(1.02-t)); float hh=(.35+.65*t)*(1.-smoothstep(.55,1.,l))*(.6+.4*h1(c,vec2(f),s+12.)); if(hh>r.x) r=vec2(hh,h1(c,vec2(f),s+17.)); } return r; }
+void main(){ vec2 u=vUv, id; float h=0., t=0.;
+  if(uLayer==0){ vec2 w=u+(vec2(fbm(u,4.,4,1.),fbm(u,4.,4,2.))-.5)*.16; float f=0.,am=.55; for(int k=0;k<3;k++){ float sc=k==0?4.:k==1?9.:21.; vec3 c=wor(w,vec2(sc,sc*1.0),5.+float(k),id); vec2 dr=h2(id,vec2(sc),40.+float(k))-.5; vec2 loc=fract(w*sc)-.5;
+        f+=am*(h1(id,vec2(sc),60.+float(k))*.55+.35+dot(loc,dr)*.9 - .45*(1.-smoothstep(.0,.09,c.y-c.x))); am*=.45; }
+    h=f*.75+fbm(u,8.,6,9.)*.35; t=fbm(w,5.,5,14.); }
+  else if(uLayer==1){ float wv=fbm(u,3.,4,21.); float rp=sin(6.2832*(u.y*15.+u.x*3.+wv*3.2)); rp=rp*.5+.5; rp=pow(rp,1.4)*smoothstep(.3,.65,fbm(u,4.,3,26.)); h=.35+rp*.28+fbm(u,24.,3,23.)*.22+h1(u*1024.,vec2(1024.),2.)*.10; t=fbm(u,6.,5,25.)*.7+h1(floor(u*512.),vec2(512.),4.)*.3; }
+  else if(uLayer==2){ vec2 a=blades(u,20.,31.,1.25,.17), b=blades(u,31.,33.,1.3,.17), c=blades(u,43.,35.,1.2,.19); a.x*=1.; b.x*=.8; c.x*=.6; vec2 r=a.x>b.x?a:b; r=r.x>c.x?r:c; h=r.x*.85+fbm(u,6.,4,38.)*.15; t=r.y*.6+fbm(u,5.,4,39.)*.4; }
+  else if(uLayer==3){ h=fbm(u,7.,6,41.)*.45; t=fbm(u,9.,4,42.)*.5; for(int k=0;k<3;k++){ float sc=k==0?9.:k==1?19.:37.; vec3 c=wor(u+(fbm(u,16.,2,44.)-.5)*.02,vec2(sc),45.+float(k),id); float r=.18+.24*h1(id,vec2(sc),48.+float(k)), pr=step(k==0?.68:.45,h1(id,vec2(sc),52.+float(k))); float q=c.x/r; if(q<1.&&pr>.5){ float ph=.30+sqrt(1.-q*q)*r*(k==0?1.3:k==1?.9:.6)+.05*fbm(u,40.,2,3.); if(ph>h){ h=ph; t=.5+.5*h1(id,vec2(sc),56.); } } } }
+  else if(uLayer==4){ vec2 w=u+vec2((fbm(u,5.,3,61.)-.5)*.06,0.); vec3 c=wor(w,vec2(13.,4.),62.,id), d=wor(w,vec2(29.,9.),63.,id); h=smoothstep(.02,.45,c.y-c.x)*.6+smoothstep(0.,.4,d.y-d.x)*.25+fbm(u,20.,3,64.)*.15; t=fbm(u,6.,4,65.); }
+  else if(uLayer==5){ vec2 w=u+(vec2(fbm(u,5.,4,71.),fbm(u,5.,4,72.))-.5)*.14; vec3 a=wor(w,vec2(7.),73.,id), b=wor(w,vec2(17.),74.,id), c=wor(w,vec2(41.),75.,id); float n=(1.-smoothstep(0.,.30,a.y-a.x))*.55+(1.-smoothstep(0.,.34,b.y-b.x))*.34+(1.-smoothstep(0.,.4,c.y-c.x))*.18; h=clamp(n*.72+fbm(u,6.,5,77.)*.42-.02,0.,1.); t=(1.-smoothstep(.1,.5,c.x)); }
+  else { vec2 p=u; for(int k=0;k<4;k++){ float f=k<2?5.:7.; vec2 q=p*f,i=floor(q),g0=fract(q); for(int y=-1;y<=1;y++)for(int x=-1;x<=1;x++){ vec2 g=vec2(x,y),c=i+g; float s=80.+float(k)*7.; if(h1(c,vec2(f),s+5.)<.52) continue; float a=h1(c,vec2(f),s)*6.283; vec2 d=g0-g-h2(c,vec2(f),s+1.); d=vec2(d.x*cos(a)+d.y*sin(a),d.y*cos(a)-d.x*sin(a)); float L=.62,x1=d.x/L; float wd=.24*(1.-x1*x1)*(1.+.35*x1); if(abs(x1)<1.&&abs(d.y)<wd){ float hh=.35+.12*float(k)+.15*(1.-abs(d.y)/wd)-.06*(1.-smoothstep(0.,.02,abs(d.y))); if(hh>h){ h=hh; t=h1(c,vec2(f),s+3.)*.8+.2*abs(x1); } } } } }
+  o=vec4(0.,0.,clamp(h,0.,1.),clamp(t,0.,1.)); }`;
+const NRM = `out vec4 o; uniform sampler2D t; uniform float uS,uP; void main(){ vec4 c=texture(t,vUv); vec2 e=vec2(uP,0.); float x=texture(t,vUv-e.xy).b-texture(t,vUv+e.xy).b, y=texture(t,vUv-e.yx).b-texture(t,vUv+e.yx).b; vec2 n=vec2(x,y)*uS; n/=sqrt(1.+dot(n,n)); o=vec4(n*.5+.5,c.b,c.a); }`;
+export function buildMaterials(P, S) {
+  const mk = { depthBuffer: false, wrapS: T.RepeatWrapping, wrapT: T.RepeatWrapping };
+  const tmp = new T.WebGLRenderTarget(S, S, { ...mk, type: T.HalfFloatType, minFilter: T.LinearFilter, magFilter: T.LinearFilter });
+  const arr = new T.WebGLArrayRenderTarget(S, S, 7, { ...mk, generateMipmaps: true }), x = arr.texture; x.wrapS = x.wrapT = T.RepeatWrapping; x.minFilter = T.LinearMipmapLinearFilter; x.magFilter = T.LinearFilter; x.generateMipmaps = true; x.anisotropy = S > 512 ? 8 : 4;
+  const a = P.mat(GEN, { uLayer: { value: 0 } }), b = P.mat(NRM, { t: { value: tmp.texture }, uS: { value: 1 }, uP: { value: 1 / S } }), k = S / 1024; const st = [16, 7, 7, 14, 10, 4, 6];
+  for (let i = 0; i < 7; i++) { a.uniforms.uLayer.value = i; P.run(a, tmp); b.uniforms.uS.value = st[i] * k; x.mipmapsAutoUpdate = i === 6; P.run(b, arr, i); }
+  P.r.setRenderTarget(null); tmp.dispose(); a.dispose(); b.dispose(); return arr;
+}
+// Объёмный шум для облаков
+export function buildNoise3D(S) {
+  let s = 77; const R = () => ((s = (Math.imul(s, 1664525) + 1013904223) >>> 0) / 4294967296), out = new Uint8Array(S * S * S * 4);
+  const lat = (P) => Float32Array.from({ length: P * P * P * 3 }, R);
+  const worley = (P) => { const L = lat(P); return (x, y, z) => { x *= P; y *= P; z *= P; const X = x | 0, Y = y | 0, Z = z | 0; let m = 9; for (let k = -1; k <= 1; k++) for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) { const q = (((Z + k + P) % P) * P + ((Y + j + P) % P)) * P + ((X + i + P) % P), dx = X + i + L[q * 3] - x, dy = Y + j + L[q * 3 + 1] - y, dz = Z + k + L[q * 3 + 2] - z, d = dx * dx + dy * dy + dz * dz; if (d < m) m = d; } return 1 - Math.min(1, Math.sqrt(m)); }; };
+  const value = (P) => { const L = lat(P); return (x, y, z) => { x *= P; y *= P; z *= P; const X = x | 0, Y = y | 0, Z = z | 0; let u = x - X, v = y - Y, w = z - Z; u = u * u * (3 - 2 * u); v = v * v * (3 - 2 * v); w = w * w * (3 - 2 * w); let r = 0; for (let k = 0; k < 8; k++) { const i = k & 1, j = (k >> 1) & 1, l = k >> 2; r += L[(((Z + l) % P) * P + ((Y + j) % P)) * P + ((X + i) % P)] * (i ? u : 1 - u) * (j ? v : 1 - v) * (l ? w : 1 - w); } return r; }; };
+  const v = [value(4), value(8), value(16)], w = [worley(4), worley(8), worley(14)];
+  for (let k = 0, q = 0; k < S; k++) for (let j = 0; j < S; j++) for (let i = 0; i < S; i++, q += 4) { const x = i / S, y = j / S, z = k / S; const p = v[0](x, y, z) * 0.55 + v[1](x, y, z) * 0.3 + v[2](x, y, z) * 0.15, a = w[0](x, y, z), b = w[1](x, y, z), c = w[2](x, y, z); out[q] = 255 * Math.min(1, Math.max(0, p * 0.55 + a * 0.45)); out[q + 1] = 255 * (b * 0.6 + c * 0.4); out[q + 3] = 255; }
+  const t = new T.Data3DTexture(out, S, S, S); t.format = T.RGBAFormat; t.type = T.UnsignedByteType; t.wrapS = t.wrapT = t.wrapR = T.RepeatWrapping; t.minFilter = t.magFilter = T.LinearFilter; t.needsUpdate = true; return t;
+}

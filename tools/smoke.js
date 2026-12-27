@@ -6,7 +6,7 @@ const srv = http.createServer((q, r) => { const f = path.join(root, q.url.split(
 (async () => {
   const b = await pw.chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
   const p = await b.newPage(), errs = []; p.on('pageerror', (e) => errs.push(e.message)); p.on('console', (m) => m.type() === 'error' && errs.push(m.text()));
-  await p.goto(`http://localhost:${srv.address().port}/?still&n=256&warm=200`); await p.waitForFunction('window.game && game.S.ready', null, { timeout: 120000 });
+  await p.goto(`http://localhost:${srv.address().port}/?still&n=256&warm=200&seed=7&g=${process.env.G || 0}`); await p.waitForFunction('window.game && game.S.ready', null, { timeout: 120000 });
   const res = await p.evaluate(() => {
     const s = game.sim, N = s.N, read = () => { const t = [...s.av, ...s.ag].find((x) => x.textures[0] === s.A), a = new Float32Array(N * N * 4); game.view.r.readRenderTargetPixels(t, 0, 0, N, N, a); let land = 0, bad = 0, river = 0; for (let i = 0; i < a.length; i += 4) { land += a[i] + a[i + 2]; if (!(Math.abs(a[i]) + a[i + 1] < 500)) bad++; if (a[i] > 2 && a[i + 1] > 0.05) river++; } return { land, bad, river }; };
     const a = read(); for (let i = 0; i < 400; i++) s.step(0.033); game.tick(0.02); return [a, read()];
