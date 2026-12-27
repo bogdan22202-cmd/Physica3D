@@ -39,12 +39,12 @@ async function newIsland(seed, saved) {
   S.ready = false; $('load').classList.remove('off'); const bar = $('bar').firstElementChild;
   $('msg').textContent = 'Поднимаю остров со дна'; bar.style.width = '5%'; await nextFrame(); await nextFrame();
   island = generateIsland(N, seed); sim?.dispose(); sim = new Sim(renderer, N, island, saved); indexTrees(); sim.onPick = onProbe; view.setIsland(sim, island);
-  applyEro(); applyWave(); applyRain(false);
+  if (saved) { sim.springs.forEach((s) => { s.q = s.own ? 16 : 30; }); sim.setSprings(); } applyEro(); applyWave(); applyRain(false);
   $('msg').textContent = saved ? 'Возвращаю твой остров' : 'Пускаю реки к морю';
   const total = saved ? 60 : +(params.get('warm') || 700), ero = sim.erosion; sim.erosion = 0.15;
   for (let i = 0; i < total; i++) { sim.step(); if (i % 10 === 9) { bar.style.width = 10 + 90 * i / total + '%'; await nextFrame(); } }
   sim.erosion = ero; sim.show(); sim.show(); sim.edited = !!saved; sim.readWet(); $('msg').textContent = 'Навожу красоту'; await nextFrame(); await nextFrame();
-  me.x = island.start.x; me.z = island.start.z; me.look = Math.atan2(me.x - (island.start.tx ?? 0), me.z - (island.start.tz ?? 0)); sim.ready = false; tick(0.016); renderer.getContext().finish(); await nextFrame(); last = saveT = performance.now(); S.ready = true; showUndo(); $('load').classList.add('off');
+  me.x = island.start.x; me.z = island.start.z; me.look = Math.atan2(-me.x, -me.z); sim.ready = false; tick(0.016); renderer.getContext().finish(); await nextFrame(); last = saveT = performance.now(); S.ready = true; showUndo(); $('load').classList.add('off');
 }
 
 /* ---------- кадр ---------- */
@@ -66,26 +66,31 @@ function frame(now) {
   const ms = Math.min(200, now - last); last = now; adapt(ms, now); autosave(now); tick(Math.min(ms / 1000, 0.066));
 }
 function tick(dt) {
-  S.walk ? moveWalk(dt) : moveOrbit(dt); view.cam.updateMatrixWorld();
+  flight(dt); S.walk ? moveWalk(dt) : moveOrbit(dt); rumble(dt); view.cam.updateMatrixWorld();
   aim(); sim.pick(O, D, S.tool === 3);
-  if (S.down && S.tool >= 1 && S.tool <= 3) { sim.brush(S.tool, S.size, dt * (S.tool === 3 ? 4 : 5), S.fresh); S.fresh = false; }
+  if (S.down && S.tool >= 1 && S.tool <= 3) { sim.brush(S.tool, S.size, dt * (S.tool === 3 ? 9 : 5), S.fresh); S.fresh = false; }
   sim.advance(dt * S.speed); view.calm = Math.min(S.speed, 1.5);
   if (S.walk) sim.readProbe(me.x, me.z, me.x, me.z, me.x, me.z); else sim.readProbe(me.x, me.z, view.cam.position.x, view.cam.position.z, orb.x, orb.z);
   view.u.uTool.value = S.tool && (S.hover || S.down || S.walk) ? (S.tool === 4 ? 3 : S.tool) : 0; view.u.uR.value = S.tool === 4 ? 4 : S.size;
   view.u.uRainy.value += ((sim.rain > 0 ? 1 : 0) - view.u.uRainy.value) * Math.min(1, dt * 1.2);
   view.render(sim, dt); sound.update(sim, S, view.cam, dt);
 }
+function rumble(dt) { // земля дрожит, когда стена воды рядом с камерой
+  const w = sim.tsu; S.roar = 0; if (!w || !S.speed) return; const c = view.cam, d = Math.abs(c.position.x * w.dx + c.position.z * w.dz - w.pos), n = clamp(1 - d / 500, 0, 1) * clamp((w.pos - w.from) / 120, 0, 1); S.roar = n * n; const t = performance.now() / 1000, k = S.roar * 0.006;
+  c.rotation.x += Math.sin(t * 31) * k; c.rotation.y += Math.sin(t * 27 + 2) * k * 0.7;
+}
 function aim() {
   if (S.walk) ndc.set(0, 0); else ndc.set(S.px / innerWidth * 2 - 1, 1 - S.py / innerHeight * 2);
   O.copy(view.cam.position); D.set(ndc.x, ndc.y, 0.5).unproject(view.cam).sub(O).normalize();
 }
+const groundAt = (x, z) => island.data[(clamp((z / WORLD + 0.5) * N | 0, 0, N - 1) * N + clamp((x / WORLD + 0.5) * N | 0, 0, N - 1)) * 4];
 function moveOrbit(dt) {
   const v = orb.dt * 0.8 * dt, f = (keys.has('KeyW') || keys.has('ArrowUp')) - (keys.has('KeyS') || keys.has('ArrowDown')), r = (keys.has('KeyD') || keys.has('ArrowRight')) - (keys.has('KeyA') || keys.has('ArrowLeft'));
   pan(r * v, f * v); if (keys.has('KeyQ')) orb.yaw -= dt * 1.4; if (keys.has('KeyE')) orb.yaw += dt * 1.4;
   orb.dist += (orb.dt - orb.dist) * Math.min(1, dt * 10); const c = view.cam, k = Math.cos(orb.pitch);
   if (sim.ready) { const a = sim.vals; orb.y += (Math.max(a[12] + a[13], 0) + 2 - orb.y) * Math.min(1, dt * 3); }
   c.position.set(orb.x + Math.sin(orb.yaw) * k * orb.dist, orb.y + Math.sin(orb.pitch) * orb.dist, orb.z + Math.cos(orb.yaw) * k * orb.dist);
-  const g = sim.ready ? sim.vals[8] + sim.vals[9] : 0, m = WORLD / 2, inside = Math.max(Math.abs(c.position.x), Math.abs(c.position.z)) < m;
+  const g = Math.max(sim.ready ? sim.vals[8] + sim.vals[9] : 0, sim.edited ? -99 : groundAt(c.position.x, c.position.z)), m = WORLD / 2, inside = Math.max(Math.abs(c.position.x), Math.abs(c.position.z)) < m;
   orb.lift = Math.max(0, (orb.lift || 0) + (Math.max(inside ? g : 0, 0) + 2.2 - c.position.y - (orb.lift || 0)) * Math.min(1, dt * 12)); c.position.y += orb.lift;
   c.rotation.set(-Math.atan2(c.position.y - orb.y, k * orb.dist), orb.yaw, 0);
 }
@@ -128,7 +133,7 @@ function onProbe(v) {
   if (v[19] < 0.5) return; const x = v[16], z = v[18], near = sim.springs.findIndex((s) => Math.hypot(s.x - x, s.z - z) < 7);
   sim.snapshot(); showUndo(); if (near >= 0) { sim.springs.splice(near, 1); sim.setSprings(); sim.edited = true; return tip('Родник закрыт'); }
   if (sim.springs.length >= MAX_SPRINGS) return tip('Больше родников не поместится. Нажми на старый, чтобы закрыть его');
-  sim.springs.push({ x, z, r: 3.5, q: 5, own: true }); sim.setSprings(); sim.edited = true; tip('Родник забил. Нажми на него ещё раз, чтобы закрыть');
+  sim.springs.push({ x, z, r: 3.5, q: 16, own: true }); sim.setSprings(); sim.edited = true; tip('Родник забил. Нажми на него ещё раз, чтобы закрыть');
 }
 const placeSpring = () => { S.springTap = 3; };
 
@@ -212,7 +217,21 @@ function fpsUI() { $('fps').textContent = `Сейчас ${Math.round(1000 / ema)
 $('walk').addEventListener('click', () => { if (S.ready) setWalk(!S.walk); });
 $('speed').addEventListener('click', () => { S.speed = { 1: 3, 3: 8, 8: 0, 0: 1 }[S.speed]; $('speed').textContent = S.speed ? `Время ×${S.speed}` : 'Пауза'; $('speed').classList.toggle('on', S.speed !== 1); });
 $('rain').addEventListener('click', () => applyRain(!sim.rain));
-$('tsu').addEventListener('click', () => { sim.tsunami(9); $('menu').hidden = true; tip('С моря идёт большая волна'); });
+$('tsu').addEventListener('click', () => { $('menu').hidden = true; tsunami(); });
+function tsunami() { // волна приходит с той стороны, где берег ближе всего к камере; сверху камера сама встаёт лицом к морю
+  if (sim.tsu) return tip('Одна большая волна уже идёт');
+  const p = S.walk ? me : Math.hypot(orb.x, orb.z) > 150 ? orb : island.start, l = Math.hypot(p.x, p.z) || 1, ox = p.x / l, oz = p.z / l, hAt = (r) => island.data[(clamp(((oz * r) / WORLD + 0.5) * N | 0, 0, N - 1) * N + clamp(((ox * r) / WORLD + 0.5) * N | 0, 0, N - 1)) * 4];
+  let r = 880; while (r > 100 && hAt(r) < 0.6) r -= 4;
+  sim.tsunami(-ox, -oz, -r - 620, -r, 24); tip('Море отступает. Идёт цунами!');
+  if (S.walk) return; const x = ox * (r - 10), z = oz * (r - 10), yaw = Math.atan2(-ox, -oz); let best = null; // ищем место, откуда берег не загорожен холмами
+  for (const pitch of [0.2, 0.3, 0.42]) for (const a of [0.45, -0.45, 0.8, -0.8, 0.1, 1.1, -1.1]) { if (best) break; let ok = true; for (let d = 40; d <= 250 && ok; d += 8) ok = groundAt(x + Math.sin(yaw + a) * Math.cos(pitch) * d, z + Math.cos(yaw + a) * Math.cos(pitch) * d) + 9 < Math.sin(pitch) * d + 2; if (ok) best = [a, pitch]; }
+  const [a, pitch] = best || [0.45, 0.6]; fly = { x, z, yaw: yaw + a, pitch, dist: 235, t: 0 };
+}
+let fly = null; for (const e of ['pointerdown', 'wheel', 'keydown']) addEventListener(e, () => { fly = null; }, { passive: true, capture: true });
+function flight(dt) {
+  if (!fly || S.walk) { fly = null; return; } fly.t += dt; const k = 1 - Math.exp(-dt * 1.6); let a = (fly.yaw - orb.yaw) % (Math.PI * 2); if (a > Math.PI) a -= Math.PI * 2; if (a < -Math.PI) a += Math.PI * 2;
+  orb.x += (fly.x - orb.x) * k; orb.z += (fly.z - orb.z) * k; orb.yaw += a * k; orb.pitch += (fly.pitch - orb.pitch) * k; orb.dt += (fly.dist - orb.dt) * k; if (fly.t > 5) fly = null;
+}
 let sure = -1e9;
 $('fresh').addEventListener('click', () => {
   if (performance.now() - sure > 4000) { sure = performance.now(); $('fresh').textContent = 'Этот остров пропадёт. Нажми ещё раз'; setTimeout(() => { $('fresh').textContent = 'Новый остров'; }, 4000); return; }

@@ -15,7 +15,7 @@ export class Sound {
   update(sim, S, cam, dt) {
     if (!this.c || !this.on) return; this.t += dt; const c = this.c.currentTime, v = sim.vals, set = (p, x) => p.setTargetAtTime(x, c, 0.18);
     const h = Math.max(0, cam.position.y - Math.max(0, v[12])), near = 1 / (1 + h / 45), run = S.speed ? 1 : 0;
-    set(this.sea.g, run * Math.min(1, v[21] / 9) * near * (0.55 + 0.35 * Math.sin(this.t * 0.75) + 0.12 * Math.sin(this.t * 1.7)));
+    set(this.sea.g, run * Math.max(1.5 * (S.roar || 0), Math.min(1, v[21] / 9) * near) * (0.55 + 0.35 * Math.sin(this.t * 0.75) + 0.12 * Math.sin(this.t * 1.7)));
     set(this.river.g, run * Math.min(0.6, v[20] / 14) * near); set(this.wind.g, 0.10 + 0.22 * Math.min(1, Math.max(0, cam.position.y) / 160) * (0.8 + 0.3 * Math.sin(this.t * 0.31)) + (sim.rain ? 0.16 : 0));
     set(this.wind.f, sim.rain ? 900 : 300 + 80 * Math.sin(this.t * 0.23)); const use = S.down;
     set(this.dig.g, use && S.tool < 3 ? 0.5 + 0.35 * Math.sin(this.t * 23) * Math.sin(this.t * 7.3) : 0); set(this.pour.g, use && S.tool === 3 ? 0.4 : 0);

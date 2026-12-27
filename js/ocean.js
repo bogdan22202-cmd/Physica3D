@@ -11,7 +11,7 @@ const FFT = `out vec4 o; uniform sampler2D tA; uniform int n,uSz,uAx; void main(
   vec4 a=texelFetch(tA,p,0),b=texelFetch(tA,q,0); float w=6.2831853*float(x)/float(uSz); vec2 t=vec2(cos(w),sin(w)); o=a+vec4(b.x*t.x-b.y*t.y,b.x*t.y+b.y*t.x,b.z*t.x-b.w*t.y,b.z*t.y+b.w*t.x); }`;
 const DISP = `out vec4 o; uniform sampler2D tA; uniform int n,uK; uniform float uAmp,uChop; void main(){ vec4 v=texelFetch(tA,ivec2(gl_FragCoord.xy)+ivec2(uK*n,0),0)*uAmp; o=vec4(v.y*uChop,v.x,v.z*uChop,1.); }`;
 const SLOPE = `out vec4 o; uniform sampler2DArray tD,tP; uniform int n,uK; uniform vec3 uLs; uniform float uDt; vec3 D(ivec2 c){ return texelFetch(tD,ivec3((c+n)%n,uK),0).xyz; }
-void main(){ ivec2 c=ivec2(gl_FragCoord.xy); float s=float(n)/(2.*uLs[uK]); vec3 x=(D(c+ivec2(1,0))-D(c-ivec2(1,0)))*s, z=(D(c+ivec2(0,1))-D(c-ivec2(0,1)))*s; float J=(1.+x.x)*(1.+z.z)-x.z*z.x; vec2 g=vec2(x.y/max(1.+x.x,.35),z.y/max(1.+z.z,.35)); float f=max(texelFetch(tP,ivec3(c,uK),0).z*exp(-uDt*(uK==0?.32:.7)),clamp((.74-J)*2.2,0.,1.)); o=vec4(g,f,dot(g,g)); }`;
+void main(){ ivec2 c=ivec2(gl_FragCoord.xy); float s=float(n)/(2.*uLs[uK]); vec3 x=(D(c+ivec2(1,0))-D(c-ivec2(1,0)))*s, z=(D(c+ivec2(0,1))-D(c-ivec2(0,1)))*s; float J=(1.+x.x)*(1.+z.z)-x.z*z.x; vec2 g=vec2(x.y/max(1.+x.x,.35),z.y/max(1.+z.z,.35)); float f=max(texelFetch(tP,ivec3(c,uK),0).z*exp(-uDt*(uK==0?.32:.7)),clamp((.70-J)*2.2,0.,1.)); o=vec4(g,f,dot(g,g)); }`;
 export class Ocean {
   constructor(renderer, n) {
     this.n = n; this.P = new Passes(renderer); const C = 3, R = rng(4242), W = n * C, h = new Float32Array(W * n * 4), g = () => Math.sqrt(-2 * Math.log(1 - R())) * Math.cos(6.28318 * R());
