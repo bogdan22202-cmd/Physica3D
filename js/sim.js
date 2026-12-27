@@ -42,17 +42,18 @@ void main(){ ivec2 c=ivec2(gl_FragCoord.xy), X=ivec2(1,0), Y=ivec2(0,1); vec4 a=
   // перенос импульса: струи закручиваются и огибают препятствия
   vec2 v=rd(tV,c).xy; if(dot(v,v)>.03&&a.y>.05) q=mix(q,bl(tQ,vec2(c)-v*dt/L).xy,.9);
   if(c.x<N-1) o.x=face(a,e,q.x); if(c.y<N-1) o.y=face(a,s,q.y);
-  float k=smoothstep(6.,11.,-a.x); if(k>0.){ vec4 S=texture(tShore,(vec2(c)+.5)/float(N)); vec2 T=wpos(c); float m=.24*a.y*L*L/dt; o=mix(o,clamp((-S.yz*swell(S)+uTs.xy*tsu(T,0.).x)*sqrt(G*min(-a.x,${DCAP}))*L,-m,m),k); }
+  vec2 k=smoothstep(vec2(6.),vec2(11.),-max(vec2(a.x),vec2(e.x,s.x))); if(k.x+k.y>0.){ vec4 S=texture(tShore,(vec2(c)+.5)/float(N)); vec2 T=wpos(c); vec2 p=(-S.yz*swell(S)+uTs.xy*tsu(T,0.).x)*sqrt(G*min(max(-a.x,0.),${DCAP}))*L, dh=vec2(e.x+e.y,s.x+s.y)-a.x-a.y; vec2 m=.24*L*L/dt*vec2(p.x>0.?a.y:e.y,p.y>0.?a.y:s.y); p=clamp(p,-m,m)*smoothstep(vec2(5.),vec2(1.),dh*sign(p)); o=mix(o,p,k); /* у отвесного берега вода не копится столбом */ }
 }`;
 const WATER = `layout(location=0) out vec4 oA; layout(location=1) out vec4 oV; uniform float uRain; ${SWELL}
-float con(vec4 a, float q){ return a.z*min(1., abs(q)*dt/(L*L*max(a.y,1e-4))); }
+float con(vec4 a, float q){ return a.z*min(.25, abs(q)*dt/(L*L*max(a.y,1e-4))); }
 void main(){ ivec2 c=ivec2(gl_FragCoord.xy), X=ivec2(1,0), Y=ivec2(0,1);
   vec4 a=rd(tA,c), aw=rd(tA,c-X), ae=rd(tA,c+X), an=rd(tA,c-Y), as_=rd(tA,c+Y), v0=rd(tV,c); vec4 src=texture(tSrc,(vec2(c)+.5)/float(N));
-  if(a.y+aw.y+ae.y+an.y+as_.y+src.x+uRain<=0.&&a.z<=0.){ oA=a; oV=vec4(0.,0.,0.,max(0.,v0.w-dt*.035)); return; }
+  if(a.y+aw.y+ae.y+an.y+as_.y+src.x+uRain<=0.&&a.z<=0.){ oA=a; oV=vec4(0.,0.,v0.z*exp(-dt*.45),max(0.,v0.w-dt*.035)); return; }
   vec2 q=rd(tQ,c).xy; float qw=c.x>0?rd(tQ,c-X).x:0., qn=c.y>0?rd(tQ,c-Y).y:0., s=a.z, d=a.y;
   s += (qw>0.?con(aw,qw):-con(a,qw)) + (qn>0.?con(an,qn):-con(a,qn));
   s -= (q.x>0.?con(a,q.x):-con(ae,q.x)) + (q.y>0.?con(a,q.y):-con(as_,q.y));
-  d += dt/(L*L)*(qw-q.x+qn-q.y) + dt*(src.x+uRain); if(a.x>.8) d -= dt*(.0004+.006*smoothstep(.09,.0,d)*smoothstep(.75,.2,length(v0.xy)));  // тонкая плёнка впитывается в землю d=max(d,0.); s=max(s,0.);
+  d += dt/(L*L)*(qw-q.x+qn-q.y) + dt*(src.x+uRain); if(a.x>.8) d -= dt*(.0004+.006*smoothstep(.09,.0,d)*smoothstep(.75,.2,length(v0.xy))); d=max(d,0.); s=max(s,0.);  // тонкая плёнка впитывается в землю
+  if(a.x<1.&&d>.5) d=min(d,max(.5,max(max(aw.x+aw.y,ae.x+ae.y),max(an.x+an.y,as_.x+as_.y))+.4-a.x)); if(a.x<40.) d=min(d,60.-a.x);  // одинокие острые пики в прибое
   float k=smoothstep(6.,11.,-a.x); if(k>0.){ vec4 S=texture(tShore,(vec2(c)+.5)/float(N)); d=mix(d,max(0.,swell(S)+tsu(wpos(c),0.).x-a.x),k); s*=1.-k; }
   float dm=max(.5*(a.y+d),.05); vec2 v=vec2(qw+q.x,qn+q.y)*.5/(L*dm); float sp=length(v); if(sp>10.) v*=10./sp; if(d<.004) v*=0.; sp=min(sp,10.);
   float fo=bl(tV,vec2(c)-v*dt/L).z, slope=length(vec2(ae.x+ae.y-aw.x-aw.y, as_.x+as_.y-an.x-an.y))/(2.*L), rise=(d-a.y)/dt;
@@ -60,7 +61,7 @@ void main(){ ivec2 c=ivec2(gl_FragCoord.xy), X=ivec2(1,0), Y=ivec2(0,1);
   float gen=smoothstep(2.4,7.,sp)*smoothstep(.02,.15,d)*(.05+.5*smoothstep(.12,.7,slope))*(1.-sea)
     + sea*smoothstep(8.,2.,d)*smoothstep(.02,.1,d)*smoothstep(.06,.24,slope)*smoothstep(.10,.55,rise)*1.6   // гребень обрушивается на мелководье
     + src.y*.25 + smoothstep(1.2,3.5,rise)*.6*(1.-k);
-  fo += dt*gen*2.4; fo*=exp(-dt*mix(.55,.38,sea)); if(d<.004) fo=0.;
+  fo += dt*gen*2.4; fo*=exp(-dt*mix(.55,.38,sea)); if(d<.004) fo=sea>.5?v0.z*exp(-dt*.45):0.;
   float wl=-1e3; if(aw.y>.02) wl=max(wl,aw.x+aw.y); if(ae.y>.02) wl=max(wl,ae.x+ae.y); if(an.y>.02) wl=max(wl,an.x+an.y); if(as_.y>.02) wl=max(wl,as_.x+as_.y);
   float soak=smoothstep(1.3,.1,a.x-wl)*.85, wet = d>.012 ? min(1.,v0.w+dt*3.) : max(min(soak,v0.w+dt*.25), v0.w-dt*.030);  // земля у воды намокает и темнеет
   oA=vec4(a.x,d,s,a.w); oV=vec4(v,clamp(fo,0.,1.),wet); }`;
