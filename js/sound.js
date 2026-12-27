@@ -8,16 +8,18 @@ export class Sound {
     const m = Math.floor(n / 8); for (let i = 0; i < m; i++) { const k = i / m; d[i] = d[i] * k + d[n - m + i] * (1 - k); } // стык петли без щелчка
     this.out = c.createGain(); this.out.gain.value = 0.55; this.out.connect(c.destination);
     const chain = (type, f, q, rate, end = n - m) => { const s = c.createBufferSource(), b = c.createBiquadFilter(), g = c.createGain(); s.buffer = buf; s.loop = true; s.loopEnd = end / c.sampleRate; s.playbackRate.value = rate; b.type = type; b.frequency.value = f; b.Q.value = q; g.gain.value = 0; s.connect(b).connect(g).connect(this.out); s.start(0, Math.random() * 2); return { g: g.gain, f: b.frequency, r: s.playbackRate }; };
-    this.sea = chain('lowpass', 620, 0.3, 0.8); this.river = chain('bandpass', 1300, 0.5, 1.15); this.wind = chain('bandpass', 330, 0.8, 0.55); this.dig = chain('lowpass', 420, 1.2, 0.7); this.pour = chain('bandpass', 1900, 0.9, 1.3);
+    this.sea = chain('lowpass', 620, 0.3, 0.8); this.river = chain('bandpass', 1300, 0.5, 1.15); this.wind = chain('bandpass', 330, 0.8, 0.55); this.howl = chain('bandpass', 620, 9, 0.9); this.leaves = chain('highpass', 2600, 0.4, 1); this.dig = chain('lowpass', 420, 1.2, 0.7); this.pour = chain('bandpass', 1900, 0.9, 1.3);
   }
   toggle() { this.on = !this.on; if (this.on) this.start(); else this.c?.suspend(); }
   pause(h) { if (this.c) h || !this.on ? this.c.suspend() : this.c.resume(); }
-  update(sim, S, cam, dt) {
-    if (!this.c || !this.on) return; this.t += dt; const c = this.c.currentTime, v = sim.vals, set = (p, x) => p.setTargetAtTime(x, c, 0.18);
+  update(sim, S, view, dt) {
+    if (!this.c || !this.on) return; this.t += dt; const cam = view.cam, c = this.c.currentTime, v = sim.vals, set = (p, x) => p.setTargetAtTime(x, c, 0.18);
     const h = Math.max(0, cam.position.y - Math.max(0, v[12])), near = 1 / (1 + h / 45), run = S.speed ? 1 : 0;
     set(this.sea.g, run * Math.max(1.5 * (S.roar || 0), Math.min(1, v[21] / 9) * near) * (0.55 + 0.35 * Math.sin(this.t * 0.75) + 0.12 * Math.sin(this.t * 1.7)));
-    set(this.river.g, run * Math.min(0.6, v[20] / 14) * near); set(this.wind.g, 0.10 + 0.22 * Math.min(1, Math.max(0, cam.position.y) / 160) * (0.8 + 0.3 * Math.sin(this.t * 0.31)) + (sim.rain ? 0.16 : 0));
-    set(this.wind.f, sim.rain ? 900 : 300 + 80 * Math.sin(this.t * 0.23)); const use = S.down;
+    set(this.river.g, run * Math.min(0.6, v[20] / 14) * near);
+    // ветер: сила у ушей берётся из карты ветра (на вершине сильнее, за горой тихо), порывы плавают, на высоте появляется свист
+    const t = this.t, gust = 0.72 + 0.28 * Math.sin(t * 0.43) * Math.sin(t * 0.19 + 2) + 0.22 * Math.sin(t * 1.1 + Math.sin(t * 0.37) * 3), w = run * Math.max(0, (sim.ready ? v[23] : 1) * (view.weather?.gust ?? 1)) * gust, up = Math.min(1, Math.max(0, cam.position.y - 25) / 90), s = 1 - Math.exp(-w * 0.55);
+    set(this.wind.g, 0.03 + s * (0.34 + 0.5 * up) + (sim.rain ? 0.1 : 0)); set(this.wind.f, 210 + 330 * s + 160 * up * gust); set(this.howl.g, s * s * up * 0.75); set(this.howl.f, 430 + 420 * s * gust + 60 * Math.sin(t * 0.9)); set(this.leaves.g, (sim.rain ? 0.22 : 0) + 0.10 * s * (1 - up) * gust); const use = S.down;
     set(this.dig.g, use && S.tool < 3 ? 0.5 + 0.35 * Math.sin(this.t * 23) * Math.sin(this.t * 7.3) : 0); set(this.pour.g, use && S.tool === 3 ? 0.4 : 0);
   }
 }

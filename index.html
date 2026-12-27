@@ -28,10 +28,13 @@
 
 <div id="menu" hidden>
   <p id="fps"></p>
-  <label class="row">Волны <b id="waveV"></b><input id="wave" type="range" min="0" max="4" step="1"></label>
+  <label class="row">Погода
+    <select id="sky"><option value="auto">Меняется сама</option><option value="calm">Штиль</option><option value="clear">Ясно</option><option value="windy">Ветрено</option><option value="rain">Дождь</option><option value="storm">Шторм</option></select>
+  </label>
+  <p id="windV"></p>
   <label class="row">Размыв земли <b id="eroV"></b><input id="ero" type="range" min="0" max="3" step="1"></label>
-  <label class="row">Время суток <b id="hourV"></b><input id="hour" type="range" min="6" max="19.75" step="0.25" value="9.5"></label>
-  <button id="rain" class="wide">Включить дождь</button>
+  <label class="row">Время суток <b id="hourV"></b><input id="hour" type="range" min="0" max="23.75" step="0.25" value="9.5"></label>
+  <button id="clock" class="wide">Время идёт само</button>
   <button id="tsu" class="wide">Пустить цунами</button>
   <button id="full" class="wide" hidden>Во весь экран</button>
   <button id="snd" class="wide">Выключить звук</button>
@@ -45,15 +48,15 @@
   <p id="help"></p>
 </div>
 
-<div id="dock">
-  <div id="sizeBox"><span>Размер</span><input id="size" type="range" min="2.5" max="26" step="0.5" value="7" aria-label="Размер кисти"></div>
+<button id="edit" class="chip" aria-expanded="false" aria-label="Редактор"><svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16zM13 7l4 4"/></svg>Редактор</button>
+<div id="dock" inert>
   <div id="tools">
-    <button data-t="0"><svg viewBox="0 0 24 24"><path d="M12 3v18M3 12h18M12 3l-3 3m3-3 3 3M12 21l-3-3m3 3 3-3M3 12l3-3m-3 3 3 3M21 12l-3-3m3 3-3 3"/></svg>Осмотр</button>
     <button data-t="1"><svg viewBox="0 0 24 24"><path d="M14 10 20 4M18 2l4 4M14.500 9.500 7 10l-4 7c0 2.500 1.500 4 4 4l7-4 .5-7.500z"/></svg>Копать</button>
     <button data-t="2"><svg viewBox="0 0 24 24"><path d="M2 20h20L14.500 8.500 11 13 8.500 11zM17 2v5m-2.500-2.500L17 7l2.500-2.500"/></svg>Насыпать</button>
     <button data-t="3"><svg viewBox="0 0 24 24"><path d="M12 3c4 5 6 8 6 11a6 6 0 0 1-12 0c0-3 2-6 6-11z"/></svg>Лить</button>
     <button data-t="4"><svg viewBox="0 0 24 24"><path d="M12 21V9M12 9c0-4-6-5-7 0M12 9c0-4 6-5 7 0M12 12c0-3-3.500-4-4 0M12 12c0-3 3.500-4 4 0M4 21h16"/></svg>Родник</button>
   </div>
+  <div id="sizeBox" hidden><span>Размер</span><input id="size" type="range" min="2.5" max="26" step="0.5" value="7" aria-label="Размер кисти"></div>
 </div>
 <div id="tip" role="status"></div>
 <div id="load"><div><h1>Physica 3D</h1><p id="msg">Поднимаю остров со дна</p><div id="bar"><i></i></div></div></div>

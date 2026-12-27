@@ -90,10 +90,10 @@ void main(){ float t=.3,pt=0.; o=vec4(0); for(int i=0;i<480;i++){ vec3 p=uO+uD*t
     if(g<0.){ float a=pt,b=t; for(int k=0;k<10;k++){ float m=.5*(a+b); vec3 q=uO+uD*m; if(q.y<H(q.xz)) b=m; else a=m; } vec3 q=uO+uD*b; if(max(abs(q.x),abs(q.z))<${HW}) o=vec4(q,1.); return; }
     pt=t; t+=max(.3+t*.0012,g*.45); if(t>4500.) return; } }`;
 // Значения в точках, нужных процессору: игрок, скорость, камера, цель камеры, курсор, шум воды вокруг
-const PROBE = `out vec4 o; uniform vec4 uPts; uniform vec2 uPt2; uniform sampler2D tP1;
+const PROBE = `out vec4 o; uniform vec4 uPts; uniform vec2 uPt2; uniform sampler2D tP1,tWind;
 void main(){ int i=int(gl_FragCoord.x); vec2 p=i<2?uPts.xy:i==2?uPts.zw:uPt2; if(i==4){ o=texelFetch(tP1,ivec2(0),0); return; } vec2 q=(p/${W}+.5)*float(N)-.5;
   if(i==1){ o=bl(tV,q); return; }
-  if(i==5){ o=vec4(0); for(int j=0;j<24;j++){ float a=float(j)*2.4, r=3.+float(j)*2.2; ivec2 z=ivec2(((uPt2+r*vec2(cos(a),sin(a)))/${W}+.5)*float(N)); vec4 A=rd(tA,z), V=rd(tV,z); float w=1./(1.+r*.08); if(A.x>.3) o.x+=w*min(A.y,1.)*min(length(V.xy),6.)*(1.+V.z); else o.y+=w*(.35+V.z+min(length(V.xy),2.)*.4); } o.z=rd(tG,ivec2((uPts.xy/${W}+.5)*float(N))).z; return; }
+  if(i==5){ o=vec4(0); for(int j=0;j<24;j++){ float a=float(j)*2.4, r=3.+float(j)*2.2; ivec2 z=ivec2(((uPt2+r*vec2(cos(a),sin(a)))/${W}+.5)*float(N)); vec4 A=rd(tA,z), V=rd(tV,z); float w=1./(1.+r*.08); if(A.x>.3) o.x+=w*min(A.y,1.)*min(length(V.xy),6.)*(1.+V.z); else o.y+=w*(.35+V.z+min(length(V.xy),2.)*.4); } o.z=rd(tG,ivec2((uPts.xy/${W}+.5)*float(N))).z; o.w=texture(tWind,uPts.zw/${W}+.5).z; return; }
   o=bl(tA,q); }`;
 // Во время работы кистью обновляем только место под ней (uNear > 0): остальная вода продолжает двигаться плавно
 const NEAR = `uniform sampler2D tP0,tP1; uniform float uNear; bool skip(ivec2 c){ if(uNear<=0.) return false; vec4 a=texelFetch(tP0,ivec2(0),0), b=texelFetch(tP1,ivec2(0),0); if(b.w<.5) return true; if(a.w<.5) a=b; vec2 d=b.xz-a.xz, q=wpos(c)-a.xz; return length(q-d*clamp(dot(q,d)/(dot(d,d)+1e-5),0.,1.))>uNear; }`;
@@ -116,6 +116,11 @@ void main(){ vec2 p=gl_FragCoord.xy*uCell-${HW}; float h=max(H(p),0.)+.35, sh=1.
   float ao=0.; for(int i=0;i<8;i++){ float a=float(i)*.7854+.3; vec2 d=vec2(cos(a),sin(a)); float m=0.; for(int k=0;k<4;k++){ float r=2.6*pow(2.2,float(k)); m=max(m,(H(p+d*r)-h)/r); } ao+=m/sqrt(1.+m*m); }
   o=vec4(smoothstep(0.,1.,sh), 1.-.85*ao/8., 0., 1.); }`;
 
+// Ветер у земли: на вершинах и открытых местах сильнее, за горой и в низинах тише, склоны отклоняют поток
+const WIND = `out vec4 o; uniform sampler2D tS; uniform vec4 uWind; float H(vec2 p){ return max(textureLod(tS,p/${W}+.5,0.).x,0.); }
+void main(){ vec2 p=(vUv-.5)*${W}, d=uWind.xy; float h=H(p), m=0., t=14., av=0.; for(int i=0;i<9;i++){ m=max(m,(H(p-d*t)-h-1.5)/t); t*=1.42; } for(int i=0;i<12;i++){ float a=float(i)*2.4; av+=H(p+vec2(cos(a),sin(a))*(i%2==0?45.:100.)); }
+  vec2 g=vec2(H(p+vec2(35.,0.))-H(p-vec2(35.,0.)),H(p+vec2(0.,35.))-H(p-vec2(0.,35.)))/70.; float sh=smoothstep(.10,.55,m), s=clamp(.8+(h-av/12.)*.028+h*.004,.35,2.3)*(1.-.78*sh); vec2 e=d-g*dot(d,g)/(dot(g,g)+.12)*.85; o=vec4(e/max(length(e),.2)*s,s,sh); }`;
+
 export class Sim {
   constructor(renderer, N, island, saved) {
     this.r = renderer; this.N = N; this.L = WORLD / N; this.DT = 0.040 * this.L; this.time = 0; this.springs = saved?.springs || island.springs.slice(); this.undo = [];
@@ -128,8 +133,8 @@ export class Sim {
     this.p = [rt(1, 1), rt(1, 1)]; this.probe = rt(6, 1); this.buf = new Float32Array(24); this.vals = new Float32Array(24); this.mk = () => rt(N, N, mixed);
     const w = N / 16; this.wetN = w; this.wetRT = new T.WebGLRenderTarget(w, w, { depthBuffer: false, minFilter: T.NearestFilter, magFilter: T.NearestFilter }); this.wetBuf = new Uint8Array(w * w * 4); this.wetMap = new Uint8Array(w * w).fill(1);
     const S = island.shore, st = new T.DataTexture(S.data, S.n, S.n, T.RGBAFormat, T.HalfFloatType); st.minFilter = st.magFilter = T.LinearFilter; st.needsUpdate = true;
-    const v = (value) => ({ value }); this.u = { tA: v(null), tQ: v(null), tV: v(null), tG: v(null), tP0: v(null), tP1: v(null), tH: v(null), tS: v(null), tShore: v(st), tSrc: v(this.src.texture), dt: v(this.DT), L: v(this.L), N: v(N), uTime: v(0), uWave: v(1), uTs: v(new T.Vector4()), uSpr: v(Array.from({ length: MAX_SPRINGS }, () => new T.Vector4())), uRain: v(0), uEro: v(1), uR: v(6), uAmt: v(0), uTool: v(0), uO: v(new T.Vector3()), uD: v(new T.Vector3()), uSurf: v(0), uNear: v(0), uPts: v(new T.Vector4()), uPt2: v(new T.Vector2()), uSun: v(new T.Vector3()), uCell: v(this.L * 2) };
-    this.m = {}; for (const [k, f] of Object.entries({ FLUX, WATER, EROSION, BRUSH, PICK, PROBE, HEIGHTS, SURFACE, LIGHT, COPY, SRC, WETMAP })) this.m[k] = this.P.mat(HEAD + f, this.u);
+    const v = (value) => ({ value }); this.u = { tA: v(null), tQ: v(null), tV: v(null), tG: v(null), tP0: v(null), tP1: v(null), tH: v(null), tS: v(null), tShore: v(st), tSrc: v(this.src.texture), dt: v(this.DT), L: v(this.L), N: v(N), uTime: v(0), uWave: v(1), uTs: v(new T.Vector4()), uSpr: v(Array.from({ length: MAX_SPRINGS }, () => new T.Vector4())), uRain: v(0), uEro: v(1), uR: v(6), uAmt: v(0), uTool: v(0), uO: v(new T.Vector3()), uD: v(new T.Vector3()), uSurf: v(0), uNear: v(0), uPts: v(new T.Vector4()), uPt2: v(new T.Vector2()), uSun: v(new T.Vector3()), uCell: v(this.L * 2), uWind: v(new T.Vector4(1, 0, 1, 0)), tWind: v(null) }; this.wind = rt(128, 128, { half: true }); this.u.tWind.value = this.wind.texture;
+    this.m = {}; for (const [k, f] of Object.entries({ FLUX, WATER, EROSION, BRUSH, PICK, PROBE, HEIGHTS, SURFACE, LIGHT, COPY, SRC, WETMAP, WIND })) this.m[k] = this.P.mat(HEAD + f, this.u);
     const tex = (d) => { const t = new T.DataTexture(d, N, N, T.RGBAFormat, T.FloatType); t.needsUpdate = true; return t; }, zero = tex(new Float32Array(N * N * 4));
     this.A = tex(saved?.data || island.data); this.G = tex(saved?.veg || island.veg); this.Vt = zero; this.init = [this.A, this.G, zero]; this.shoreTex = st;
     for (const t of [...this.q, ...this.p]) { renderer.setRenderTarget(t); renderer.setClearColor(0, 0); renderer.clear(true, false, false); } this.Q = this.q[0].texture; this.setSprings(); this.show(); this.show();
@@ -185,9 +190,10 @@ export class Sim {
   stale() { this.gen++; this.ready = false; }
   readWet() { if (this.wbusy) return; this.wbusy = true; const w = this.wetN; this.run('WETMAP', this.wetRT); this.r.readRenderTargetPixelsAsync(this.wetRT, 0, 0, w, w, this.wetBuf).then(() => { for (let i = 0; i < w * w; i++) this.wetMap[i] = this.wetBuf[i * 4] ? 1 : 0; this.wbusy = false; }, () => { this.wbusy = false; }); }
   relight(sun) { this.u.tS.value = this.ss[1].textures[1]; this.u.uSun.value.copy(sun); this.run('LIGHT', this.light); }
+  blow(wind) { this.u.tS.value = this.ss[1].textures[1]; this.u.uWind.value.copy(wind); this.run('WIND', this.wind); }
   // dx, dz: куда идёт волна; from: где по этой прямой она рождается; hit: где берег
   tsunami(dx, dz, from, hit, height) { this.tsu = { dx, dz, from, hit, height, pos: from, a: from, b: from }; this.flood = 170; this.edited = this.changed = true; }
   tsuAt(pos, out) { const w = this.tsu; if (!w) return out.set(1, 0, 0, 0); const s = (a, b, x) => { x = Math.min(1, Math.max(0, (x - a) / (b - a))); return x * x * (3 - 2 * x); }; return out.set(w.dx, w.dz, pos, w.height * s(w.from, w.from + 90, pos) * (1 - s(1900, 2700, pos))); }
   tsuShown(out) { const w = this.tsu; this.tsuAt(w ? w.a + (w.b - w.a) * this.mix : 0, out); if (w && w.pos > 2750) { this.tsu = null; this.u.uTs.value.w = 0; } return out; }
-  dispose() { for (const t of [...this.undo.map((x) => x.rt), ...this.q, ...this.av, ...this.ag, ...this.p, ...this.hh, ...this.ss, this.spare, this.nextS, this.light, this.src, this.probe, this.wetRT, this.shoreTex, ...this.init]) t?.dispose(); for (const k in this.m) this.m[k].dispose(); }
+  dispose() { for (const t of [...this.undo.map((x) => x.rt), ...this.q, ...this.av, ...this.ag, ...this.p, ...this.hh, ...this.ss, this.spare, this.nextS, this.light, this.wind, this.src, this.probe, this.wetRT, this.shoreTex, ...this.init]) t?.dispose(); for (const k in this.m) this.m[k].dispose(); }
 }

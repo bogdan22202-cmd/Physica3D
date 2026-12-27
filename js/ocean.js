@@ -25,6 +25,7 @@ export class Ocean {
     const arr = () => { const t = new T.WebGLArrayRenderTarget(n, n, C, { type: T.HalfFloatType, depthBuffer: false }), x = t.texture; x.wrapS = x.wrapT = T.RepeatWrapping; x.minFilter = T.LinearMipmapLinearFilter; x.magFilter = T.LinearFilter; x.generateMipmaps = true; x.anisotropy = 4; return t; };
     this.d = arr(); this.s = [arr(), arr()]; const v = (value) => ({ value }); this.u = { t0: v(t0), tA: v(null), tD: v(this.d.texture), tP: v(null), uT: v(0), n: v(n), uLs: v(new T.Vector3(...SCALES)), uSz: v(2), uAx: v(0), uK: v(0), uAmp: v(1), uChop: v(1.4), uDt: v(0) }; this.m = {}; for (const [k, f] of Object.entries({ SPEC, FFT, DISP, SLOPE })) this.m[k] = this.P.mat(f, this.u); this.t = 0;
   }
+  dispose() { for (const t of [this.u.t0.value, ...this.f, this.d, ...this.s]) t.dispose(); for (const k in this.m) this.m[k].dispose(); }
   update(dt, amp) {
     const u = this.u, P = this.P, n = this.n; this.t += dt; u.uT.value = this.t; u.uDt.value = dt; u.uAmp.value = amp; let i = 0; P.run(this.m.SPEC, this.f[0]);
     for (const ax of [0, 1]) { u.uAx.value = ax; for (let s = 2; s <= n; s *= 2) { u.uSz.value = s; u.tA.value = this.f[i].texture; i ^= 1; P.run(this.m.FFT, this.f[i]); } } u.tA.value = this.f[i].texture;

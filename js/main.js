@@ -3,7 +3,8 @@ import { generateIsland, WORLD } from './island.js';
 import { Sim, MAX_SPRINGS } from './sim.js';
 import { View, TIERS } from './render.js';
 import { Sound } from './sound.js';
-import { loadIsland, saveIsland } from './store.js';
+import { loadIsland, saveIsland, loadMade, saveMade, resample } from './store.js';
+import { KINDS } from './weather.js';
 
 const $ = (id) => document.getElementById(id), canvas = $('c');
 const params = new URLSearchParams(location.search);
@@ -16,7 +17,7 @@ const nextFrame = () => new Promise((r) => requestAnimationFrame(r));
 
 let N = +(params.get('n') || store.get('n2') || (0)); if (![256, 384, 512, 768, 1024, 1536].includes(N)) N = touch ? 768 : 1024;
 let tier = +(params.get('g') ?? store.get('g2') ?? (touch ? 1 : 2)); if (![0, 1, 2, 3].includes(tier)) tier = 1;
-let renderer, view, sim, island;
+let renderer, view, sim, island, hour = +(params.get('hour') || store.get('hour') || 9.5), clock = !params.has('hour') && store.get('clock') !== '0';
 const S = { tool: 0, size: 7, speed: 1, walk: false, down: false, fresh: true, px: innerWidth / 2, py: innerHeight / 2, hover: !touch, springTap: false, ready: false, paused: false };
 // Камера: облёт вокруг точки или вид от первого лица
 const orb = { x: 0, y: 8, z: 0, yaw: 0.7, pitch: 0.24, dist: 760, dt: 760 }, LIM = WORLD * 0.47, FAR = 1500;
@@ -35,42 +36,73 @@ function boot() {
     const again = () => { if (document.hidden) document.addEventListener('visibilitychange', again, { once: true }); else setTimeout(() => location.reload(), 600); }; again(); });
   // если видеокарта не осилила шейдеры, один раз опускаемся на уровень ниже
   renderer.debug.onShaderError = (g, p, vs, fs) => { console.error('Шейдер не собрался', g.getProgramInfoLog(p), g.getShaderInfoLog(vs), g.getShaderInfoLog(fs)); if (tier > 0 && !params.has('g')) { store.set('g2', tier - 1); location.reload(); } else if (!broken) { broken = true; fail('Видеокарта не смогла собрать картинку. Обнови браузер или открой игру на другом устройстве.'); } }; let broken = false;
-  view = new View(renderer, tier); $('hour').value = params.get('hour') || store.get('hour') || 9.5; view.setHour(+$('hour').value); hourUI(); resize(); return true;
+  view = new View(renderer, tier); const mode = params.get('weather') || (params.has('seed') ? 'clear' : store.get('weather') || 'auto'); view.weather.set(KINDS[mode] ? mode : 'auto'); $('sky').value = view.weather.mode; view.setHour(hour); hourUI(); resize(); return true;
 }
 // Увеличь GEN, если поменялась генерация: нетронутые острова тогда создаются заново, а не берутся из сохранения
-const GEN = 1;
+const GEN = 2;
+function make(n, seed) { // в отдельном потоке, а если браузер его не даёт, то здесь же
+  return new Promise((ok) => { let w; const here = () => { w?.terminate(); ok(generateIsland(n, seed)); }; try { w = new Worker(new URL('./maker.js', import.meta.url), { type: 'module' }); w.onmessage = (e) => { w.terminate(); ok(e.data); }; w.onerror = here; w.postMessage({ N: n, seed }); } catch { here(); } });
+}
+// Реки сперва добегают до моря на грубой сетке: она в 8 раз дешевле, потом вода переносится на точную
+async function flow(progress) {
+  const M = N / 2, half = (src) => { const o = new Float32Array(M * M * 4); for (let j = 0; j < M; j++) for (let i = 0; i < M; i++) { const k = (j * 2 * N + i * 2) * 4, t = (j * M + i) * 4; for (let c = 0; c < 4; c++) o[t + c] = (src[k + c] + src[k + 4 + c] + src[k + N * 4 + c] + src[k + N * 4 + 4 + c]) / 4; } return o; };
+  const rough = new Sim(renderer, M, { ...island, data: half(island.data), veg: half(island.veg) }); rough.erosion = 0; rough.setSprings(); for (let i = 0; i < 420; i++) { rough.step(); if (i % 30 === 29) { progress(i / 420); await nextFrame(); } }
+  const got = await rough.save(); rough.dispose(); if (!got) return; const R = got.data, D = island.data, top = (i, j) => { const k = (clamp(j, 0, M - 1) * M + clamp(i, 0, M - 1)) * 4; return R[k + 1] > 0.02 ? R[k] + R[k + 1] : -1e9; };
+  for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) { const k = (j * N + i) * 4; if (D[k] < -0.5) continue; const a = i >> 1, b = j >> 1, u = i & 1 ? 1 : -1, v = j & 1 ? 1 : -1; let s = 0, w = 0; for (const [x, y, q] of [[a, b, 9], [a + u, b, 3], [a, b + v, 3], [a + u, b + v, 1]]) { const t = top(x, y); if (t > -1e8) { s += t * q; w += q; } } D[k + 1] = Math.max(D[k + 1], w > 5 ? Math.min(s / w - D[k], 6) : 0); }
+}
 async function newIsland(seed, saved) {
   S.seed = seed;
   S.ready = false; $('load').classList.remove('off'); const bar = $('bar').firstElementChild;
   $('msg').textContent = 'Поднимаю остров со дна'; bar.style.width = '5%'; await nextFrame(); await nextFrame();
-  island = generateIsland(N, seed); sim?.dispose(); sim = new Sim(renderer, N, island, saved); if (saved?.moved) sim.ground = saved.data; /* сменилась точность: деревья встают на новую сетку */ indexTrees(); sim.onPick = onProbe; view.setIsland(sim, island);
-  if (saved) { sim.springs.forEach((s) => { s.q = s.own ? 16 : 30; }); sim.setSprings(); } applyEro(); applyWave(); applyRain(false);
+  const key = `${GEN}:${N}:${seed}`, cache = !params.has('seed'); let made = cache ? await loadMade(key).catch(() => null) : null; const old = sim; sim = null;
+  if (made) island = made; else { const job = make(N, seed); view.compile(); island = await job; }
+  old?.dispose(); if (!saved) { $('msg').textContent = 'Пускаю реки к морю'; if (N >= 512) await flow((k) => { bar.style.width = 15 + 45 * k + '%'; }); }
+  sim = new Sim(renderer, N, island, saved); if (saved?.moved) sim.ground = saved.data; /* сменилась точность: деревья встают на новую сетку */ indexTrees(); sim.onPick = onProbe; view.setIsland(sim, island);
+  if (cache && !made) { const { data, veg, trees, bushes, rocks, springs, start, shore } = island; saveMade(key, { data: data.slice(), veg, trees: trees.map(({ h, d, ...t }) => t), bushes, rocks, springs, start, shore }).catch(() => {}); }
+  if (saved) { sim.springs.forEach((s) => { s.q = s.own ? 16 : 30; }); sim.setSprings(); } applyEro(); weather(0);
   $('msg').textContent = saved ? 'Возвращаю твой остров' : 'Пускаю реки к морю';
-  const total = saved ? 60 : +(params.get('warm') || 700), ero = sim.erosion; sim.erosion = 0.15;
-  for (let i = 0; i < total; i++) { sim.step(); if (i % 10 === 9) { bar.style.width = 10 + 90 * i / total + '%'; await nextFrame(); } }
+  const total = saved ? 24 : +(params.get('warm') || (N >= 512 ? 140 : 700)), ero = sim.erosion; sim.erosion = 0.15; let t0 = performance.now();
+  for (let i = 0; i < total; i++) { sim.step(); if (i % 5 === 4) { renderer.getContext().flush(); if (performance.now() - t0 > 12 || i % 20 === 19) { bar.style.width = 60 + 40 * i / total + '%'; await nextFrame(); t0 = performance.now(); } } }
   sim.erosion = ero; sim.show(); sim.show(); sim.changed = !!saved && saved.changed !== false; sim.edited = !saved; sim.readWet(); $('msg').textContent = 'Навожу красоту'; await nextFrame(); await nextFrame();
   me.x = island.start.x; me.z = island.start.z; me.look = Math.atan2(-me.x, -me.z); sim.stale(); fly = null; tick(0.016); renderer.getContext().finish(); await nextFrame(); last = saveT = performance.now(); S.ready = true; showUndo(); $('load').classList.add('off'); doSave();
 }
 
 /* ---------- кадр ---------- */
-let last = 0, ema = 16, slow = 0, scale = clamp(+(store.get('sc') || 1) || 1, 0.5, 1), scaleT = 0;
-function resize() { const w = innerWidth, h = innerHeight, base = Math.min(devicePixelRatio || 1, TIERS[tier].dpr); renderer.setDrawingBufferSize(w, h, base * scale); view.cam.aspect = w / h; view.cam.fov = w < h ? 68 : 58; view.cam.updateProjectionMatrix(); }
+let last = 0, ema = 16, slow = 0, scale = clamp(+(store.get('sc') || 1) || 1, 0.6, 1), scaleT = 0;
+function resize() { const w = innerWidth, h = innerHeight, base = Math.min(devicePixelRatio || 1, TIERS[tier].dpr); renderer.setDrawingBufferSize(w, h, base * scale); view.post.u.uSharp.value = (1 - scale) * 1.3; /* мельче картинка, сильнее резкость: мыла нет */ view.cam.aspect = w / h; view.cam.fov = w < h ? 68 : 58; view.cam.updateProjectionMatrix(); }
 let bad = 1, badT = -1e9, goal = 16.7, cuts = [], rest = 25000, degT = 0;
-function adapt(ms, now) { // цель 60 кадров: при просадке сразу снижаем разрешение картинки, потом осторожно возвращаем
+const floor = () => view.spent ? 0.6 : 0.8; // сперва снимаем незаметные эффекты, чёткость ниже 80% только когда снимать больше нечего
+function adapt(ms, now) { // цель 60 кадров: при просадке снижаем разрешение картинки, потом осторожно возвращаем
   slow = ms < 100 ? 0 : slow + 1; if (!slow || slow > 3) ema += (ms - ema) * 0.06; /* одиночный рывок не в счёт */ if (now - scaleT < 1000) return; let s = scale;
   if (ema > goal * 1.12) {
     cuts.push(ema); const n = cuts.length;
     // три раза облегчили картинку, а кадров не прибавилось: телефон сам держит 30 (экономия заряда), портить картинку незачем
     if (n >= 4 && ema > 30 && ema < 36 && Math.abs(cuts[n - 4] - ema) < 1.2) { goal = 33.4; s = Math.max(scale, 0.9); cuts = []; }
-    else { if (n === 1) rest = now - badT < rest * 2 ? Math.min(rest * 2, 300000) : 25000; /* не вышло вернуть чёткость: следующую попытку откладываем */ bad = scale; badT = now; s = Math.max(0.5, scale * clamp(Math.sqrt(goal * 0.98 / ema), 0.78, 0.95)); if (scale <= 0.72 && n > 3) view.degrade(); } // мельчить дальше некрасиво, снимаем дорогие эффекты
+    else { if (n === 1) rest = now - badT < rest * 2 ? Math.min(rest * 2, 300000) : 25000; /* не вышло вернуть чёткость: следующую попытку откладываем */ bad = scale; badT = now; s = Math.max(floor(), scale * clamp(Math.sqrt(goal * 0.98 / ema), 0.78, 0.95)); if (scale <= 0.82 && n > 3) view.degrade(); }
   } else { cuts = []; if (goal > 20 && ema < 25) goal = 16.7;
-    if (scale < 0.65 && now - degT > 8000 && now - badT > 3000 && view.degrade()) { degT = now; rest = 25000; badT = Math.min(badT, now - 15000); } // кадров хватает, но картинка мутная: меняем дорогой эффект на чёткость
+    if (scale < 0.78 && now - degT > 8000 && now - badT > 3000 && view.degrade()) { degT = now; rest = 25000; badT = Math.min(badT, now - 15000); } // кадров хватает, но картинка мельче нужного: меняем дорогой эффект на чёткость
     if (ema < goal * 1.04 && now - badT > 6000) { s = Math.min(1, scale * 1.06); if (s > bad * 0.97 && now - badT < rest) s = scale; } }
   if (Math.abs(s - scale) > 0.01) { scale = s; resize(); } scaleT = now;
 }
+// Ровность: 120 кадров с рывками выглядят хуже ровных 60. Кадр не начинаем, пока видеокарта не доделала два прошлых
+const pace = { prev: 0, vs: 16.7, raw: [], div: 1, n: 0, miss: 0, back: 20000, tryT: 0, gl: [], shown: 0, worst: 0, from: 0, fps: 0, gap: 0 };
+function gpuBusy() { const gl = renderer.getContext(), Q = pace.gl; while (Q.length && gl.getSyncParameter(Q[0], gl.SYNC_STATUS) === gl.SIGNALED) gl.deleteSync(Q.shift()); return Q.length >= 2; }
+function refresh(d) { const p = pace; if (d > 3 && d < 45) p.raw.push(d); if (p.raw.length >= 50) { p.raw.sort((a, b) => a - b); p.vs = p.raw[12]; p.raw = []; } } // как часто обновляется экран
+function even(ms, now) { // на быстрых экранах: либо каждый кадр, либо ровно через один
+  const p = pace; p.n++; if (ms > p.vs * (p.div + 0.6)) p.miss++; if (p.vs > 10) { p.div = 1; p.n = p.miss = 0; return; }
+  if (p.n < 90) return; const k = p.miss / p.n; p.n = p.miss = 0;
+  if (p.div === 1 && k > 0.1) { p.div = 2; if (now - p.tryT < 15000) p.back = Math.min(p.back * 2, 600000); p.tryT = now; } else if (p.div === 2 && k < 0.03 && now - p.tryT > p.back) { p.div = 1; p.tryT = now; }
+}
 function frame(now) {
-  requestAnimationFrame(frame); if (!S.ready || S.paused) return;
-  const ms = Math.min(200, now - last); last = now; adapt(ms, now); autosave(now); tick(Math.min(ms / 1000, 0.066));
+  requestAnimationFrame(frame); const p = pace, d = now - p.prev; p.prev = now; if (!S.ready || S.paused) return; refresh(d); let ms = now - last; if (ms < p.vs * (p.div - 0.5)) return; if (gpuBusy() && ms < 250) return;
+  last = now; p.shown++; p.worst = Math.max(p.worst, ms); if (now - p.from > 1000) { p.fps = Math.round(p.shown * 1000 / (now - p.from)); p.gap = Math.round(p.worst); p.shown = p.worst = 0; p.from = now; $('menu').hidden || fpsUI(); }
+  ms = Math.min(200, ms); even(ms, now); adapt(ms, now); autosave(now); const k = Math.round(ms / p.vs); tick(Math.min((k > 0 && k < 5 ? k * p.vs : ms) / 1000, 0.066)); // шаг кратен обновлению экрана: движение без дрожи
+  const gl = renderer.getContext(), f = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0); if (f) p.gl.push(f); gl.flush();
+}
+let clockT = 0;
+function weather(dt) { // погода, время суток и всё, что от них зависит
+  const w = view.weather, k = S.speed ? 1 : 0; w.update(dt * k); view.waves = w.wave; view.u.uRainy.value = w.wet; sim.wave = 0.35 + w.wave * 0.42; sim.rain = w.rain;
+  if (!clock || !S.speed) return; hour = (hour + dt * S.speed / 90) % 24; clockT += dt; if (clockT < 1) return; clockT = 0; view.setHour(hour, true); $('menu').hidden || hourUI();
 }
 function tick(dt) {
   flight(dt); S.walk ? moveWalk(dt) : moveOrbit(dt); rumble(dt); view.cam.updateMatrixWorld();
@@ -79,8 +111,8 @@ function tick(dt) {
   sim.advance(dt * S.speed); view.calm = Math.min(S.speed, 1.5);
   if (S.walk) sim.readProbe(me.x, me.z, me.x, me.z, me.x, me.z); else sim.readProbe(me.x, me.z, view.cam.position.x, view.cam.position.z, orb.x, orb.z);
   view.u.uTool.value = S.tool && (S.hover || S.down || S.walk) ? (S.tool === 4 ? 3 : S.tool) : 0; view.u.uR.value = S.tool === 4 ? 4 : S.size;
-  view.u.uRainy.value += ((sim.rain > 0 ? 1 : 0) - view.u.uRainy.value) * Math.min(1, dt * 1.2);
-  view.render(sim, dt); sound.update(sim, S, view.cam, dt);
+  weather(dt);
+  view.render(sim, dt); sound.update(sim, S, view, dt);
 }
 function rumble(dt) { // земля дрожит, когда стена воды рядом с камерой
   const w = sim.tsu; S.roar = 0; if (!w || !S.speed) return; const c = view.cam, d = Math.abs(c.position.x * w.dx + c.position.z * w.dz - w.pos), n = clamp(1 - d / 500, 0, 1) * clamp((w.pos - w.from) / 120, 0, 1); S.roar = n * n; const t = performance.now() / 1000, k = S.roar * 0.006;
@@ -132,7 +164,7 @@ async function doSave() {
   if (saving || !S.ready || !sim.edited || params.has('seed')) return; saving = true; const s = sim, seed = S.seed; s.edited = false; // правки во время записи попадут в следующее сохранение
   try { const d = await s.save(); if (d && s === sim) await saveIsland({ ...d, seed, changed: s.changed, gen: GEN }); else s.edited = true; } catch (e) { s.edited = true; console.warn('Не сохранилось', e); if (!noSave) { noSave = true; tip('Остров не сохраняется: в браузере нет места или включён режим инкогнито'); } } saving = false;
 }
-function autosave(now) { if (now - saveT > 45000 && !S.down) { saveT = now; doSave(); } }
+function autosave(now) { if (now - saveT > 45000 && !S.down) { saveT = now; doSave(); if (clock) store.set('hour', hour.toFixed(2)); } }
 
 /* ---------- родники ---------- */
 function onProbe(v) {
@@ -191,7 +223,7 @@ canvas.addEventListener('wheel', (e) => { e.preventDefault(); if (S.walk) { setS
 addEventListener('blur', () => { keys.clear(); use(false); });
 addEventListener('keydown', (e) => {
   if (e.target.matches?.('select')) return; if (e.code === 'Space') e.preventDefault(); keys.add(e.code); if (e.repeat) return;
-  const d = /^Digit([1-5])$/.exec(e.code); if (d) setTool(+d[1] - 1); if (e.code === 'KeyF' && S.ready) setWalk(!S.walk); if (e.code === 'KeyZ' && S.ready) $('undo').click();
+  const d = /^Digit([1-4])$/.exec(e.code); if (d) { editor(true); setTool(+d[1]); } if (e.code === 'KeyF' && S.ready) setWalk(!S.walk); if (e.code === 'KeyZ' && S.ready) $('undo').click();
   if (e.code === 'Escape') $('menu').hidden = true;
   if (e.code === 'BracketLeft') setSize(S.size - 1.5); if (e.code === 'BracketRight') setSize(S.size + 1.5);
 });
@@ -202,10 +234,12 @@ function look(dx, dy) { me.yaw -= dx; me.pitch = clamp(me.pitch - dy, -1.5, 1.5)
 function use(on) { if (on && S.tool === 4) { placeSpring(); return; } sound.start(); if (on && !S.down && isUse()) { S.fresh = true; sim.snapshot(); showUndo(); } S.down = on && isUse(); S.tap = false; }
 
 /* ---------- кнопки ---------- */
-const NAMES = ['Осмотр', 'Копать', 'Насыпать', 'Лить', 'Родник'];
+const NAMES = ['', 'Копать', 'Насыпать', 'Лить', 'Родник'];
 const HINT = ['', 'Веди по земле, чтобы выкопать русло', 'Веди по земле, чтобы насыпать вал или дамбу', 'Держи, чтобы лить воду', 'Нажми на землю, и там забьёт родник'];
 let tipT; function tip(t) { if (!t) return; $('tip').textContent = t; $('tip').classList.add('show'); clearTimeout(tipT); tipT = setTimeout(() => $('tip').classList.remove('show'), 3600); }
-function setTool(t) { S.tool = t; S.down = false; document.querySelectorAll('#tools button').forEach((b) => { b.classList.toggle('on', +b.dataset.t === t); b.setAttribute('aria-pressed', +b.dataset.t === t); }); $('sizeBox').hidden = t < 1 || t > 3; $('act').textContent = NAMES[t]; $('act').hidden = !(S.walk && touch && t > 0); tip(HINT[t] + (touch && t && !S.walk && !store.get('two') ? '. Двумя пальцами крутишь камеру' : '')); if (touch && t) store.set('two', 1); }
+function editor(on) { $('dock').classList.toggle('open', on); $('dock').inert = !on; $('edit').classList.toggle('on', on); $('edit').setAttribute('aria-expanded', on); if (!on) setTool(0); }
+$('edit').addEventListener('click', () => editor(!$('dock').classList.contains('open')));
+function setTool(t) { if (t === S.tool) t = 0; /* повторное нажатие снимает выбор */ S.tool = t; S.down = false; document.querySelectorAll('#tools button').forEach((b) => { b.classList.toggle('on', +b.dataset.t === t); b.setAttribute('aria-pressed', +b.dataset.t === t); }); $('sizeBox').hidden = t < 1 || t > 3; $('act').textContent = NAMES[t]; $('act').hidden = !(S.walk && touch && t > 0); tip(HINT[t] + (touch && t && !S.walk && !store.get('two') ? '. Двумя пальцами крутишь камеру' : '')); if (touch && t) store.set('two', 1); }
 function setSize(v) { S.size = clamp(v, 2.5, 26); $('size').value = S.size; }
 function setWalk(on) {
   S.walk = on; use(false); $('walk').textContent = on ? 'Сверху' : 'Пешком'; $('walk').classList.toggle('on', on); $('cross').hidden = !on; $('stick').hidden = !(on && touch); $('act').hidden = !(on && touch && S.tool > 0); $('jump').hidden = !(on && touch);
@@ -214,18 +248,13 @@ function setWalk(on) {
 }
 const ERO = [[0, 'выключен'], [1, 'обычный'], [4, 'сильный'], [12, 'бешеный']];
 function applyEro() { const e = ERO[+$('ero').value]; $('eroV').textContent = e[1]; if (sim) sim.erosion = e[0]; }
-function applyRain(on) { sim.rain = on ? 0.004 : 0; $('rain').textContent = on ? 'Выключить дождь' : 'Включить дождь'; $('rain').classList.toggle('on', on); }
 document.querySelectorAll('#tools button').forEach((b) => b.addEventListener('click', () => setTool(+b.dataset.t)));
 $('size').addEventListener('input', (e) => { S.size = +e.target.value; });
-const WAVE = [[0.4, 'штиль'], [1.3, 'лёгкие'], [3.1, 'крутые'], [4.4, 'большие'], [6, 'шторм']];
-function applyWave() { const w = WAVE[+$('wave').value]; $('waveV').textContent = w[1]; view.waves = w[0]; if (sim) sim.wave = 0.35 + w[0] * 0.42; }
-$('wave').value = store.get('wave') ?? 2; $('wave').addEventListener('input', () => { applyWave(); store.set('wave', $('wave').value); });
 $('ero').value = store.get('ero') ?? 1; $('ero').addEventListener('input', () => { applyEro(); store.set('ero', $('ero').value); });
 $('menuB').addEventListener('click', () => { $('menu').hidden = !$('menu').hidden; fpsUI(); });
-function fpsUI() { $('fps').textContent = `Сейчас ${Math.round(1000 / ema)} кадров в секунду, чёткость ${Math.round(scale * 100)}%`; } setInterval(() => $('menu').hidden || fpsUI(), 1000);
+function fpsUI() { const p = pace; $('fps').textContent = p.fps ? `Нарисовано ${p.fps} кадров за секунду (экран ${Math.round(1000 / p.vs)} Гц)\nСамый долгий кадр ${p.gap} мс, чёткость ${Math.round(scale * 100)}%` : ''; const w = view.weather, v = Math.round(w.vec.z * 7); $('windV').textContent = `${KINDS[w.kind].name}. Ветер ${w.side}, ${v} м/с`; }
 $('walk').addEventListener('click', () => { if (S.ready) setWalk(!S.walk); });
 $('speed').addEventListener('click', () => { S.speed = { 1: 3, 3: 8, 8: 0, 0: 1 }[S.speed]; $('speed').textContent = S.speed ? `Время ×${S.speed}` : 'Пауза'; $('speed').classList.toggle('on', S.speed !== 1); });
-$('rain').addEventListener('click', () => applyRain(!sim.rain));
 $('tsu').addEventListener('click', () => { $('menu').hidden = true; tsunami(); });
 function tsunami() { // волна приходит с той стороны, где берег ближе всего к камере; сверху камера сама встаёт лицом к морю
   if (sim.tsu) return tip('Одна большая волна уже идёт');
@@ -249,16 +278,20 @@ $('undo').addEventListener('click', () => { if (S.ready && sim.restore()) { S.do
 function showUndo() { $('undo').disabled = !sim.undo.length; }
 const sndUI = () => { $('snd').textContent = sound.on ? 'Выключить звук' : 'Включить звук'; };
 $('snd').addEventListener('click', () => { sound.toggle(); store.set('snd', sound.on ? 1 : 0); sndUI(); }); sndUI();
-$('gfx').value = tier; $('gfx').addEventListener('change', async (e) => { store.set('g2', e.target.value); await doSave(); location.reload(); });
-$('hour').addEventListener('input', (e) => { view.setHour(+e.target.value); hourUI(); }); $('hour').addEventListener('change', (e) => store.set('hour', e.target.value));
-function hourUI() { const h = +$('hour').value; $('hourV').textContent = `${Math.floor(h)}:${String(Math.round(h % 1 * 60)).padStart(2, '0')}`; }
-$('qual').value = N; $('qual').addEventListener('change', async (e) => { store.set('n2', e.target.value); await doSave(); location.reload(); });
+$('gfx').value = tier; $('gfx').addEventListener('change', (e) => { store.set('g2', e.target.value); busy('Меняю графику', () => { // остров и вода остаются на месте, меняется только рисование
+  tier = +e.target.value; const old = view; view = new View(renderer, tier); view.weather = old.weather; view.cam.position.copy(old.cam.position); view.cam.rotation.copy(old.cam.rotation); view.waves = old.waves; old.dispose(); view.setHour(hour); view.setIsland(sim, island); scale = 1; cuts = []; bad = 1; badT = -1e9; rest = 25000; goal = 16.7; ema = 16; resize(); tick(0.001); }); });
+async function busy(text, work) { if (!S.ready) return; S.ready = false; $('msg').textContent = text; $('bar').firstElementChild.style.width = '50%'; $('load').classList.remove('off'); await nextFrame(); await nextFrame(); try { await work(); renderer.getContext().finish(); last = performance.now(); scaleT = last + 1500; S.ready = true; $('load').classList.add('off'); } catch (e) { console.error(e); fail('Не получилось: ' + e.message); } }
+$('hour').addEventListener('input', (e) => { hour = +e.target.value; view.setHour(hour); hourUI(); }); $('hour').addEventListener('change', () => store.set('hour', hour));
+const clockUI = () => { $('clock').textContent = clock ? 'Остановить время суток' : 'Пустить время суток'; }; clockUI(); $('clock').addEventListener('click', () => { clock = !clock; store.set('clock', clock ? 1 : 0); clockUI(); });
+$('sky').addEventListener('change', (e) => { view.weather.set(e.target.value); store.set('weather', e.target.value); });
+function hourUI() { if (document.activeElement !== $('hour')) $('hour').value = hour; const m = Math.floor(hour * 60 + 0.01); $('hourV').textContent = `${m / 60 | 0}:${String(m % 60).padStart(2, '0')}`; }
+$('qual').value = N; $('qual').addEventListener('change', async (e) => { const n = +e.target.value; store.set('n2', n); if (!S.ready) return location.reload(); const d = sim.changed || sim.springs.some((s) => s.own) ? await sim.save() : null, walk = { x: me.x, y: 0, z: me.z }; N = n; await newIsland(S.seed, d && { ...resample(d, n), changed: true }).catch((x) => { console.error(x); fail('Не получилось сменить точность: ' + x.message); }); Object.assign(me, walk); me.look = undefined; });
 $('act').addEventListener('pointerdown', (e) => { e.preventDefault(); $('act').setPointerCapture(e.pointerId); use(true); }); for (const t of ['pointerup', 'pointercancel']) $('act').addEventListener(t, () => use(false));
 $('jump').addEventListener('pointerdown', (e) => { e.preventDefault(); me.jump = true; });
 const full = () => document.fullscreenElement; $('full').hidden = !document.fullscreenEnabled; $('full').addEventListener('click', () => { (full() ? document.exitFullscreen() : document.documentElement.requestFullscreen({ navigationUI: 'hide' })).catch(() => {}); }); document.addEventListener('fullscreenchange', () => { $('full').textContent = full() ? 'Выйти из полного экрана' : 'Во весь экран'; });
 // ползунок отпускает клавиатуру, иначе стрелки крутят его, а не камеру
 document.querySelectorAll('input[type=range]').forEach((r) => r.addEventListener('change', () => r.blur()));
-$('help').textContent = touch ? 'Осмотр: один палец крутит камеру, два пальца двигают и приближают.\nС инструментом: один палец работает, два крутят камеру.' : 'Левая кнопка: инструмент. Правая: крутить камеру. Колесо: ближе и дальше. WASD: двигаться. Клавиши 1-5: инструменты, [ и ]: размер, F: пешком, Z: отменить.';
+$('help').textContent = touch ? 'Один палец крутит камеру, два двигают и приближают.\nИнструменты лежат в «Редакторе»: выбери один, и палец начнёт работать. Нажми на него ещё раз, чтобы убрать.' : 'Левая кнопка: инструмент. Правая: крутить камеру. Колесо: ближе и дальше. WASD: двигаться. Клавиши 1-4: инструменты, [ и ]: размер, F: пешком, Z: отменить.';
 setTool(0);
 
 if (boot()) {
