@@ -110,10 +110,14 @@ export function hydroMesh(items,N,pending,uniforms,guide=false,parts=[]) {
     }
   }
   const timber=guide?[.91,.64,.23]:[.42,.24,.105],trim=guide?[.97,.76,.35]:[.52,.31,.14];
+  const Mix=parts.length&&guide?(parts[0].bad?[.95,.16,.08]:[.35,.85,.25]):null,tint=c=>Mix?c.map((v,i)=>v*.35+Mix[i]*.65):c; // зелёное можно ставить, красное нельзя
+  const beamCol=tint(timber),trimCol=tint(trim);
   for(const p of parts){
-    if(p.kind==='post'){box(p.x-.14,p.z,p.x+.14,p.z,p.y,p.y+2.2,.28,timber,p.y,p.y+2.2,2);box(p.x-.16,p.z,p.x+.16,p.z,p.y+2.12,p.y+2.2,.32,trim,p.y+2.12,p.y+2.2,2);}
-    else if(p.kind==='beam')box(p.x,p.z,p.bx,p.bz,p.y-.12,p.y+.12,.22,timber,p.by-.12,p.by+.12,2);
-    else if(p.kind==='deck')for(let i=0;i<6;i++){const z=p.z-1+(i+.5)/3;box(p.x-1,z,p.x+1,z,p.y-.08,p.y+.12,.315,i%2?trim:timber,p.y-.08,p.y+.12,2);}
+    if(p.kind==='post'){box(p.x-.14,p.z,p.x+.14,p.z,p.y,p.y+2.2,.28,beamCol,p.y,p.y+2.2,2);box(p.x-.16,p.z,p.x+.16,p.z,p.y+2.12,p.y+2.2,.32,trimCol,p.y+2.12,p.y+2.2,2);}
+    else if(p.kind==='beam')box(p.x,p.z,p.bx,p.bz,p.y-.12,p.y+.12,.22,beamCol,p.by-.12,p.by+.12,2);
+    else if(p.kind==='deck')for(let i=0;i<6;i++){const z=p.z-1+(i+.5)/3;box(p.x-1,z,p.x+1,z,p.y-.08,p.y+.12,.315,i%2?trimCol:beamCol,p.y-.08,p.y+.12,2);}
+    else if(p.kind==='panel'){const X=p.ax==='x',at=(u,v,y0,y1,w,c)=>X?box(p.x+u,p.z,p.x+v,p.z,p.y+y0,p.y+y1,w,c,p.y+y0,p.y+y1,2):box(p.x,p.z+u,p.x,p.z+v,p.y+y0,p.y+y1,w,c,p.y+y0,p.y+y1,2);
+      for(let i=0;i<7;i++)at(-1,1,i*.314,i*.314+.30,.1+.02*(i%2),i%2?trimCol:beamCol);at(-.94,-.82,0,2.2,.17,trimCol);at(.82,.94,0,2.2,.17,trimCol);}
   }
   if(pending)marker(pending.x,pending.y,pending.z,[.95,.60,.10]);
   if(!P.length)return null;

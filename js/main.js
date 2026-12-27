@@ -6,7 +6,8 @@ import { Sound } from './sound.js';
 import { loadIsland, saveIsland, loadMade, saveMade, resample } from './store.js';
 import { KINDS, advanceHour } from './weather.js';
 import { validHydro, planHydro, wallEdges, wallWidth } from './hydro.js';
-import { MAX_TIMBER, MAX_PARTS, timberRay, planPart, partID, partName, partCost, floorAt, collideParts } from './timber.js';
+import { MAX_TIMBER, timberRay } from './timber.js';
+import { plan, rayParts, partID, partName, partCost, boards, floorAt, collideParts } from './build.js';
 import { REACH, MAX_HAND_CELL, treeKey, treeRay, nearPoint, planHandWall, wallCost, segmentDistance, collideWall, wallRay } from './manual.js';
 
 const $ = (id) => document.getElementById(id), canvas = $('c');
@@ -22,7 +23,7 @@ let N = +(params.get('n') || store.get('n3') || 1024); if (![256, 384, 512, 768,
 let tier = +(params.get('g') ?? store.get('g2') ?? (touch ? 1 : 2)); if (![0, 1, 2, 3].includes(tier)) tier = 1;
 let renderer, view, sim, island, hour = +(params.get('hour') || store.get('hour') || 9.5), clock = !params.has('hour') && store.get('clock') !== '0';
 let dayMinutes=+(store.get('dayMinutes')||90); if(![30,60,90,120,180].includes(dayMinutes))dayMinutes=90;
-const S = { tool: 0, hand: 'hands', buildKind: 'post', handDown: false, handPreview: null, size: 7, speed: 1, walk: false, down: false, fresh: true, px: innerWidth / 2, py: innerHeight / 2, hover: !touch, springTap: false, ready: false, paused: false };
+const S = { tool: 0, hand: 'hands', buildKind: 'bar', handDown: false, handPreview: null, size: 7, speed: 1, walk: false, down: false, fresh: true, px: innerWidth / 2, py: innerHeight / 2, hover: !touch, springTap: false, ready: false, paused: false };
 // Камера: облёт вокруг точки или вид от первого лица
 const orb = { x: 0, y: 8, z: 0, yaw: 0.7, pitch: 0.24, dist: 1900, dt: 1900 }, LIM = WORLD * 0.47, FAR = 3800;
 const me = { x: 0, y: 0, z: 0, vy: 0, yaw: 0, pitch: -0.12, mx: 0, my: 0, bob: 0, water: 0 };
@@ -43,7 +44,7 @@ function boot() {
   view = new View(renderer, tier); const mode = params.get('weather') || (params.has('seed') ? 'clear' : store.get('weather') || 'auto'); view.weather.set(KINDS[mode] ? mode : 'auto'); $('sky').value = view.weather.mode; view.setHour(hour); hourUI(); resize(); return true;
 }
 // Увеличь GEN, если поменялась генерация: нетронутые острова тогда создаются заново, а не берутся из сохранения
-const GEN = 7;
+const GEN = 8, PACE = { 1: 2.4, 3: 1.8, 8: 1.4 };
 function make(n, seed, ver) { // в отдельном потоке, а если браузер его не даёт, то здесь же
   return new Promise((ok) => { let w; const here = () => { w?.terminate(); ok(generateIsland(n, seed, ver)); }; try { w = new Worker(new URL('./maker.js', import.meta.url), { type: 'module' }); w.onmessage = (e) => { w.terminate(); ok(e.data); }; w.onerror = here; w.postMessage({ N: n, seed, ver }); } catch { here(); } });
 }
@@ -61,7 +62,9 @@ async function newIsland(seed, saved) {
   const ver = !saved || saved.gen >= 7 ? 5 : saved.gen >= 6 ? 4 : saved.gen >= 4 ? 3 : saved.gen >= 3 ? 2 : 1; S.gen = [0, 1, 3, 5, 6, GEN][ver]; /* перекопанный старый остров остаётся прежним */ const key = `${GEN}.${ver}:${N}:${seed}`, cache = !params.has('seed'); let made = cache ? await loadMade(key).catch(() => null) : null; const old = sim; sim = null;
   if (made) island = made; else { const job = make(N, seed, ver); view.compile(); island = await job; }
   old?.dispose(); if (!saved) { $('msg').textContent = 'Пускаю реки к морю'; if (N >= 512) await flow((k) => { bar.style.width = 15 + 45 * k + '%'; }); }
-  sim = new Sim(renderer, N, island, saved); if (saved?.moved || saved?.changed === false) sim.ground = saved.data; /* сменилась точность: деревья встают на новую сетку */ sim.plant(island.trees); sim.boulders(island.rocks, saved?.rocks); indexTrees(); sim.onPick = onProbe; hits.clear(); dead.clear(); sim.onThud = (b) => { const near = clamp(1 - Math.hypot(b.x - me.x, b.z - me.z) / 40, 0, 1), c = Math.cos(b.yaw), s = Math.sin(b.yaw); sound.hit('thud', near); if (S.walk) kick(0.03 * near); for (const k of [0.55, 0.75, 0.95]) view.held.burst(b.x + c * b.length * k, b.y + 0.7, b.z + s * b.length * k, LEAVES, 9, 2.4, 0.06, b.y + 0.05); }; view.setIsland(sim, island);
+  // Прежние каменные русла получают рыхлый грунт: высота земли та же, меняется только то, из чего она сложена
+  if (saved?.gen === 7) { const A = saved.data, B = island.data; for (let k = 0; k < A.length; k += 4) if (A[k] > 0 && A[k + 3] < B[k + 3] && Math.abs(A[k] - B[k]) < 1.5) A[k + 3] = B[k + 3]; }
+  sim = new Sim(renderer, N, island, saved); if (saved?.moved || saved?.changed === false) sim.ground = saved.data; /* сменилась точность: деревья встают на новую сетку */ sim.plant(island.trees); sim.boulders(island.rocks, saved?.rocks); indexTrees(); sim.onPick = onProbe; sim.onBreak = (p) => { const near = clamp(1 - Math.hypot(p.x - me.x, p.z - me.z) / 90, 0, 1); if (near > 0) sound.hit('crack', near); view.held.burst(p.x, p.y + 1, p.z, CHIP, 14, 3, 0.05, p.y - 1); }; hits.clear(); dead.clear(); sim.onThud = (b) => { const near = clamp(1 - Math.hypot(b.x - me.x, b.z - me.z) / 40, 0, 1), c = Math.cos(b.yaw), s = Math.sin(b.yaw); sound.hit('thud', near); if (S.walk) kick(0.03 * near); for (const k of [0.55, 0.75, 0.95]) view.held.burst(b.x + c * b.length * k, b.y + 0.7, b.z + s * b.length * k, LEAVES, 9, 2.4, 0.06, b.y + 0.05); }; view.setIsland(sim, island);
   if (saved) { sim.springs.forEach((s) => { s.q = s.own ? s.q || 9 : S.gen < 3 ? 14 : s.q; }); sim.setSprings(); } applyEro(); weather(0);
   $('msg').textContent = saved ? 'Возвращаю твой остров' : 'Пускаю реки к морю';
   const total = saved ? 24 : +(params.get('warm') || (N >= 512 ? 140 : 700)), ero = sim.erosion; sim.erosion = 0.15; let t0 = performance.now();
@@ -114,9 +117,10 @@ function tick(dt, elapsed=dt) {
   aim(); sim.pick(O, D, S.tool === 3);
   manualTick(dt);
   if (S.down && S.tool >= 1 && S.tool <= 3) { sim.brush(S.tool, S.size, dt * power(), S.fresh, S.tool === 2 ? MATS[S.mat] : null); S.fresh = false; if (S.tap && (S.tapT -= dt) <= 0) use(false); }
-  sim.advance(elapsed * S.speed);
+  // Вода по суше бежит быстрее часов; волны моря и цунами при этом идут в обычном темпе
+  sim.pace += ((sim.tsu || sim.flood > 0 ? 1 : PACE[S.speed] || 1) - sim.pace) * Math.min(1, dt * 1.5); sim.advance(elapsed * S.speed * sim.pace);
   sim.updateTimber(elapsed, S.speed, S.walk ? shoulder() : null, getWalls()); held(dt);
-  view.calm = Math.min(S.speed, 1.5);
+  view.calm = Math.min(S.speed, 1.5); view.foot = S.walk;
   if (S.walk) sim.readProbe(me.x, me.z, me.x, me.z, me.x, me.z,handActive() ? S.handTree : null); else sim.readProbe(me.x, me.z, view.cam.position.x, view.cam.position.z, orb.x, orb.z);
   view.u.uTool.value = S.tool <= 4 && S.tool && (S.hover || S.down || S.walk) ? (S.tool === 4 ? 3 : S.tool) : 0; view.u.uR.value = S.tool === 4 ? 4 : Math.max(S.size, sim.L * 1.35); if(handActive()&&S.hand==='dig'&&S.target){view.u.uTool.value=1;view.u.uR.value=sim.L*1.05;}
   weather(elapsed);
@@ -190,6 +194,7 @@ function blockWalls(from){for(const seg of getWalls())collideWall(from,me,seg);}
 /* ---------- руки: рубка ударами, лопата, стройка, переноска ---------- */
 const HANDS = ['hands', 'axe', 'dig', 'wall'], ACT = { hands: 'Толкнуть', axe: 'Рубить', dig: 'Копать', wall: 'Поставить' }, SWING = { hands: 0.42, axe: 0.55, dig: 0.70, wall: 0.45 };
 const BARK = [0.24, 0.15, 0.08], CHIP = [0.62, 0.43, 0.22], LEAVES = [0.10, 0.19, 0.05], DIRT = [0.20, 0.13, 0.07], GRAB = 3.6;
+const PRICE = { bar: () => 1, deck: () => 3, panel: () => 3, wall: () => sim ? wallCost(sim.L) : 3 }, POOR = (c) => `не хватает досок, есть ${sim.wood} из ${c}. ${sim.timber.some((b) => b.state === 'log') ? 'Расколи бревно топором' : 'Сруби дерево топором'}`;
 const handActive = () => S.walk && !$('dock').classList.contains('open') && !S.tool;
 const hits = new Map(), dead = new Map(); // сколько ударов получил ствол; что вода сделала с деревом
 function stopHand() { S.handDown = S.queue = S.handSnapshot = false; S.swing = null; S.target = S.take = null; S.handPreview = S.handPreviewKey = S.handTree = S.partGuide = S.partGuideKey = null; }
@@ -197,10 +202,10 @@ function handUI() {
   const on = handActive(), load = !!sim?.carried; $('hands').hidden = $('aim').hidden = !on; $('handBuild').hidden = !(on && S.hand === 'wall'); $('take').hidden = !(on && touch); document.body.classList.toggle('handBuildMode', on && S.hand === 'wall');
   for (const b of document.querySelectorAll('#handTools button')) { const k = b.dataset.hand === S.hand; b.classList.toggle('on', k); b.setAttribute('aria-pressed', k); }
   for (const b of document.querySelectorAll('#handBuild button')) { const k = b.dataset.part === S.buildKind; b.classList.toggle('on', k); b.setAttribute('aria-pressed', k); }
-  $('act').hidden = !(S.walk && touch && (on || S.tool > 0 && S.tool < 8)); $('act').textContent = on ? load ? 'Бросить' : ACT[S.hand] : NAMES[S.tool]; $('take').textContent = load ? 'Положить' : 'Взять'; $('woodStock').textContent = sim?.wood || ''; if (!on) $('cross').classList.remove('handOK');
+  $('act').hidden = !(S.walk && touch && (on || S.tool > 0 && S.tool < 8)); $('act').textContent = on ? load ? 'Бросить' : ACT[S.hand] : NAMES[S.tool]; $('take').textContent = load ? 'Положить' : 'Взять'; $('woodStock').textContent = sim?.wood || (on && S.hand === 'wall' ? '0' : ''); for (const b of document.querySelectorAll('#handBuild button')) { const c = PRICE[b.dataset.part](); b.classList.toggle('poor', (sim?.wood || 0) < c); b.querySelector('b').textContent = c; } if (!on) $('cross').classList.remove('handOK');
 }
 function selectHand(kind) { if (!ACT[kind] || !S.walk || !sim) return; stopHand(); if (sim.carried && kind !== 'hands') { putLog(); } S.hand = kind; editor(false); handUI(); }
-function hud(text, ok, part) { const h = $('handHint'); if (h.textContent !== text) h.textContent = text; $('handProgress').hidden = !(part > 0); if (part > 0) $('handProgress').firstElementChild.style.width = Math.round(part * 100) + '%'; $('cross').classList.toggle('handOK', ok); }
+function hud(text, ok, part) { const h = $('handHint'); if (h.textContent !== text) h.textContent = text; $('handProgress').hidden = !(part > 0); if (part > 0) $('handProgress').firstElementChild.style.width = Math.round(part * 100) + '%'; $('cross').classList.toggle('handOK', ok); h.classList.toggle('no', !ok && S.hand === 'wall'); h.classList.toggle('yes', ok && S.hand === 'wall'); }
 function treeBase(t) { const k = (clamp((t.z / WORLD + .5) * N | 0, 0, N - 1) * N + clamp((t.x / WORLD + .5) * N | 0, 0, N - 1)) * 4; return (sim.ground || island.data)[k]; }
 const lieYaw = (t) => { let x = Math.cos(t.r), z = Math.sin(t.r), w = sim.tsu; if (w) { x = w.dx; z = w.dz; } const f = t.r * 3.3, k = (f - Math.floor(f) - 0.5) * 0.6; return Math.atan2(z + x * k, x - z * k); }; // как в шейдере деревьев
 // Дерево под прицелом: стоит, лежит поваленное водой или плывёт. Что с ним сделала вода, знает видеокарта
@@ -218,33 +223,33 @@ function aimTree(limit) {
 function aimRock(limit) { let best = null; for (let i = 0; i < view.rocks.L.length; i++) { const t = view.rocks.L[i], x = t.x - O.x, z = t.z - O.z; if (x > 6 || x < -6 || z > 6 || z < -6) continue; const y = t.h + t.s * t.sy * 0.3 - O.y, k = x * D.x + y * D.y + z * D.z, R = Math.max(0.3, t.s * 0.9); if (k > 0 && k < limit && k < GRAB + R && Math.hypot(x - k * D.x, y - k * D.y, z - k * D.z) < R) { limit = k; best = { kind: 'rock', i, t, d: k }; } } return best; }
 function aimBody(state, limit) { let best = null; for (const b of sim.timber) { if (b.state !== state) continue; const d = timberRay(b, O, D, GRAB); if (d < limit) { limit = d; best = { kind: state === 'log' ? 'log' : 'trunk', b, id: b.id, d }; } } return best; }
 function nearLog() { let best = null, dist = 2.4; const fx = -Math.sin(me.yaw), fz = -Math.cos(me.yaw); for (const b of sim.timber) { if (b.state !== 'log' || Math.abs(b.y - me.y) > 2.2) continue; const c = Math.cos(b.yaw), s = Math.sin(b.yaw), k = clamp((me.x - b.x) * c + (me.z - b.z) * s, -b.length / 2, b.length / 2), x = b.x + c * k - me.x, z = b.z + s * k - me.z, d = Math.hypot(x, z); if (d < dist && (d < 0.9 || x * fx + z * fz > d * 0.3)) { dist = d; best = b; } } return best; }
-const NEED = { tree: (t) => Math.round(3 + 3 * t.s), trunk: () => 3, lying: () => 3, swept: () => 3, log: () => 3 };
-const SAY = { tree: 'Рубить дерево', trunk: 'Разделать ствол на брёвна', lying: 'Разделать ствол на брёвна', swept: 'Разделать ствол на брёвна', log: 'Расколоть бревно на доски' };
+const NEED = { part: () => 3, tree: (t) => Math.round(3 + 3 * t.s), trunk: () => 3, lying: () => 3, swept: () => 3, log: () => 3 };
+const SAY = { part: 'Разобрать: доски вернутся', tree: 'Рубить дерево', trunk: 'Разделать ствол на брёвна', lying: 'Разделать ствол на брёвна', swept: 'Разделать ствол на брёвна', log: 'Расколоть бревно на доски' };
 function aimHand() { // что будет, если ударить сейчас: S.target
   const v = sim.vals, p = { x: v[16], y: v[17], z: v[18] }; let wall = Infinity; for (const seg of getWalls()) wall = Math.min(wall, wallRay(seg, O, D)); const gd = Math.hypot(p.x - O.x, p.y - O.y, p.z - O.z), hit = sim.ready && v[19] > .5 && nearPoint(p, O, D) && gd < wall ? p : null, limit = Math.min(wall, hit ? gd + 0.35 : Infinity), log = aimBody('log', limit), pick = (...a) => a.filter(Boolean).sort((a, b) => a.d - b.d)[0] || null;
   S.take = sim.carried ? null : log?.b || nearLog(); let T_ = null, say = '', guide = null, wallKey = null; S.handTree = null;
   if (sim.carried) { T_ = { kind: 'throw' }; say = touch ? '' : 'ЛКМ бросить бревно, E положить'; }
-  else if (S.hand === 'axe') { T_ = pick(log, aimBody('fallen', limit), aimTree(limit)); if (T_) { T_.need = NEED[T_.kind](T_.t); T_.n = hits.get(T_.id) || 0; say = SAY[T_.kind]; if (T_.kind !== 'log' && sim.timber.length + 2 > MAX_TIMBER) { say = 'Слишком много брёвен: расколи или сплавь лишние'; T_ = null; } } }
+  else if (S.hand === 'axe') { const P = rayParts(sim.parts, O, D, Math.min(limit, GRAB)); T_ = pick(log, aimBody('fallen', limit), aimTree(limit), P && { kind: 'part', p: P.p, id: partID(P.p), d: P.t }); if (T_) { T_.need = NEED[T_.kind](T_.t); T_.n = hits.get(T_.id) || 0; say = SAY[T_.kind]; if (T_.kind !== 'log' && T_.kind !== 'part' && sim.timber.length + 2 > MAX_TIMBER) { say = 'Слишком много брёвен: расколи или сплавь лишние'; T_ = null; } } }
   else if (S.hand === 'hands') { const R = aimRock(limit); T_ = pick(log, aimBody('fallen', limit), aimTree(limit), R); if (T_?.kind === 'log') say = 'Бревно'; else if (T_?.kind === 'rock') { say = T_.t.s > 1.15 ? 'Камень не сдвинуть' : 'Толкнуть камень'; } else if (T_?.kind === 'swept') say = 'Толкнуть ствол'; else if (T_) { say = T_.kind === 'tree' ? 'Нужен топор' : 'Ствол тяжёлый, разруби его топором'; } if (S.take && !touch) say = 'E взять бревно'; }
   else if (S.hand === 'dig') { if (hit && hit.y > -3) T_ = { kind: 'dig', p: hit }; }
   else if (S.buildKind !== 'wall') {
-    const part = planPart(S.buildKind, hit, sim.parts, O, D), cost = part && partCost(part);
-    if (!part) say = S.buildKind === 'beam' ? 'Наведи между верхами двух стоек' : 'Наведи на землю рядом'; else if (part.kind === 'post' && Math.hypot(part.x - me.x, part.z - me.z) < .65) say = 'Отойди на шаг'; else if (sim.parts.length >= MAX_PARTS) say = 'Больше деталей не поместится';
-    else { guide = part; if (sim.wood < cost) say = `Нужно досок: ${cost}, есть ${sim.wood}`; else { T_ = { kind: 'part', part }; say = `${partName[part.kind]}: ${cost} дос.`; } }
-  } else if (sim.L > MAX_HAND_CELL) say = 'Для стенки повысь точность воды'; else if (!hit || hit.y < -2) say = 'Наведи на землю или мелководье';
-  else { const s = planHandWall(hit, D, sim.L), d = segmentDistance(me, s.a, s.b), cost = wallCost(sim.L), err = validHydro(sim.hydro, s, sim.N); if (err) say = err; else if (d < .85 || d > REACH) say = 'Подбери место рядом, не под ногами'; else { wallKey = [s.a.x, s.a.z, s.b.x, s.b.z, s.crest].join(':'); if (S.handPreviewKey !== wallKey) S.handPreview = s; if (sim.wood < cost) say = `Нужно досок: ${cost}, есть ${sim.wood}`; else { T_ = { kind: 'wall', s, cost }; say = `Стенка: ${cost} дос.`; } } }
-  S.handPreviewKey = wallKey; if (!wallKey) S.handPreview = null; const gk_ = guide ? partID(guide) : null; if (gk_ !== S.partGuideKey) S.partGuide = guide; S.partGuideKey = gk_; if (!guide) S.partGuide = null;
+    const far = v[19] > .5 && gd < 14 && gd < wall ? p : null, R = plan(S.buildKind, far, sim.parts, O, D, me), cost = R.part && partCost(R.part); // дальше руки показываем, но объясняем, что надо подойти
+    if (R.part) { const poor = sim.wood < cost, name = partName[R.part.kind]; guide = { ...R.part, bad: !!R.why || poor }; if (R.why) say = R.why; else if (poor) say = `${name}: ${POOR(cost)}`; else { T_ = { kind: 'part', part: R.part, p: { x: O.x + D.x * 2.4, y: O.y + D.y * 2.4, z: O.z + D.z * 2.4 } }; say = `${name}, ${R.say}: ${boards(cost)}`; } } else say = R.why;
+  } else if (sim.L > MAX_HAND_CELL) say = 'Для запруды повысь точность воды в меню'; else if (!hit || hit.y < -2) say = 'Наведи на землю или мелководье';
+  else { const s = planHandWall(hit, D, sim.L), d = segmentDistance(me, s.a, s.b), cost = wallCost(sim.L), err = validHydro(sim.hydro, s, sim.N); if (err) say = err; else if (d < .85 || d > REACH) say = 'Подбери место рядом, не под ногами'; else { wallKey = [s.a.x, s.a.z, s.b.x, s.b.z, s.crest].join(':'); if (S.handPreviewKey !== wallKey) S.handPreview = s; if (sim.wood < cost) say = `Запруда: ${POOR(cost)}`; else { T_ = { kind: 'wall', s, cost }; say = `Запруда, держит воду: ${boards(cost)}`; } } }
+  S.handPreviewKey = wallKey; if (!wallKey) S.handPreview = null; const gk_ = guide ? partID(guide) + guide.bad : null; if (gk_ !== S.partGuideKey) S.partGuide = guide; S.partGuideKey = gk_; if (!guide) S.partGuide = null;
   S.target = T_; hud(say, !!T_ || !!S.take, T_?.need ? T_.n / T_.need : 0); $('take').classList.toggle('on', !!S.take || !!sim.carried);
 }
 function press(on) { S.handDown = on; if (!on) { S.handSnapshot = false; return; } sound.start(); if (!S.swing) S.swing = { t: 0, done: false }; else if (S.swing.t > 0.4) S.queue = true; } // одно нажатие, один удар
 const once = () => { if (!S.handSnapshot) { sim.snapshot(); showUndo(); S.handSnapshot = true; } };
 const kick = (k) => { S.kick = Math.min(0.05, (S.kick || 0) + k); };
 function strike() { // удар дошёл до цели
-  const T_ = S.target, h = view.held; if (!T_) { sound.hit('miss'); return; } const at = T_.d ? { x: O.x + D.x * T_.d, y: O.y + D.y * T_.d, z: O.z + D.z * T_.d } : null, f = { x: -Math.sin(me.yaw), z: -Math.cos(me.yaw) };
+  const T_ = S.target, h = view.held; if (!T_) { sound.hit('miss'); if (S.hand === 'wall') { navigator.vibrate?.([12, 40, 12]); } return; } const at = T_.d ? { x: O.x + D.x * T_.d, y: O.y + D.y * T_.d, z: O.z + D.z * T_.d } : null, f = { x: -Math.sin(me.yaw), z: -Math.cos(me.yaw) };
   if (S.hand === 'axe') {
     const n = T_.n + 1; hits.set(T_.id, n); S.mark = { id: T_.id, y: T_.kind === 'tree' ? S.mark?.id === T_.id ? S.mark.y : clamp(at.y, T_.y + 0.5, T_.y + 1.5) : 0 }; h.burst(at.x - D.x * 0.12, at.y, at.z - D.z * 0.12, n % 3 ? CHIP : BARK, 12, 2.6, 0.032, me.y); if (T_.kind === 'tree') h.burst(T_.t.x + (Math.random() - 0.5), T_.y + 4.2 * T_.t.s, T_.t.z + (Math.random() - 0.5), LEAVES, 6, 1, 0.05, me.y); sound.hit('chop'); kick(0.010); navigator.vibrate?.(18);
     if (n < T_.need) return; hits.delete(T_.id); S.handSnapshot = false; once(); let got = 0;
     if (T_.kind === 'tree') { if (sim.fellTree(T_.t, T_.y, Math.atan2(T_.t.z - me.z, T_.t.x - me.x))) { sim.lightDirty = 2; sound.hit('crack'); } }
+    else if (T_.kind === 'part') { got = sim.removePart(T_.p, null, true); sim.wood += got; sound.hit('crack'); tip(`Разобрано: ${boards(got)} вернулось`); handUI(); }
     else if (T_.kind === 'log') { got = sim.sawLog(T_.b); if (got) tip(`Доски: +${got}`); }
     else if (T_.kind === 'trunk' ? sim.cutTrunk(T_.b) : sim.cutLying(T_.t, T_.kind === 'swept' ? T_.y : T_.y, T_.yaw, T_.kind === 'swept')) { if (T_.kind === 'swept') { const c = sim.timber.slice(-3).filter((b) => b.id.startsWith(T_.id + '/')), mx = c.reduce((a, b) => a + b.x, 0) / c.length, mz = c.reduce((a, b) => a + b.z, 0) / c.length; for (const b of c) { b.x += T_.x - mx; b.z += T_.z - mz; } } h.burst(at.x, at.y, at.z, CHIP, 26, 3.2, 0.04, me.y); tip('Ствол разделан. Бревно можно взять на плечо'); }
     else tip('Слишком много брёвен рядом'); S.handSnapshot = false; doSave(); return;
@@ -256,7 +261,7 @@ function strike() { // удар дошёл до цели
     sound.hit(T_.kind === 'rock' ? 'stone' : 'push'); kick(0.004); return;
   }
   if (T_.kind === 'dig') { once(); sim.brush(1, sim.L * 1.05, .22, true, null, REACH); h.burst(T_.p.x, T_.p.y + 0.1, T_.p.z, DIRT, 16, 2.6, 0.045, T_.p.y); sound.hit('dig'); kick(0.004); return; }
-  S.handSnapshot = false; once(); if (T_.kind === 'part') sim.createPart(T_.part); else if (sim.wood >= T_.cost && !validHydro(sim.hydro, T_.s, sim.N)) { sim.wood -= T_.cost; sim.hydro.push(T_.s); hydroChanged(); } sound.hit('build'); S.handSnapshot = false; handUI(); doSave();
+  S.handSnapshot = false; once(); if (T_.kind === 'part') { if (sim.createPart(T_.part) && T_.part.base) sim.trample(T_.part.x, T_.part.z); } else if (sim.wood >= T_.cost && !validHydro(sim.hydro, T_.s, sim.N)) { sim.wood -= T_.cost; sim.hydro.push(T_.s); hydroChanged(); } sound.hit('build'); if (T_.p) h.burst(T_.p.x, T_.p.y, T_.p.z, CHIP, 8, 1.4, 0.03, me.y); S.handSnapshot = false; handUI(); doSave();
 }
 function putLog() { const b = sim.carried; if (!b) return; const f = { x: -Math.sin(me.yaw), z: -Math.cos(me.yaw) }; Object.assign(b, { x: me.x + f.x * 1.25, z: me.z + f.z * 1.25, y: me.y + 0.7, yaw: Math.atan2(f.x, -f.z), pitch: 0 }); sim.dropLog(); sound.hit('push'); }
 function take() { // быстро взять то, что рядом, или положить то, что несёшь
@@ -267,7 +272,7 @@ function take() { // быстро взять то, что рядом, или п�
 function manualTick(dt) {
   S.kick = (S.kick || 0) * Math.exp(-dt * 11); if (S.walk) view.cam.rotation.x += S.kick;
   if (!S.ready || !handActive() || !$('menu').hidden) { S.handTree = S.handPreview = S.handPreviewKey = S.partGuide = S.partGuideKey = S.target = S.take = null; S.swing = null; return; }
-  sim.readSwept(dt); aimHand(); const w = S.swing; if (!w) { if (S.handDown && S.hand === 'dig') S.swing = { t: 0 }; return; }
+  sim.readSwept(dt); aimHand(); if (S.wood !== sim.wood) { S.wood = sim.wood; handUI(); } const w = S.swing; if (!w) { if (S.handDown && S.hand === 'dig') S.swing = { t: 0 }; return; }
   w.t += dt / SWING[S.hand]; if (w.t >= 0.5 && !w.done) { w.done = true; strike(); } if (S.swing === w && w.t >= 1) { S.swing = S.queue || (S.handDown && S.hand === 'dig') ? { t: 0 } : null; S.queue = false; }
 }
 function shoulder() { // бревно лежит на правом плече
@@ -379,7 +384,7 @@ function hydroUI(selected){
   $('hydroBuild').hidden=mode===8;$('hydroManage').hidden=mode!==8;
   $('hydroCancel').hidden=!S.hydroFirst;
   $('hydroHint').textContent=mode===7?(S.hydroFirst?'2. Укажи место выпуска воды':'1. Укажи место водозабора'):(S.hydroFirst?(hydroLength?'2. Укажи направление стены':'2. Укажи второй конец стены'):'1. Укажи первый конец стены');
-  const old=selected??list.value;list.replaceChildren();for(let i=0;i<items.length;i++){const o=document.createElement('option');o.value=i;const s=items[i];o.textContent=(s.hand?'Стенка':({dam:'Дамба',gate:'Шлюз',pump:'Насос'}[s.kind]))+' '+(i+1);list.append(o);}
+  const old=selected??list.value;list.replaceChildren();for(let i=0;i<items.length;i++){const o=document.createElement('option');o.value=i;const s=items[i];o.textContent=(s.hand?'Запруда':({dam:'Дамба',gate:'Шлюз',pump:'Насос'}[s.kind]))+' '+(i+1);list.append(o);}
   if(items.length) list.value=Math.min(+old||0,items.length-1);const s=items[+list.value];
   $('hydroToggle').hidden=!s||s.kind==='dam';$('hydroDelete').disabled=!s;
   $('hydroInfo').textContent=!s?'Сооружений пока нет':s.kind==='pump'?(s.on?(sim.activePumps.has(+list.value)?'Работает: ':'Неактивен на текущей сетке: '):'Выключен: ')+s.rate+' м³/с':(s.kind==='gate'?(s.open?'Открыт. ':'Закрыт. '):'')+'Гребень: '+s.crest.toFixed(1)+' м над морем';

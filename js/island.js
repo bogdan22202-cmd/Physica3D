@@ -97,12 +97,13 @@ function floodParents(h, n) {
 const F32 = new Float32Array(1), U32 = new Uint32Array(F32.buffer);
 const toHalf = (v) => { F32[0] = v; const x = U32[0], s = (x >> 16) & 0x8000, e = ((x >> 23) & 255) - 112; return e <= 0 ? s : e > 30 ? s | 0x7bff : s | (e << 10) | ((x >> 13) & 1023); };
 // Виды грунта, карта 512 на 512 (в большом мире 1024): r глина, g песок, b галька, a порода (0 мягкий слоистый известняк, 1 твёрдый базальт)
-export function soils(B, chan, N, seed, WORLD) {
+export function soils(B, chan, N, seed, WORLD, beds) {
   const n = WORLD > 4000 ? 1024 : 512, { fbm } = makeNoise(rng(seed ^ 0x3c6e)), out = new Uint8Array(n * n * 4), l = WORLD / N;
   for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
     const x = (i + 0.5) / n * WORLD, z = (j + 0.5) / n * WORLD, I = clamp(i * N / n | 0, 1, N - 2), J = clamp(j * N / n | 0, 1, N - 2), k = J * N + I, b = B[k], sl = Math.hypot(B[k + 1] - B[k - 1], B[k + N] - B[k - N]) / (2 * l), c = chan ? chan[k] : 9;
-    const rf = fbm(x * 0.0031 + 5, z * 0.0031, 3), rock = WORLD > 4000 ? clamp(0.5 + rf * 1.7, 0, 1) : smooth(-0.10, 0.10, rf), sand = clamp(smooth(4.5, 2.2, b) + smooth(0.10, 0.26, fbm(x * 0.0058 + 40, z * 0.0058, 3)) * smooth(26, 12, b) * smooth(0.5, 0.25, sl), 0, 1);
-    const gravel = clamp(smooth(2.6, 1.2, c) * smooth(2, 6, b) * 0.9 + smooth(0.12, 0.3, fbm(x * 0.008 + 80, z * 0.008, 3)) * smooth(0.25, 0.5, sl), 0, 1) * (1 - sand * 0.7), clay = smooth(0.02, 0.20, fbm(x * 0.0047 + 20, z * 0.0047, 3)) * (1 - sand) * (1 - gravel) * smooth(95, 60, b);
+    const rf = fbm(x * 0.0031 + 5, z * 0.0031, 3), rock = WORLD > 4000 ? clamp(0.5 + rf * 1.7, 0, 1) : smooth(-0.10, 0.10, rf), bed = beds ? smooth(1.55, 0.85, c) * smooth(2, 5, b) : 0; // русло реки: песок, земля и галька чередуются по течению
+    const reach = bed ? fbm(x * 0.011 + 60, z * 0.011, 3) : 0, sand = clamp(bed * smooth(0.02, 0.2, -reach) * 0.6 + smooth(4.5, 2.2, b) + smooth(0.10, 0.26, fbm(x * 0.0058 + 40, z * 0.0058, 3)) * smooth(26, 12, b) * smooth(0.5, 0.25, sl), 0, 1);
+    const gravel = clamp((beds ? bed * (0.52 + 0.4 * smooth(0.02, 0.22, reach) + 0.12 * smooth(0.25, 0.5, sl)) : smooth(2.6, 1.2, c) * smooth(2, 6, b) * 0.9) + smooth(0.12, 0.3, fbm(x * 0.008 + 80, z * 0.008, 3)) * smooth(0.25, 0.5, sl), 0, 1) * (1 - sand * 0.7), clay = smooth(0.02, 0.20, fbm(x * 0.0047 + 20, z * 0.0047, 3)) * (1 - sand) * (1 - gravel) * smooth(95, 60, b);
     const t = (j * n + i) * 4; out[t] = clay * 255; out[t + 1] = sand * 255; out[t + 2] = gravel * 255; out[t + 3] = rock * 255;
   }
   return { soil: out, soilAt: (i, j, c) => out[((j * n / N | 0) * n + (i * n / N | 0)) * 4 + c] / 255 };
@@ -300,7 +301,7 @@ function build(N, seed, ver, WORLD) {
   if (V2 && !V5) for (const r of rivers) { if (r.lake) continue; const [ax, az, ab] = r.pts[3], R = 9; for (let j = Math.max(0, ((az - R + H) / l) | 0); j <= Math.min(N - 1, ((az + R + H) / l) | 0); j++) for (let i = Math.max(0, ((ax - R + H) / l) | 0); i <= Math.min(N - 1, ((ax + R + H) / l) | 0); i++) { const d = Math.hypot((i + 0.5) * l - H - ax, (j + 0.5) * l - H - az), k = j * N + i, y = ab - 0.7 + Math.max(0, d - 2) ** 2 * 0.085; if (d < R && y < B[k]) { B[k] = y; if (d < 6) chan[k] = Math.min(chan[k], 1); } } }
   // Озёра полны с самого начала: вода стоит до самого низкого края
   let fill = null; const Q = N >> 1; if (V2) { const b = new Float32Array(Q * Q); for (let j = 0; j < Q; j++) for (let i = 0; i < Q; i++) { const k = j * 2 * N + i * 2; b[j * Q + i] = Math.min(B[k], B[k + 1], B[k + N], B[k + N + 1]); } const [, lv] = floodParents(b, Q); fill = lv; for (let k = 0; k < Q * Q; k++) if (lv[k] - b[k] < 0.35 || lv[k] < 0.5) fill[k] = -1e9; else if (lv[k] > 12 && lv[k] - b[k] > 1) fill[k] += lv[k] - b[k] > 4 ? 1.9 : 0.45; }
-  const { soil: soilMap, soilAt } = soils(B, chan, N, seed, WORLD), F = V4 ? 4 : V3 ? 1.9 : 1, tries = V4 ? 9 : V3 ? 2.2 : 1;
+  const { soil: soilMap, soilAt } = soils(B, chan, N, seed, WORLD, V5), F = V4 ? 4 : V3 ? 1.9 : 1, tries = V4 ? 9 : V3 ? 2.2 : 1;
 
   // Почва: толще на пологом, на кручах голая скала
   const data = new Float32Array(N * N * 4), veg = new Float32Array(N * N * 4);
@@ -343,6 +344,11 @@ function build(N, seed, ver, WORLD) {
   const springs = V5 ? rivers.flatMap((r, id) => { // исток и скрытые ключи по пути: ниже по течению воды больше
     const o = r.source, big = r.q > 25 ? 1.4 : 1; if (o) for (let a = 0; a < 15; a++) { const q = a / 15 * 6.283 + rb() * 0.4, d = (6.5 + rb() * 9) * big, s = 0.5 + rb() ** 1.7 * 2.3 * big, x = o.cx + Math.cos(q) * d, z = o.cz + Math.sin(q) * d; if (chan[at(x, z)] > 0.9) rocks.push({ x, z, s, r: rb() * 6.283, sx: 0.85 + rb() * 0.4, sy: 0.6 + rb() * 0.5, sz: 0.85 + rb() * 0.4 }); }
     return r.adds.filter((a) => !a[2]).map(([i, q], n) => { const p = r.pts[Math.min(r.pts.length - 1, i || 3)], s = !n && o ? o : { x: p[0], z: p[1] }; return { x: s.x, z: s.z, r: n || r.lake ? 9 : 4 + 0.05 * q, q, own: false, lake: !!r.lake, riv: id, hid: n > 0 || !!r.lake }; }); }) : rivers.map((r) => { const p = r.pts[3]; if (V2 && !r.lake) for (let a = 0, n = 9; a < n; a++) { const q = a / n * 6.283 + rb() * 0.5, d = 5.6 + rb() * 2.2, s = 0.35 + rb() ** 2 * 1.1, x = p[0] + Math.cos(q) * d, z = p[1] + Math.sin(q) * d; if (chan[at(x, z)] > 0.55) rocks.push({ x, z, s, r: rb() * 6.283, sx: 0.85 + rb() * 0.4, sy: 0.6 + rb() * 0.4, sz: 0.85 + rb() * 0.4 }); } /* камни вокруг чаши */ return { x: p[0], z: p[1], r: V2 ? 4 : 5.5, q: r.lake ? 13 : V2 ? 8 + 5 * rb() : 14, own: false, lake: !!r.lake }; });
+  // Берега и дно рек из рыхлого грунта: река может сменить русло, скала остаётся на водопадах. Идёт после деревьев, чтобы они стояли на прежних местах
+  if (V5) for (let j = 1; j < N - 1; j++) for (let i = 1; i < N - 1; i++) {
+    const k = j * N + i, b = B[k]; if (chan[k] >= 2.4 || b <= 0) continue; const sl = Math.hypot(B[k + 1] - B[k - 1], B[k + N] - B[k - N]) / (2 * l), soil = 4 * (1 - smooth(0.75, 1.15, sl)) * (1 - 0.5 * smooth(70, 120, b)); if (soil <= data[k * 4 + 3]) continue; data[k * 4 + 3] = soil;
+    if (data[k * 4 + 1] <= 0.05) veg[k * 4] = Math.max(veg[k * 4], smooth(1.6, 3.4, b + noise(i * 0.05, j * 0.05)) * smooth(0.2, 1.4, soil) * smooth(1.0, 1.5, chan[k]) * (1 - 0.9 * soilAt(i, j, 1)));
+  }
   // Точка старта пешком: берег, самая пологая суша рядом с устьем
   let start = { x: 0, z: 0 };
   if (rivers[0]) { const p = rivers[0].pts[Math.floor(rivers[0].pts.length * 0.78)]; let best = 1e9;

@@ -4,7 +4,7 @@ export const REACH=4.5, WALL_HEIGHT=2.2, MAX_HAND_CELL=8;
 export const treeKey=t=>Math.round(t.x*100)+':'+Math.round(t.z*100);
 export const treeYield=t=>Math.max(3,Math.round(t.s*5));
 export const wallCost=L=>Math.max(2,Math.ceil(L/2));
-export const copyManual=(s={})=>({wood:Math.max(0,Math.floor(Number(s?.wood)||0)),felled:[...new Set(Array.isArray(s?.felled)?s.felled.filter(x=>typeof x==='string'):[])],timber:Array.isArray(s?.timber)?s.timber.map(b=>({...b})):[],parts:Array.isArray(s?.parts)?s.parts.map(p=>({...p})):[]});
+export const copyManual=(s={})=>({wood:Math.max(0,Math.floor(Number(s?.wood)||0)),felled:[...new Set(Array.isArray(s?.felled)?s.felled.filter(x=>typeof x==='string'):[])],timber:Array.isArray(s?.timber)?s.timber.map(b=>({...b})):[],parts:Array.isArray(s?.parts)?s.parts.map(({s:_,...p})=>p):[]});
 export function treeRay(t,o,d,base=t.b,reach=REACH){
   const dx=o.x-t.x,dz=o.z-t.z,r=Math.max(.35,t.s*.39),a=d.x*d.x+d.z*d.z;
   if(a<1e-6)return Infinity;

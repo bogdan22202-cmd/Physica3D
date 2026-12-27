@@ -1,6 +1,6 @@
 // Обработка кадра: затенение в щелях, лучи солнца, свечение, цвет и сглаживание
 import * as T from '../lib/three.min.js';
-const ZL = `float zlin(float d){ return 20000./(40000.25-(d*2.-1.)*39999.75); }`;
+const ZL = `uniform float uZN; float zlin(float d){ return 80000.*uZN/(40000.+uZN-(d*2.-1.)*(40000.-uZN)); }`;
 const AO = `out vec4 o; uniform sampler2D tDepth; uniform vec4 uRes; uniform vec2 uProj; ${ZL}
 vec3 P(vec2 u){ float z=zlin(textureLod(tDepth,u,0.).r); return vec3((u*2.-1.)/uProj*z,-z); }
 void main(){ vec3 p=P(vUv); if(-p.z>900.){ o=vec4(1.); return; } vec2 e=uRes.zw; vec3 a=P(vUv+vec2(e.x,0.))-p,b=p-P(vUv-vec2(e.x,0.)),c=P(vUv+vec2(0.,e.y))-p,d=p-P(vUv-vec2(0.,e.y)); vec3 n=cross(abs(a.z)<abs(b.z)?a:b,abs(c.z)<abs(d.z)?c:d); float nl=length(n); n=nl>1e-9?n/nl:vec3(0.,0.,1.);
@@ -19,7 +19,7 @@ const FXAA = `out vec4 o; uniform sampler2D tA; uniform vec4 uRes; uniform float
 
 export class Post {
   constructor(P, q) {
-    this.P = P; this.q = q; const v = (value) => ({ value }); this.u = { tScene: v(null), tDepth: v(null), tAO: v(null), tA: v(null), tB: v(null), tBloom: v(null), tRays: v(null), uRes: v(new T.Vector4()), uProj: v(new T.Vector2()), uAO: v(0), uSunS: v(new T.Vector4()), uPx: v(new T.Vector2()), uK: v(0), uExp: v(1), uBloom: v(0), uRaysK: v(0), uWarm: v(new T.Vector3(1, 1, 1)), uClock: v(0), uSharp: v(0) };
+    this.P = P; this.q = q; const v = (value) => ({ value }); this.u = { tScene: v(null), tDepth: v(null), tAO: v(null), tA: v(null), tB: v(null), tBloom: v(null), tRays: v(null), uRes: v(new T.Vector4()), uProj: v(new T.Vector2()), uAO: v(0), uSunS: v(new T.Vector4()), uPx: v(new T.Vector2()), uK: v(0), uExp: v(1), uBloom: v(0), uRaysK: v(0), uWarm: v(new T.Vector3(1, 1, 1)), uClock: v(0), uSharp: v(0), uZN: v(0.25) };
     this.m = {}; for (const [k, f] of Object.entries({ AO, AOB, RAYS, DOWN, UP, TONE, FXAA })) this.m[k] = P.mat(f, this.u); this.m.COPY = P.mat(COPY, this.u, { depthTest: true, depthWrite: true, depthFunc: 1 });
   }
   size(w, h) {
@@ -30,7 +30,7 @@ export class Post {
   }
   free() { if (!this.a) return; this.a.depthTexture.dispose(); for (const t of [this.a, this.b, this.ldr, ...this.ao, this.rays, ...this.bl.flat()]) t.dispose(); }
   copy(cam) { // сцена без воды: добавляем затенение и готовим кадр, поверх которого рисуется вода
-    const u = this.u, P = this.P; u.tScene.value = this.a.texture; u.tDepth.value = this.a.depthTexture; u.uAO.value = 0;
+    const u = this.u, P = this.P; u.tScene.value = this.a.texture; u.tDepth.value = this.a.depthTexture; u.uAO.value = 0; u.uZN.value = cam.near;
     if (this.q.ao) { const w = this.w >> 1, h = this.h >> 1; u.uRes.value.set(w, h, 1 / w, 1 / h); u.uProj.value.set(cam.projectionMatrix.elements[0], cam.projectionMatrix.elements[5]); P.run(this.m.AO, this.ao[0]); u.tA.value = this.ao[0].texture; P.run(this.m.AOB, this.ao[1]); u.tAO.value = this.ao[1].texture; u.uAO.value = 0.8; }
     P.run(this.m.COPY, this.b);
   }

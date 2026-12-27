@@ -1,7 +1,7 @@
 // Дерево после рубки остаётся отдельным телом. Все координаты в метрах.
 import {WORLD} from './island.js';
 import {REACH,treeKey,treeYield,collideWall} from './manual.js';
-export const MAX_TIMBER=64, MAX_PARTS=160, MODULE=2;
+export const MAX_TIMBER=64;
 const clamp=(v,a,b)=>Math.min(b,Math.max(a,v));
 export function fallingTree(t,y,yaw){
   return {id:treeKey(t),state:'fall',kind:t.kind||'fir',size:t.s,x:t.x,y,z:t.z,yaw,roll:t.r||0,angle:.045,omega:.24,length:(t.kind==='leaf'?4.8:t.kind==='palm'?6.4:7.2)*t.s,radius:.26*t.s,wood:treeYield(t),vx:0,vy:0,vz:0,pitch:0};
@@ -54,47 +54,4 @@ export function stepTimber(b,dt,samples,walls=[]){
   if(moved.x!==b.x)b.vx=0;if(moved.z!==b.z)b.vz=0;b.x=moved.x;b.z=moved.z;
   if(wet){const diff=(z.vx-a.vx)*Math.sin(b.yaw)-(z.vz-a.vz)*Math.cos(b.yaw);b.yaw-=clamp(diff/b.length,-.65,.65)*dt;}
   return Math.hypot(b.vx,b.vz)>.025||Math.abs(b.vy)>.025;
-}
-export const partCost=p=>p.kind==='deck'?3:p.kind==='beam'?2:1;
-export const partName={post:'Стойка',beam:'Балка',deck:'Настил'};
-export function partID(p){return [p.kind,p.x,p.z,p.y,p.bx??'',p.bz??'',p.by??''].join(':');}
-export function partBox(p){
-  if(p.kind==='post')return {lo:{x:p.x-.14,y:p.y,z:p.z-.14},hi:{x:p.x+.14,y:p.y+2.2,z:p.z+.14}};
-  if(p.kind==='deck')return {lo:{x:p.x-1,y:p.y-.08,z:p.z-1},hi:{x:p.x+1,y:p.y+.12,z:p.z+1}};
-  return {lo:{x:Math.min(p.x,p.bx)-.11,y:Math.min(p.y,p.by)-.12,z:Math.min(p.z,p.bz)-.11},hi:{x:Math.max(p.x,p.bx)+.11,y:Math.max(p.y,p.by)+.12,z:Math.max(p.z,p.bz)+.11}};
-}
-function rayBox(box,o,d,pad=0){
-  let lo=0,hi=REACH;for(const k of ['x','y','z']){
-    const a=box.lo[k]-pad,b=box.hi[k]+pad;
-    if(Math.abs(d[k])<1e-7){if(o[k]<a||o[k]>b)return Infinity;continue;}
-    const u=(a-o[k])/d[k],v=(b-o[k])/d[k];lo=Math.max(lo,Math.min(u,v));hi=Math.min(hi,Math.max(u,v));if(lo>hi)return Infinity;
-  }return lo;
-}
-export function planPart(kind,hit,parts,o,d){
-  if(kind==='beam'){
-    const posts=parts.filter(p=>p.kind==='post'&&Math.hypot(p.x-o.x,p.z-o.z)<REACH+MODULE);let best=null,bestT=Infinity;
-    const has=new Set(parts.map(partID));
-    for(let i=0;i<posts.length;i++)for(let j=i+1;j<posts.length;j++){
-      let a=posts[i],b=posts[j];if(a.x>b.x||a.x===b.x&&a.z>b.z)[a,b]=[b,a];
-      if(Math.abs(a.x-b.x)+Math.abs(a.z-b.z)!==MODULE||a.x!==b.x&&a.z!==b.z||Math.abs(a.y-b.y)>.5)continue;
-      const p={kind,x:a.x,z:a.z,y:a.y+2.2,bx:b.x,bz:b.z,by:b.y+2.2};if(has.has(partID(p)))continue;
-      const t=rayBox(partBox(p),o,d,.45);if(t<bestT){bestT=t;best=p;}
-    }return best;
-  }
-  if(!hit||hit.y<-2)return null;
-  const p={kind,x:Math.round(hit.x/MODULE)*MODULE,z:Math.round(hit.z/MODULE)*MODULE,y:Math.round(hit.y*4)/4};
-  if(Math.hypot(p.x-o.x,p.y-o.y,p.z-o.z)>REACH+1||Math.abs(p.x)>WORLD*.48||Math.abs(p.z)>WORLD*.48)return null;
-  if(parts.some(a=>a.kind===p.kind&&a.x===p.x&&a.z===p.z&&Math.abs(a.y-p.y)<1))return null;
-  return p;
-}
-export function floorAt(parts,me,ground){
-  let y=ground;for(const p of parts)if(p.kind==='deck'&&Math.abs(p.x-me.x)<=1&&Math.abs(p.z-me.z)<=1&&p.y+.12<=Math.max(me.y,ground)+.6)y=Math.max(y,p.y+.12);return y;
-}
-export function collideParts(parts,from,p){
-  for(const part of parts){if(part.kind==='deck')continue;const b=partBox(part);if(p.y>=b.hi.y-.05||p.y+1.62<=b.lo.y)continue;
-    const loX=b.lo.x-.27,hiX=b.hi.x+.27,loZ=b.lo.z-.27,hiZ=b.hi.z+.27;
-    if(p.x<loX||p.x>hiX||p.z<loZ||p.z>hiZ)continue;
-    if(from.x<=loX)p.x=loX;else if(from.x>=hiX)p.x=hiX;else if(from.z<=loZ)p.z=loZ;else if(from.z>=hiZ)p.z=hiZ;
-    else {const e=[p.x-loX,hiX-p.x,p.z-loZ,hiZ-p.z],i=e.indexOf(Math.min(...e));if(i===0)p.x=loX;else if(i===1)p.x=hiX;else if(i===2)p.z=loZ;else p.z=hiZ;}
-  }
 }

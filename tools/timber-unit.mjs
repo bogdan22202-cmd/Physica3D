@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import {Sim} from '../js/sim.js';
 import {copyManual,treeYield} from '../js/manual.js';
-import {fallingTree,splitTree,stepTimber,timberPoints,timberRay,planPart,partCost,floorAt,collideParts} from '../js/timber.js';
+import {fallingTree,splitTree,stepTimber,timberPoints,timberRay} from '../js/timber.js';
+import {plan,partCost,partBox,floorAt,collideParts,hanging,wear} from '../js/build.js';
 import {hydroMesh} from '../js/hydro.js';
 const data={x:0,z:0,b:10,s:1,kind:'fir'},sample=(g,d=0,vx=0,vz=0)=>({g,d,vx,vz}),dry=[sample(10),sample(10),sample(10)];
 const b=fallingTree(data,10,0);assert.equal(b.state,'fall');assert.equal(timberPoints(b).length,3);
@@ -18,11 +19,26 @@ const s=Object.assign(Object.create(Sim.prototype),{wood:0,felled:new Set(),timb
 assert(s.cutTrunk(b));assert(s.takeLog(s.timber[0]));assert.equal(s.wood,0);assert(!s.takeLog(s.timber[1]));
 assert(s.dropLog());assert(s.takeLog(s.timber[0]));assert.equal(s.manualState(true).timber[0].state,'log');assert.equal(s.carried.state,'carried');
 const yield_=s.carried.wood;assert.equal(s.sawLog(),yield_);assert.equal(s.wood,yield_);assert.equal(s.sawLog(),0);
-const p1=planPart('post',{x:0,y:10,z:0},[],{x:0,y:11.7,z:-2},{x:0,y:-.3,z:.95});
-const p2={...p1,x:2};assert(s.createPart(p1));assert(!s.createPart(p1));assert(s.createPart(p2));
-const beam=planPart('beam',null,[p1,p2],{x:1,y:12.2,z:-2},{x:0,y:0,z:1});assert(beam);assert.equal(partCost(beam),2);assert.equal(planPart('beam',null,[p1,p2,beam],{x:1,y:12.2,z:-2},{x:0,y:0,z:1}),null);
+// Стройка: пол на землю, брусья по магнитам, вбок и вверх, стена по краю
+s.wood=100;const aim=(o,t)=>{const v=['x','y','z'].map(k=>t[k]-o[k]),l=Math.hypot(...v);return [o,{x:v[0]/l,y:v[1]/l,z:v[2]/l}];};
+const put=(kind,o,t,hit=null)=>{const q=plan(kind,hit,s.parts,...aim(o,t),null);assert.equal(q.why,'',JSON.stringify(q));assert(s.createPart(q.part));return q.part;};
+const eye={x:0,y:11.7,z:-3},g0={x:0,y:10,z:0},floor=put('deck',eye,g0,g0);assert.equal(floor.base,true);
+const p1=put('bar',eye,{x:.9,y:10.37,z:-.9}),p2=put('bar',eye,{x:-.9,y:10.37,z:-.9});assert.deepEqual([p1.kind,p1.x,p1.z,p1.y],['post',1,-1,10.37]);assert.equal(p2.x,-1);
+assert.equal(plan('bar',null,s.parts,...aim(eye,{x:.95,y:10.37,z:-.6}),null).part.kind,'post');
+const centre=plan('bar',null,s.parts,...aim(eye,{x:.1,y:10.37,z:.1}),null).part;assert.deepEqual([centre.x,centre.z],[0,0]);
+const beam=put('bar',{x:0,y:11.7,z:-1.02},{x:.86,y:12.35,z:-1.02});assert.deepEqual([beam.kind,beam.x,beam.bx],['beam',-1,1]);assert.equal(partCost(beam),1);
+const up=put('bar',{x:1,y:11.7,z:-3},{x:1,y:12.8,z:-1});assert.deepEqual([up.kind,up.y],['post',10.37+2.2]);
+const wallP=put('panel',eye,{x:0,y:10.37,z:.8});assert.deepEqual([wallP.kind,wallP.z,wallP.ax],['panel',1,'x']);
+const next=plan('deck',null,s.parts,...aim(eye,{x:0,y:10.37,z:-.9}),null).part;assert.equal(next.z,-2);
+assert.match(plan('deck',null,s.parts,{x:0,y:20,z:0},{x:0,y:1,z:0},null).why,/Наведи/);assert.match(plan('bar',{x:0,y:10,z:9},[],...aim(eye,{x:0,y:10,z:9}),null).why,/ближе/);
+assert.match(plan('panel',null,s.parts,...aim(eye,{x:0,y:10.37,z:.8}),null).why,/занято|./);
+assert.equal(hanging(s.parts).length,0);const chain=[{kind:'deck',x:0,z:0,y:0,base:true},...Array.from({length:6},(_,i)=>({kind:'deck',x:2*i+2,z:0,y:0,base:false}))];assert.equal(hanging(chain).length,2);
+// Течение: спокойная река не трогает, сильное ломает стену раньше бруса
+const flow_=v=>({g:10,d:2.4,vx:v,vz:0}),life=(p,v)=>{const q={...p};let t=0;while(t<60&&!wear(q,flow_(v),.1,partBox(q)))t+=.1;return t;};
+assert(life(wallP,1.5)>=60);assert(life(p1,3)>=60);assert(life(wallP,5)<4);assert(life(p1,9)<4);assert(life(wallP,8)<life(p1,8));
+const n0=s.parts.length;s.removePart(s.parts[0],null,true);assert(s.parts.length<n0-2);assert(s.timber.some(b=>b.junk));
 const deck={kind:'deck',x:0,z:0,y:10};assert.equal(floorAt([deck],{x:0,z:0,y:10},10),10.12);
-const pos={x:0,z:0,y:10};collideParts([p1],{x:-.8,z:0},pos);assert(pos.x<0);
-const mesh=hydroMesh([],1024,null,{},false,[p1,p2,beam,deck]);assert(mesh.geometry.getAttribute('position').count>0);
-const copy=copyManual(s.manualState());copy.parts[0].x=987;assert.notEqual(s.parts[0].x,987);assert.deepEqual(copyManual({wood:3,felled:[]}).timber,[]);
+const pos={x:0,z:0,y:10};pos.x=1;pos.z=-1;pos.y=10.4;collideParts([p1],{x:.2,z:-1},pos);assert(pos.x<1);
+const mesh=hydroMesh([],1024,null,{},false,[p1,p2,beam,deck,wallP]);assert(mesh.geometry.getAttribute('position').count>0);
+s.parts=[p1];const copy=copyManual(s.manualState());copy.parts[0].x=987;assert.notEqual(s.parts[0].x,987);assert.deepEqual(copyManual({wood:3,felled:[]}).timber,[]);
 console.log('OK: падение, распил без дублирования, перенос и сохранение, плавучесть, дамба, детали каркаса.');
