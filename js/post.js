@@ -1,6 +1,6 @@
 // Обработка кадра: затенение в щелях, лучи солнца, свечение, цвет и сглаживание
 import * as T from '../lib/three.min.js';
-const ZL = `float zlin(float d){ return 4500./(9000.25-(d*2.-1.)*8999.75); }`;
+const ZL = `float zlin(float d){ return 20000./(40000.25-(d*2.-1.)*39999.75); }`;
 const AO = `out vec4 o; uniform sampler2D tDepth; uniform vec4 uRes; uniform vec2 uProj; ${ZL}
 vec3 P(vec2 u){ float z=zlin(textureLod(tDepth,u,0.).r); return vec3((u*2.-1.)/uProj*z,-z); }
 void main(){ vec3 p=P(vUv); if(-p.z>900.){ o=vec4(1.); return; } vec2 e=uRes.zw; vec3 a=P(vUv+vec2(e.x,0.))-p,b=p-P(vUv-vec2(e.x,0.)),c=P(vUv+vec2(0.,e.y))-p,d=p-P(vUv-vec2(0.,e.y)); vec3 n=cross(abs(a.z)<abs(b.z)?a:b,abs(c.z)<abs(d.z)?c:d); float nl=length(n); n=nl>1e-9?n/nl:vec3(0.,0.,1.);

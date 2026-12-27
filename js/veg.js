@@ -55,3 +55,12 @@ export function grass(count, blades) {
   const g = new T.InstancedBufferGeometry(), a = new Float32Array(count * 4); for (let i = 0; i < a.length; i++) a[i] = R(); g.setAttribute('position', new T.BufferAttribute(new Float32Array(P), 3)); g.setAttribute('aF', new T.BufferAttribute(new Float32Array(F), 1)); g.setAttribute('aG', new T.InstancedBufferAttribute(a, 4)); g.instanceCount = count; return g;
 }
 export function points(count, pos) { sd = 3; const g = new T.InstancedBufferGeometry(), a = new Float32Array(count * 4); for (let i = 0; i < a.length; i++) a[i] = R(); g.setAttribute('position', new T.BufferAttribute(new Float32Array(pos), 3)); g.setAttribute('aG', new T.InstancedBufferAttribute(a, 4)); g.instanceCount = count; return g; }
+
+// Силуэты для дальних склонов: по десятку треугольников
+export function distant(kind) {
+  sd = 11; const b = builder();
+  if (kind === 'fir') { for (const [y, r, h] of [[0.7, 1.9, 4.2], [3.4, 1.25, 4.6]]) for (let i = 0; i < 5; i++) { const a = i * 1.2566, c = a + 1.2566, n = (x) => [Math.cos(x) * 0.8, 0.6, Math.sin(x) * 0.8]; b.v([Math.cos(a) * r, y, Math.sin(a) * r], n(a), [0.066, 0.120, 0.040], [0.5, i, 4]); b.v([0, y + h, 0], [0, 1, 0], [0.045, 0.085, 0.030], [0, i + 0.5, 4]); b.v([Math.cos(c) * r, y, Math.sin(c) * r], n(c), [0.066, 0.120, 0.040], [0.5, i + 1, 4]); } }
+  else if (kind === 'palm') { for (let i = 0; i < 6; i++) { const a = i * 1.047, x = Math.cos(a), z = Math.sin(a), f = (r, y, w) => [[1.5 + x * r - z * w, y, z * r + x * w], [x * 0.3, 0.9, z * 0.3], [0.075, 0.150, 0.026], [0, 0.5, 2]]; b.quad(f(0, 6.3, 0.25), f(0, 6.3, -0.25), f(2.5, 5.2, -0.4), f(2.5, 5.2, 0.4)); } b.quad([[-0.15, 0, 0], [0, 0, 1], [0.3, 0.24, 0.16], [0, 0, 0]], [[0.15, 0, 0], [0, 0, 1], [0.3, 0.24, 0.16], [0, 0, 0]], [[1.6, 6.3, 0], [0, 0, 1], [0.3, 0.24, 0.16], [0, 0, 0]], [[1.4, 6.3, 0], [0, 0, 1], [0.3, 0.24, 0.16], [0, 0, 0]]); }
+  else { cards(b, 9, [0, 4.5, 0], [1.5, 1.2, 1.5], 3.0, 1.9); b.quad([[-0.2, 0, 0], [0, 0, 1], [0.2, 0.16, 0.12], [0, 0, 0]], [[0.2, 0, 0], [0, 0, 1], [0.2, 0.16, 0.12], [0, 0, 0]], [[0.15, 4, 0], [0, 0, 1], [0.2, 0.16, 0.12], [0, 0, 0]], [[-0.15, 4, 0], [0, 0, 1], [0.2, 0.16, 0.12], [0, 0, 0]]); }
+  return b.done();
+}

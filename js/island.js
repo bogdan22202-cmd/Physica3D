@@ -1,6 +1,6 @@
 // Генерация острова на процессоре: рельеф, русла рек, слой почвы, деревья.
-export const WORLD = 768;       // размер мира, м
-export const SEA_DEPTH = 16;    // глубина моря у края, м
+export const WORLD = 1792;      // размер мира, м
+export const SEA_DEPTH = 46;    // глубина моря у края, м
 
 export function rng(seed) {
   let a = seed >>> 0;
@@ -93,42 +93,58 @@ function floodParents(h, n) {
   return par;
 }
 
+const F32 = new Float32Array(1), U32 = new Uint32Array(F32.buffer);
+const toHalf = (v) => { F32[0] = v; const x = U32[0], s = (x >> 16) & 0x8000, e = ((x >> 23) & 255) - 112; return e <= 0 ? s : e > 30 ? s | 0x7bff : s | (e << 10) | ((x >> 13) & 1023); };
+// Время хода волны до ближайшего берега и направление от берега: по ним прибой идёт к суше со всех сторон
+function shoreField(h, M, noise) {
+  const n = 256, cell = WORLD / n, T = new Float32Array(n * n).fill(1e9), D = new Float32Array(n * n), heap = [];
+  const push = (c) => { let i = heap.length; heap.push(c); while (i) { const p = (i - 1) >> 1; if (T[heap[p]] <= T[c]) break; heap[i] = heap[p]; i = p; } heap[i] = c; };
+  const pop = () => { const top = heap[0], c = heap.pop(), m = heap.length; if (!m) return top; let i = 0; for (;;) { let k = 2 * i + 1; if (k >= m) break; if (k + 1 < m && T[heap[k + 1]] < T[heap[k]]) k++; if (T[heap[k]] >= T[c]) break; heap[i] = heap[k]; i = k; } heap[i] = c; return top; };
+  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) { const c = j * n + i; D[c] = -sampleGrid(h, M, (i + 0.5) * M / n - 0.5, (j + 0.5) * M / n - 0.5); if (D[c] < 0.5) { T[c] = 0; push(c); } }
+  while (heap.length) { const c = pop(), x = c % n, y = (c / n) | 0, t = T[c]; for (let j = -2; j <= 2; j++) for (let i = -2; i <= 2; i++) { const X = x + i, Y = y + j; if ((!i && !j) || X < 0 || Y < 0 || X >= n || Y >= n || (Math.abs(i) !== 1 && Math.abs(j) !== 1 && Math.abs(i) + Math.abs(j) !== 1)) continue; const k = Y * n + X, v = Math.sqrt(9.81 * Math.min(16, Math.max(0.6, (D[c] + D[k]) / 2))), s = t + Math.hypot(i, j) * cell / v; if (s < T[k] - 1e-4) { T[k] = s; push(k); } } }
+  for (let q = 0; q < 6; q++) { const S = T.slice(); for (let j = 1; j < n - 1; j++) for (let i = 1; i < n - 1; i++) { const c = j * n + i; if (D[c] > 1.5) T[c] = S[c] * 0.4 + (S[c - 1] + S[c + 1] + S[c - n] + S[c + n]) * 0.15; } }
+  const out = new Uint16Array(n * n * 4); for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) { const c = j * n + i, a = T[j * n + Math.min(n - 1, i + 1)] - T[j * n + Math.max(0, i - 1)], b = T[Math.min(n - 1, j + 1) * n + i] - T[Math.max(0, j - 1) * n + i], l = Math.hypot(a, b) + 1e-3;
+    const amp = (0.55 + 0.45 * smooth(-0.4, 0.5, noise(i * 0.045, j * 0.045))) * (1 - smooth(16, 32, T[c])); out[c * 4] = toHalf(T[c]); out[c * 4 + 1] = toHalf(a / l); out[c * 4 + 2] = toHalf(b / l); out[c * 4 + 3] = toHalf(amp); }
+  return { n, data: out };
+}
+
 export function generateIsland(N, seed) {
   const rand = rng(seed), { fbm, ridge, n: noise } = makeNoise(rand);
-  const M = 256, cell = WORLD / M, h = new Float32Array(M * M);
-  const ma = rand() * 6.28, mx = Math.cos(ma) * 55, mz = Math.sin(ma) * 55;
+  const M = 448, cell = WORLD / M, h = new Float32Array(M * M), H = WORLD / 2;
+  // главный массив, два соседних хребта и россыпь островков
+  const ma = rand() * 6.28, C = [[Math.cos(ma) * 110, Math.sin(ma) * 110, 190, 1], [Math.cos(ma + 2.3) * 270, Math.sin(ma + 2.3) * 270, 120, 0.62], [Math.cos(ma + 4.2) * 290, Math.sin(ma + 4.2) * 290, 105, 0.5]];
+  const isles = Array.from({ length: 7 }, () => { const q = rand() * 6.283, d = 560 + rand() * 150; return [Math.cos(q) * d, Math.sin(q) * d, 26 + rand() * 44]; });
   for (let j = 0; j < M; j++) for (let i = 0; i < M; i++) {
-    const x = (i + 0.5) * cell - WORLD / 2, z = (j + 0.5) * cell - WORLD / 2;
-    const wx = x + 60 * fbm(x * 0.006 + 3, z * 0.006, 3), wz = z + 60 * fbm(x * 0.006, z * 0.006 + 8, 3);
-    const e = 1 - (Math.hypot(wx, wz * 1.08) / 285) * (1 + 0.42 * fbm(wx * 0.0085 + 40, wz * 0.0085, 4));
+    const x = (i + 0.5) * cell - H, z = (j + 0.5) * cell - H;
+    const wx = x + 120 * fbm(x * 0.0026 + 3, z * 0.0026, 4), wz = z + 120 * fbm(x * 0.0026, z * 0.0026 + 8, 4);
+    const e = 1 - (Math.hypot(wx, wz * 1.08) / 545) * (1 + 0.62 * fbm(wx * 0.0036 + 40, wz * 0.0036, 5));
     let y;
-    if (e < 0) y = -SEA_DEPTH * smooth(0, 0.42, -e) - 6 * Math.min(-e, 0.1);
+    if (e < 0) y = -SEA_DEPTH * smooth(0, 0.62, -e) - 9 * Math.min(-e, 0.08) / 0.08 * 0.35;
     else {
-      const hill = 0.5 + fbm(wx * 0.011, wz * 0.011, 5);
-      const mt = Math.exp(-(((wx - mx) ** 2 + (wz - mz) ** 2) / (2 * 105 * 105)));
-      y = 16 * e + 16 * smooth(0.08, 0.5, e) * hill + smooth(0.1, 0.55, e) * mt * (18 + 62 * ridge(wx * 0.0062 + 9, wz * 0.0062, 5));
+      const hill = 0.5 + fbm(wx * 0.0062, wz * 0.0062, 6); let mt = 0; for (const c of C) mt = Math.max(mt, c[3] * Math.exp(-(((wx - c[0]) ** 2 + (wz - c[1]) ** 2) / (2 * c[2] * c[2]))));
+      y = 24 * e * smooth(0, 0.12, e) + 9 * e + 24 * smooth(0.05, 0.4, e) * hill + smooth(0.06, 0.42, e) * mt * (28 + 128 * ridge(wx * 0.0036 + 9, wz * 0.0036, 6));
     }
-    const edge = Math.max(Math.abs(x), Math.abs(z)) / (WORLD / 2);
-    const k = smooth(0.8, 0.9, edge);
+    for (const q of isles) { const r = Math.hypot(wx - q[0], wz - q[1]) / q[2]; if (r < 2.6) { const p = (1 - r * (0.9 + 0.5 * fbm(x * 0.02, z * 0.02 + 30, 3))) * q[2] * 0.42; const v = p > 0 ? p * (0.5 + 0.9 * ridge(x * 0.012, z * 0.012 + 4, 4)) : p * 0.8; y = Math.max(y, v); } }
+    const edge = Math.max(Math.abs(x), Math.abs(z)) / H, k = smooth(0.84, 0.95, edge);
     h[j * M + i] = y * (1 - k) - SEA_DEPTH * k;
   }
-  droplets(h, M, 60000, rand);
+  droplets(h, M, 130000, rand);
 
   // Реки: истоки в горах, путь до моря
   const par = floodParents(h, M), rivers = [];
   const cand = [];
-  for (let t = 0; t < 6000; t++) {
-    const c = (rand() * M * M) | 0; if (h[c] < 26 || h[c] > 62) continue;
+  for (let t = 0; t < 14000; t++) {
+    const c = (rand() * M * M) | 0; if (h[c] < 24 || h[c] > 120) continue;
     let k = c, len = 0; while (par[k] >= 0 && h[k] > -1) { k = par[k]; len++; }
     cand.push({ c, len, end: k });
   }
   cand.sort((a, b) => b.len - a.len);
   for (const { c, end } of cand) {
-    if (rivers.length >= 5) break;
+    if (rivers.length >= 9) break;
     const x = c % M, y = (c / M) | 0, ex = end % M, ey = (end / M) | 0;
-    if (rivers.some((r) => Math.hypot(r.x - x, r.y - y) < 26 || Math.hypot(r.ex - ex, r.ey - ey) < 24)) continue;
+    if (rivers.some((r) => Math.hypot(r.x - x, r.y - y) < 34 || Math.hypot(r.ex - ex, r.ey - ey) < 30)) continue;
     let k = c, pts = [];
-    while (k >= 0 && pts.length < 900) { pts.push([(k % M) + 0.5, ((k / M) | 0) + 0.5, h[k]]); if (h[k] < -2.5) break; k = par[k]; }
+    while (k >= 0 && pts.length < 1400) { pts.push([(k % M) + 0.5, ((k / M) | 0) + 0.5, h[k]]); if (h[k] < -2.5) break; k = par[k]; }
     if (pts.length < 30) continue;
     // плавные изгибы
     for (let s = 0; s < 10; s++) for (let i = 1; i < pts.length - 1; i++) for (const a of [0, 1]) pts[i][a] = pts[i][a] * 0.5 + (pts[i - 1][a] + pts[i + 1][a]) * 0.25;
@@ -149,7 +165,7 @@ export function generateIsland(N, seed) {
     const T = r.pts.length;
     for (let q = 0; q < T - 1; q++) {
       const [ax, az, ab] = r.pts[q], [bx, bz, bb] = r.pts[q + 1];
-      const w = 2.6 + 3.2 * (q / T), dep = 1.3, R = 24;
+      const w = 3.4 + 5.2 * (q / T), dep = 1.5, R = 28;
       const i0 = Math.max(0, ((Math.min(ax, bx) - R + WORLD / 2) / l) | 0), i1 = Math.min(N - 1, ((Math.max(ax, bx) + R + WORLD / 2) / l) | 0);
       const j0 = Math.max(0, ((Math.min(az, bz) - R + WORLD / 2) / l) | 0), j1 = Math.min(N - 1, ((Math.max(az, bz) + R + WORLD / 2) / l) | 0);
       const vx = bx - ax, vz = bz - az, vv = vx * vx + vz * vz + 1e-6;
@@ -180,27 +196,29 @@ export function generateIsland(N, seed) {
 
   // Деревья
   const trees = [];
-  for (let t = 0; t < 26000 && trees.length < 3200; t++) {
-    const x = (rand() - 0.5) * WORLD * 0.86, z = (rand() - 0.5) * WORLD * 0.86;
+  for (let t = 0; t < 110000 && trees.length < 9000; t++) {
+    const x = (rand() - 0.5) * WORLD * 0.84, z = (rand() - 0.5) * WORLD * 0.84;
     const i = ((x / WORLD + 0.5) * N) | 0, j = ((z / WORLD + 0.5) * N) | 0, k = j * N + i, b = B[k];
     if (b < 1.9 || chan[k] < 1.7 || data[k * 4 + 3] < 2.5) continue;
     const palm = b < 5.5 + noise(x * 0.03, z * 0.03) * 2;
-    const dens = palm ? 0.22 : smooth(-0.05, 0.35, fbm(x * 0.016 + 70, z * 0.016, 3)) * 1.1 + 0.015;
+    const dens = palm ? 0.22 : smooth(-0.05, 0.35, fbm(x * 0.009 + 70, z * 0.009, 4)) * 1.1 + 0.015;
     if (rand() > dens) continue;
-    trees.push({ x, z, b, palm, s: 0.7 + rand() * 0.65, r: rand() * 6.283 });
+    if (b > 118) continue; trees.push({ x, z, b, palm, s: 0.7 + rand() * 0.65, r: rand() * 6.283 });
   }
   // Виды деревьев, кусты и валуны берут свой генератор, чтобы старые сохранения не съехали
   const rb = rng(seed ^ 0x51ab), slopeAt = (k) => Math.hypot(B[k + 1] - B[k - 1], B[k + N] - B[k - N]) / (2 * l), at = (x, z) => ((z / WORLD + 0.5) * N | 0) * N + ((x / WORLD + 0.5) * N | 0);
   for (const t of trees) t.kind = t.palm ? 'palm' : rb() < 0.10 + 0.75 * smooth(34, 7, t.b + noise(t.x * 0.02, t.z * 0.02) * 16) ? 'leaf' : 'fir';
   const bushes = [], rocks = [];
-  for (let t = 0; t < 9000 && bushes.length < 1500; t++) { const x = (rb() - 0.5) * WORLD * 0.84, z = (rb() - 0.5) * WORLD * 0.84, k = at(x, z); if (B[k] < 2.8 || chan[k] < 1.5 || data[k * 4 + 3] < 1.5 || rb() > 0.12 + smooth(-0.1, 0.3, fbm(x * 0.02 + 11, z * 0.02, 3))) continue; bushes.push({ x, z, b: B[k], s: 0.6 + rb() * 0.9, r: rb() * 6.283 }); }
-  for (let t = 0; t < 30000 && rocks.length < 620; t++) { const x = (rb() - 0.5) * WORLD * 0.84, z = (rb() - 0.5) * WORLD * 0.84, k = at(x, z), b = B[k]; if (b < -4) continue; const sl = slopeAt(k), river = chan[k] > 0.75 && chan[k] < 1.9, shore = b < 1.6; if (rb() > (river ? 0.5 : shore ? 0.05 : 0.012 + 0.22 * smooth(0.45, 0.8, sl))) continue; const s = (river ? 0.25 : 0.35) + Math.pow(rb(), 3.2) * (river ? 1.1 : 2.6); rocks.push({ x, z, s, r: rb() * 6.283, sx: 0.8 + rb() * 0.6, sy: 0.55 + rb() * 0.45, sz: 0.8 + rb() * 0.5 }); }
-  const springs = rivers.map((r) => { const p = r.pts[3]; return { x: p[0], z: p[1], r: 4.5, q: 10, own: false }; });
+  for (let t = 0; t < 40000 && bushes.length < 5000; t++) { const x = (rb() - 0.5) * WORLD * 0.84, z = (rb() - 0.5) * WORLD * 0.84, k = at(x, z); if (B[k] < 2.8 || chan[k] < 1.5 || data[k * 4 + 3] < 1.5 || rb() > 0.12 + smooth(-0.1, 0.3, fbm(x * 0.02 + 11, z * 0.02, 3))) continue; bushes.push({ x, z, b: B[k], s: 0.6 + rb() * 0.9, r: rb() * 6.283 }); }
+  for (let t = 0; t < 110000 && rocks.length < 2300; t++) { const x = (rb() - 0.5) * WORLD * 0.84, z = (rb() - 0.5) * WORLD * 0.84, k = at(x, z), b = B[k]; if (b < -4) continue; const sl = slopeAt(k), river = chan[k] > 0.75 && chan[k] < 1.9, shore = b < 1.6; if (rb() > (river ? 0.5 : shore ? 0.05 : 0.012 + 0.22 * smooth(0.45, 0.8, sl))) continue; const s = (river ? 0.25 : 0.35) + Math.pow(rb(), 3.2) * (river ? 1.2 : 3.4); rocks.push({ x, z, s, r: rb() * 6.283, sx: 0.8 + rb() * 0.6, sy: 0.55 + rb() * 0.45, sz: 0.8 + rb() * 0.5 }); }
+  const springs = rivers.map((r) => { const p = r.pts[3]; return { x: p[0], z: p[1], r: 5.5, q: 17, own: false }; });
   // Точка старта пешком: берег, самая пологая суша рядом с устьем
   let start = { x: 0, z: 0 };
   if (rivers[0]) { const p = rivers[0].pts[Math.floor(rivers[0].pts.length * 0.78)]; let best = 1e9;
     for (let j = 1; j < N - 1; j++) for (let i = 1; i < N - 1; i++) { const k = j * N + i; if (B[k] < 3 || B[k] > 12 || chan[k] < 2.2) continue;
       const x = (i + 0.5) * l - WORLD / 2, z = (j + 0.5) * l - WORLD / 2, sl = Math.abs(B[k + 1] - B[k - 1]) + Math.abs(B[k + N] - B[k - N]);
       const s = Math.hypot(x - p[0], z - p[1]) + sl * 25; if (s < best) { best = s; start = { x, z, tx: p[0], tz: p[1] }; } } }
-  return { data, veg, trees, bushes, rocks, springs, start, rivers };
+  const shore = shoreField(h, M, noise);
+  const open = (l) => l.filter((t) => Math.hypot(t.x - start.x, t.z - start.z) > 9); // у места старта ничего не загораживает вид
+  return { shore, data, veg, trees: open(trees), bushes: open(bushes), rocks, springs, start, rivers };
 }

@@ -7,13 +7,15 @@ import { Sky, CLOUD } from './sky.js';
 import { Post } from './post.js';
 import * as X from './shaders.js';
 import * as G from './veg.js';
+import { Ocean } from './ocean.js';
 
 export const SUN = new T.Vector3(-0.52, 0.5, 0.42).normalize();
-// Уровни графики: 0 простая, 1 красивая (телефон), 2 максимальная (ПК)
-export const TIERS = [
-  { mat: 512, sky: [512, 192, 20, 20], shadow: 1024, taps: 4, every: 3, msaa: 0, ao: false, bloom: true, rays: false, fxaa: false, ssr: 0, near: 45, grass: [2600, 5, 0, 0], n3: 32 },
-  { mat: 512, sky: [1024, 320, 32, 28], shadow: 1536, taps: 6, every: 2, msaa: 0, ao: false, bloom: true, rays: true, fxaa: true, ssr: 12, near: 60, grass: [5000, 6, 3000, 5], n3: 48 },
-  { mat: 1024, sky: [2048, 640, 40, 44], shadow: 2560, taps: 10, every: 1, msaa: 4, ao: true, bloom: true, rays: true, fxaa: true, ssr: 26, near: 120, grass: [22000, 8, 16000, 6], n3: 64 },
+// Уровни графики: 0 простая, 1 красивая (телефон), 2 высокая (ПК), 3 максимальная
+const T0 = { mat: 512, sky: [512, 192, 24, 18], shadow: 1024, taps: 4, every: 6, msaa: 0, ao: false, bloom: true, rays: false, fxaa: false, ssr: 0, near: 32, mid: 110, grass: [1600, 5, 0, 0], n3: 32, fft: 64, PL: 32, P: 16, K: 2.05, fine: 1, fin: 130, dpr: 1 };
+export const TIERS = [T0,
+  { ...T0, sky: [768, 256, 36, 24], shadow: 1280, taps: 5, every: 4, rays: true, fxaa: true, ssr: 9, near: 42, mid: 160, grass: [3000, 6, 1800, 5], n3: 48, fft: 128, fine: 2, dpr: 1.35 },
+  { ...T0, mat: 1024, sky: [1280, 400, 60, 30], shadow: 2048, taps: 7, every: 3, rays: true, fxaa: true, ssr: 14, near: 70, mid: 240, grass: [8000, 7, 6000, 5], n3: 64, fft: 128, P: 32, K: 2.05, fine: 4, fin: 230, dpr: 1.25 },
+  { ...T0, mat: 1024, sky: [2048, 640, 60, 44], shadow: 2560, taps: 10, every: 1, msaa: 4, ao: true, rays: true, fxaa: true, ssr: 26, near: 120, mid: 380, grass: [20000, 8, 15000, 6], n3: 64, fft: 256, PL: 48, P: 32, K: 2.6, fine: 4, fin: 300, dpr: 1.75 },
 ];
 
 // Бесшовные текстуры шума и ряби, считаются один раз
@@ -41,32 +43,32 @@ function noiseTextures() {
 const KINDS = ['fir', 'palm', 'leaf', 'bush'];
 export class View {
   constructor(renderer, tier) {
-    this.r = renderer; this.q = { ...TIERS[tier] }; this.tier = tier; this.scene = new T.Scene(); this.wet = new T.Scene(); this.shade = new T.Scene(); this.cam = new T.PerspectiveCamera(58, 1, 0.25, 9000); this.cam.rotation.order = 'YXZ';
+    this.r = renderer; this.q = { ...TIERS[tier] }; this.tier = tier; this.scene = new T.Scene(); this.wet = new T.Scene(); this.shade = new T.Scene(); this.cam = new T.PerspectiveCamera(58, 1, 0.25, 40000); this.cam.rotation.order = 'YXZ';
     this.P = new Passes(renderer); const q = this.q, [nz, wv] = noiseTextures(), v = (value) => ({ value });
-    this.mats = buildMaterials(this.P, q.mat);
-    this.u = { uCam: v(new T.Vector3()), uSun: v(SUN), uSunC: v(new T.Vector3()), uAmbT: v(new T.Vector3()), uAmbB: v(new T.Vector3()), uClock: v(0), uRainy: v(0), uSkyMix: v(0), tSkyA: v(null), tSkyB: v(null), tNoise: v(nz), tWaves: v(wv), tMat: v(this.mats.texture), tH: v(null), s0: v(null), s1: v(null), s2: v(null), tLight: v(null), tL0: v(null), tTrees: v(null), tP1: v(null), tScene: v(null), tDepth: v(null), tShadow: v(null), uShM: v(new T.Matrix4()), uShP: v(new T.Vector4(0, 0, q.taps, 0)), uRes: v(new T.Vector4()), uSSR: v(q.ssr), uTier: v(tier), uMS: v(q.msaa), uR: v(6), uTool: v(0), N: v(1), L: v(1), uTime: v(0), uTsu: v(null) };
+    this.mats = buildMaterials(this.P, q.mat); this.ocean = new Ocean(renderer, q.fft); this.waves = 1.7;
+    this.u = { uCam: v(new T.Vector3()), uSun: v(SUN), uSunC: v(new T.Vector3()), uAmbT: v(new T.Vector3()), uAmbB: v(new T.Vector3()), uClock: v(0), uRainy: v(0), uSkyMix: v(0), tSkyA: v(null), tSkyB: v(null), tNoise: v(nz), tWaves: v(wv), tMat: v(this.mats.texture), tH: v(null), tHa: v(null), s0: v(null), s0a: v(null), s1: v(null), s2: v(null), tLight: v(null), tL0: v(null), tTrees: v(null), tP1: v(null), tScene: v(null), tDepth: v(null), tShadow: v(null), tDisp: v(this.ocean.d.texture), tSlope: v(null), uMix: v(1), uK: v(q.K), uFn: v(q.fft), uFin: v(q.fin), uFw: v(new T.Vector2()), uShM: v(new T.Matrix4()), uShP: v(new T.Vector4(0, 0, q.taps, 0)), uRes: v(new T.Vector4()), uSSR: v(q.ssr), uTier: v(tier), uMS: v(q.msaa), uR: v(6), uTool: v(0), N: v(1), L: v(1) };
     const mat = (vs, fs, o = {}) => new T.RawShaderMaterial({ glslVersion: T.GLSL3, vertexShader: vs, fragmentShader: fs, uniforms: this.u, ...o }), DS = { side: T.DoubleSide };
     this.sky = new Sky(this.P, this.u, buildNoise3D(q.n3), ...q.sky); this.post = new Post(this.P, q);
-    this.lit = new T.WebGLRenderTarget(384, 384, { depthBuffer: false, minFilter: T.LinearFilter, magFilter: T.LinearFilter }); this.mLit = this.P.mat(X.LIT_F(CLOUD), this.u); this.u.tLight.value = this.lit.texture;
+    this.lit = new T.WebGLRenderTarget(512, 512, { depthBuffer: false, minFilter: T.LinearFilter, magFilter: T.LinearFilter }); this.mLit = this.P.mat(X.LIT_F(CLOUD), this.u); this.u.tLight.value = this.lit.texture;
     // карта теней от растений: подстраивает охват под удаление камеры
     const S = q.shadow, d = new T.DepthTexture(S, S, T.UnsignedIntType); d.compareFunction = T.LessEqualCompare; d.minFilter = d.magFilter = T.LinearFilter; this.sh = new T.WebGLRenderTarget(S, S, { depthTexture: d, minFilter: T.NearestFilter, magFilter: T.NearestFilter }); this.u.tShadow.value = d;
-    this.mLand = mat(X.GRID_V(false), X.LAND_F); this.mWater = mat(X.GRID_V(true), X.waterF(false), DS); this.mFar = mat(X.FAR_V, X.waterF(true), DS);
+    this.mLand = mat(X.GRID_V(false), X.LAND_F); this.mWater = mat(X.GRID_V(true), X.WATER_F, DS);
     this.mTree = mat(X.TREE_V(false), X.TREE_F, { ...DS, alphaToCoverage: q.msaa > 0 }); this.mTreeS = mat(X.TREE_V(true), X.TREE_S, DS); this.mRock = mat(X.ROCK_V(false), X.ROCK_F); this.mRockS = mat(X.ROCK_V(true), X.EMPTY_F);
     this.mSky = mat(X.SKY_V, X.SKY_F, { ...DS, depthWrite: false });
     const sg = new T.BufferGeometry(), sp = [], qd = (a, b, c, e) => sp.push(...a, ...b, ...c, ...a, ...c, ...e);
     qd([-1, -1, -1], [1, -1, -1], [1, 1, -1], [-1, 1, -1]); qd([1, -1, 1], [-1, -1, 1], [-1, 1, 1], [1, 1, 1]); qd([1, -1, -1], [1, -1, 1], [1, 1, 1], [1, 1, -1]); qd([-1, -1, 1], [-1, -1, -1], [-1, 1, -1], [-1, 1, 1]); qd([-1, 1, -1], [1, 1, -1], [1, 1, 1], [-1, 1, 1]); qd([-1, -1, 1], [1, -1, 1], [1, -1, -1], [-1, -1, -1]);
     sg.setAttribute('position', new T.BufferAttribute(new Float32Array(sp), 3)); this.add(this.scene, new T.Mesh(sg, this.mSky), 5);
-    // океан до горизонта: квадратные кольца вокруг мира
-    const E = 160, rings = [0]; while (rings[rings.length - 1] < 7000) rings.push(rings[rings.length - 1] * 1.16 + 5);
-    const fp = [], fi = []; for (const r of rings) for (let s = 0; s < 4; s++) for (let i = 0; i < E; i++) { const h = WORLD / 2 - 2 + r, t = (i / E) * 2 - 1, c = [[t, -1], [1, t], [-t, 1], [-1, -t]][s]; fp.push(c[0] * h, r ? 0 : -0.04, c[1] * h); }
-    const R = E * 4; for (let r = 0; r < rings.length - 1; r++) for (let i = 0; i < R; i++) { const a = r * R + i, b = r * R + ((i + 1) % R); fi.push(a, b, a + R, b, b + R, a + R); }
-    const fg = new T.BufferGeometry(); fg.setAttribute('position', new T.BufferAttribute(new Float32Array(fp), 3)); fg.setIndex(new T.BufferAttribute(new Uint32Array(fi), 1)); this.add(this.wet, new T.Mesh(fg, this.mFar), 1);
+    // земля и вода: одна плитка, которую рисуем много раз в нужном размере
+    const grid = (m, sc, o, P) => { const pos = [], idx = []; for (let j = 0; j <= P; j++) for (let i = 0; i <= P; i++) pos.push(i, 0, j);
+    for (let j = 0; j < P; j++) for (let i = 0; i < P; i++) { const a = j * (P + 1) + i, b = a + 1, c = a + P + 1, d = c + 1; ((i + j) & 1) ? idx.push(a, c, b, b, c, d) : idx.push(a, c, d, a, d, b); }
+      const g = new T.InstancedBufferGeometry(); g.setAttribute('position', new T.BufferAttribute(new Float32Array(pos), 3)); g.setIndex(new T.BufferAttribute(new Uint16Array(idx), 1)); const a = new T.InstancedBufferAttribute(new Float32Array(1600 * 4), 4); a.setUsage(T.DynamicDrawUsage); g.setAttribute('aN', a); this.add(sc, new T.Mesh(g, m), o); return { g, a }; };
+    this.gLand = grid(this.mLand, this.scene, 4, q.PL); this.gWater = grid(this.mWater, this.wet, 2, q.P);
     // трава: густая рядом, реже вдали
     this.grass = []; const gr = (n, b, S_, inner, grow, wide) => { if (!n) return; const m = mat(X.GRASS_V, X.GRASS_F, DS); m.uniforms = { ...this.u, uS: v(S_), uGr: v(new T.Vector4(inner, grow, wide, 0)) }; this.grass.push(this.add(this.scene, new T.Mesh(G.grass(n, b), m), 3)); };
-    if (tier === 2) { gr(q.grass[0], q.grass[1], 34, 0.01, 1, 1); gr(q.grass[2], q.grass[3], 110, 13, 1.25, 2.3); } else { gr(q.grass[0], q.grass[1], 24, 0.01, 1, 1.05); gr(q.grass[2], q.grass[3], 62, 9, 1.2, 2.4); }
+    if (tier > 1) { gr(q.grass[0], q.grass[1], 26, 0.01, 1, 1); gr(q.grass[2], q.grass[3], 84, 10, 1.25, 2.3); } else { gr(q.grass[0], q.grass[1], 20, 0.01, 1, 1.05); gr(q.grass[2], q.grass[3], 52, 8, 1.2, 2.4); }
     const bl = { transparent: true, depthWrite: false, blending: T.CustomBlending, blendSrc: T.OneFactor, blendDst: T.OneMinusSrcAlphaFactor, blendEquation: T.AddEquation, ...DS };
     this.rain = this.add(this.wet, new T.Mesh(G.points(tier ? 3200 : 1200, [-1, 0, 0, 1, 0, 0, 1, 1, 0, -1, 0, 0, 1, 1, 0, -1, 1, 0]), mat(X.RAIN_V, X.RAIN_F, bl)), 5);
-    this.add(this.scene, new T.Mesh(G.points(11, [0, 0, 0.32, -0.62, 0, 0.12, 0, 0, -0.14, 0, 0, 0.32, 0, 0, -0.14, 0.62, 0, 0.12, -0.62, 0, 0.12, -1.35, 0, -0.16, -0.5, 0, -0.10, 0.62, 0, 0.12, 0.5, 0, -0.10, 1.35, 0, -0.16, 0, 0.05, 0.5, 0.09, 0, -0.1, -0.09, 0, -0.1, 0, 0, -0.1, 0.12, 0, -0.45, -0.12, 0, -0.45]), mat(X.GULL_V, X.GULL_F, DS)), 4);
+    this.add(this.scene, new T.Mesh(G.points(16, [0, 0, 0.32, -0.62, 0, 0.12, 0, 0, -0.14, 0, 0, 0.32, 0, 0, -0.14, 0.62, 0, 0.12, -0.62, 0, 0.12, -1.35, 0, -0.16, -0.5, 0, -0.10, 0.62, 0, 0.12, 0.5, 0, -0.10, 1.35, 0, -0.16, 0, 0.05, 0.5, 0.09, 0, -0.1, -0.09, 0, -0.1, 0, 0, -0.1, 0.12, 0, -0.45, -0.12, 0, -0.45]), mat(X.GULL_V, X.GULL_F, DS)), 4);
     this.frustum = new T.Frustum(); this.pm = new T.Matrix4(); this.box = new T.Box3(); this.island = []; this.n = 0; this.warm = new T.Vector3(1, 1, 1); this.sunS = new T.Vector4(); this.tmp = new T.Vector3(); this.exp = 1; this.setHour(9.5);
   }
   setHour(h) { // солнце встаёт в 5:30 и садится в 20:00
@@ -74,50 +76,61 @@ export class View {
   add(sc, m, order) { m.frustumCulled = false; m.renderOrder = order; sc.add(m); return m; }
   setIsland(sim, isl) {
     this.island.forEach(([s, m]) => { s.remove(m); m.geometry.dispose(); }); this.island = []; this.u.tTrees.value?.dispose(); const put = (s, g, m, o) => { const x = this.add(s, new T.Mesh(g, m), o); this.island.push([s, x]); return x; };
-    const N = sim.N, P = 64, pos = [], idx = []; for (let j = 0; j <= P; j++) for (let i = 0; i <= P; i++) pos.push(i, 0, j);
-    for (let j = 0; j < P; j++) for (let i = 0; i < P; i++) { const a = j * (P + 1) + i, b = a + 1, c = a + P + 1, d = c + 1; ((i + j) & 1) ? idx.push(a, c, b, b, c, d) : idx.push(a, c, d, a, d, b); }
-    const g = this.gLand = new T.InstancedBufferGeometry(); g.setAttribute('position', new T.BufferAttribute(new Float32Array(pos), 3)); g.setIndex(new T.BufferAttribute(new Uint16Array(idx), 1)); this.off = new T.InstancedBufferAttribute(new Float32Array(((N / P) ** 2) * 2), 2); g.setAttribute('aOff', this.off); this.P_ = P;
-    put(this.scene, g, this.mLand, 2); put(this.wet, g, this.mWater, 2);
-    // у каждого вида три сетки: ближняя, дальняя и для теней
+    const N = sim.N; // пирамида высот: что отсечь по глубине и по обзору
+    let w = N / 16, lo = new Float32Array(w * w).fill(1e9), hi = new Float32Array(w * w).fill(-1e9); for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) { const c = (j >> 4) * w + (i >> 4), b = isl.data[(j * N + i) * 4]; if (b < lo[c]) lo[c] = b; if (b > hi[c]) hi[c] = b; }
+    this.pyr = { w, lo, hi };
     const hAt = (t) => isl.data[(Math.floor((t.z / WORLD + 0.5) * N) * N + Math.floor((t.x / WORLD + 0.5) * N)) * 4], geo = { fir: G.conifer, palm: G.palm, leaf: G.broadleaf, bush: G.bush }; this.kinds = [];
-    for (const k of KINDS) { const L = (k === 'bush' ? isl.bushes : isl.trees.filter((t) => t.kind === k)).map((t) => ({ ...t, h: hAt(t) })), mk = (hi, mt, sc) => { const x = geo[k](hi), a = new T.InstancedBufferAttribute(new Float32Array(L.length * 4), 4), b = new T.InstancedBufferAttribute(new Float32Array(L.length), 1); a.setUsage(T.DynamicDrawUsage); b.setUsage(T.DynamicDrawUsage); x.setAttribute('aT', a); x.setAttribute('aB', b); x.instanceCount = 0; const m = put(sc, x, mt, 1); return { m, x, a, b, n: 0 }; };
-      this.kinds.push({ k, L, near: mk(true, this.mTree, this.scene), far: k === 'bush' ? null : mk(false, this.mTree, this.scene), sh: mk(this.tier === 2 && k !== 'fir', this.mTreeS, this.shade) }); }
-    const rk = G.boulder(this.tier === 2 ? 3 : 2), rs = G.boulder(1), a = new Float32Array(isl.rocks.length * 4), s = new Float32Array(isl.rocks.length * 4); isl.rocks.forEach((t, i) => { a.set([t.x, t.z, t.s, t.r], i * 4); s.set([t.sx, t.sy, t.sz, 0], i * 4); }); for (const x of [rk, rs]) { x.setAttribute('aT', new T.InstancedBufferAttribute(a, 4)); x.setAttribute('aS', new T.InstancedBufferAttribute(s, 4)); x.instanceCount = isl.rocks.length; } put(this.scene, rk, this.mRock, 1); put(this.shade, rs, this.mRockS, 1);
+    const mk = (x, n, mt, sc, second) => { const a = new T.InstancedBufferAttribute(new Float32Array(n * 4), 4), b = new T.InstancedBufferAttribute(new Float32Array(n * (second === 'aS' ? 4 : 1)), second === 'aS' ? 4 : 1); a.setUsage(T.DynamicDrawUsage); b.setUsage(T.DynamicDrawUsage); x.setAttribute('aT', a); x.setAttribute(second, b); x.instanceCount = 0; return { m: put(sc, x, mt, 1), x, a, b, n: 0, cap: n }; };
+    for (const k of KINDS) { const L = (k === 'bush' ? isl.bushes : isl.trees.filter((t) => t.kind === k)).map((t) => ({ ...t, h: hAt(t) })), n = Math.max(1, L.length), bush = k === 'bush';
+      this.kinds.push({ L, bush, near: mk(geo[k](true), Math.min(n, 1500), this.mTree, this.scene, 'aB'), mid: bush ? null : mk(geo[k](false), n, this.mTree, this.scene, 'aB'), far: bush ? null : mk(G.distant(k), n, this.mTree, this.scene, 'aB'), sh: mk(this.tier === 3 && k !== 'fir' ? geo[k](true) : geo[k](false), Math.min(n, 2500), this.mTreeS, this.shade, 'aB'), sf: bush ? null : mk(G.distant(k), n, this.mTreeS, this.shade, 'aB') }); }
+    const n = isl.rocks.length; this.rocks = { L: isl.rocks.map((t) => ({ ...t, h: hAt(t) })), near: mk(G.boulder(this.tier > 1 ? 3 : 2), n, this.mRock, this.scene, 'aS'), mid: mk(G.boulder(1), n, this.mRock, this.scene, 'aS'), sh: mk(G.boulder(1), n, this.mRockS, this.shade, 'aS') };
     // полумрак под кронами
-    const S = 1024, d = new Uint8Array(S * S * 4), px = S / WORLD; for (const t of isl.trees) { const x = (t.x + WORLD / 2) * px, y = (t.z + WORLD / 2) * px, r = (t.kind === 'palm' ? 1.9 : 2.7) * t.s * px; for (let j = Math.floor(y - r); j <= y + r; j++) for (let i = Math.floor(x - r); i <= x + r; i++) { if (i < 0 || j < 0 || i >= S || j >= S) continue; const c = (j * S + i) * 4, w = 255 * Math.max(0, 1 - (Math.hypot(i - x, j - y) / r) ** 2) * (t.kind === 'palm' ? 0.5 : 1); d[c] = Math.min(255, d[c] + w); } }
-    const tt = new T.DataTexture(d, S, S, T.RGBAFormat, T.UnsignedByteType); tt.minFilter = T.LinearMipmapLinearFilter; tt.magFilter = T.LinearFilter; tt.generateMipmaps = true; tt.needsUpdate = true; this.u.tTrees.value = tt; this.u.N.value = N; this.u.L.value = sim.L; this.u.uTsu.value = sim.tsu; this.n = 0; this.dirty = true;
+    const S = 2048, d = new Uint8Array(S * S), px = S / WORLD; for (const t of isl.trees) { const x = (t.x + WORLD / 2) * px, y = (t.z + WORLD / 2) * px, r = Math.max(1.5, (t.kind === 'palm' ? 1.9 : 2.7) * t.s * px); for (let j = Math.floor(y - r); j <= y + r; j++) for (let i = Math.floor(x - r); i <= x + r; i++) { if (i < 0 || j < 0 || i >= S || j >= S) continue; const c = j * S + i, v = 255 * Math.max(0, 1 - (Math.hypot(i - x, j - y) / r) ** 2) * (t.kind === 'palm' ? 0.5 : 1); d[c] = Math.min(255, d[c] + v); } }
+    const tt = new T.DataTexture(d, S, S, T.RedFormat, T.UnsignedByteType); tt.minFilter = T.LinearMipmapLinearFilter; tt.magFilter = T.LinearFilter; tt.generateMipmaps = true; tt.needsUpdate = true; this.u.tTrees.value = tt; this.u.N.value = N; this.u.L.value = sim.L; this.n = 0; this.dirty = true; this.sorted = null;
   }
   sortPlants(focus, half) { // подробные рядом с камерой, лёгкие дальше; в тени только то, что попадает в карту
-    const c = this.cam.position, nr = this.q.near ** 2, f = this.tmp.set(0, 0, -1).applyQuaternion(this.cam.quaternion);
-    for (const K of this.kinds) { const w = (o, t) => { const i = o.n++; o.a.array[i * 4] = t.x; o.a.array[i * 4 + 1] = t.z; o.a.array[i * 4 + 2] = t.s; o.a.array[i * 4 + 3] = t.r; o.b.array[i] = t.h; }; K.near.n = K.sh.n = 0; if (K.far) K.far.n = 0; const bush = !K.far;
-      for (const t of K.L) { const dx = t.x - c.x, dy = t.h - c.y, dz = t.z - c.z, d = dx * dx + dy * dy + dz * dz; if (dx * f.x + dy * f.y + dz * f.z > -14) { if (d < nr * (bush ? 1.6 : 1)) w(K.near, t); else if (!bush) w(K.far, t); } if (Math.abs(t.x - focus.x) < half * 1.7 && Math.abs(t.z - focus.z) < half * 1.7 && (!bush || half < 130)) w(K.sh, t); }
-      for (const o of [K.near, K.far, K.sh]) if (o) { o.x.instanceCount = o.n; o.m.visible = o.n > 0; o.a.needsUpdate = o.b.needsUpdate = true; } }
+    const c = this.cam.position, nr = this.q.near ** 2, md = this.q.mid ** 2, f = this.tmp.set(0, 0, -1).applyQuaternion(this.cam.quaternion), fine = half < 110;
+    const w = (o, t) => { if (o.n >= o.cap) return; const i = o.n++, a = o.a.array; a[i * 4] = t.x; a[i * 4 + 1] = t.z; a[i * 4 + 2] = t.s; a[i * 4 + 3] = t.r; if (o.b.itemSize === 1) o.b.array[i] = t.h; else { o.b.array[i * 4] = t.sx; o.b.array[i * 4 + 1] = t.sy; o.b.array[i * 4 + 2] = t.sz; } };
+    const end = (l) => { for (const o of l) if (o) { o.x.instanceCount = o.n; o.m.visible = o.n > 0; o.a.clearUpdateRanges(); o.a.addUpdateRange(0, o.n * 4); o.b.clearUpdateRanges(); o.b.addUpdateRange(0, o.n * o.b.itemSize); o.a.needsUpdate = o.b.needsUpdate = true; } };
+    for (const K of this.kinds) { const all = [K.near, K.mid, K.far, K.sh, K.sf]; for (const o of all) if (o) o.n = 0;
+      for (const t of K.L) { const dx = t.x - c.x, dy = t.h - c.y, dz = t.z - c.z, d = dx * dx + dy * dy + dz * dz; if (dx * f.x + dy * f.y + dz * f.z > -14) { if (d < nr * (K.bush ? 2.4 : 1)) w(K.near, t); else if (!K.bush) w(d < md ? K.mid : K.far, t); } if (Math.abs(t.x - focus.x) < half * 1.6 && Math.abs(t.z - focus.z) < half * 1.6) { if (fine) { if (!K.bush || d < nr * 2.4) w(K.sh, t); } else if (!K.bush) w(K.sf, t); } } end(all); }
+    const R = this.rocks; R.near.n = R.mid.n = R.sh.n = 0; for (const t of R.L) { const dx = t.x - c.x, dy = t.h - c.y, dz = t.z - c.z, d = dx * dx + dy * dy + dz * dz, v = d / (t.s * t.s); if (v < 90000 && dx * f.x + dy * f.y + dz * f.z > -8) w(v < 1600 ? R.near : R.mid, t); if (half < 260 && t.s > half * 0.006 && Math.abs(t.x - focus.x) < half * 1.5 && Math.abs(t.z - focus.z) < half * 1.5) w(R.sh, t); } end([R.near, R.mid, R.sh]);
   }
   shadows(focus, dist) {
-    let half = 34; while (half < dist * 1.15 && half < 460) half *= 1.45; const S = this.q.shadow, s = SUN, up = Math.abs(s.y) > 0.98 ? new T.Vector3(1, 0, 0) : new T.Vector3(0, 1, 0), x = new T.Vector3().crossVectors(up, s).normalize(), y = new T.Vector3().crossVectors(s, x), tx = 2 * half / S;
-    const a = Math.round(x.dot(focus) / tx) * tx, b = Math.round(y.dot(focus) / tx) * tx, c = s.dot(focus), D = 620; // привязка к текселям, чтобы тени не дрожали
+    let half = 34; while (half < dist * 1.15 && half < 760) half *= 1.45; const S = this.q.shadow, s = SUN, up = Math.abs(s.y) > 0.98 ? new T.Vector3(1, 0, 0) : new T.Vector3(0, 1, 0), x = new T.Vector3().crossVectors(up, s).normalize(), y = new T.Vector3().crossVectors(s, x), tx = 2 * half / S;
+    const a = Math.round(x.dot(focus) / tx) * tx, b = Math.round(y.dot(focus) / tx) * tx, c = s.dot(focus), D = 1100; // привязка к текселям, чтобы тени не дрожали
     this.u.uShM.value.set(x.x / half, x.y / half, x.z / half, -a / half, y.x / half, y.y / half, y.z / half, -b / half, -s.x / D, -s.y / D, -s.z / D, c / D, 0, 0, 0, 1); this.u.uShP.value.set(1.0 / S, tx * 1.6 + 0.02, this.q.taps, half);
     this.sortPlants(focus, half); this.r.setRenderTarget(this.sh); this.r.setClearColor(0, 1); this.r.clear(true, true, false); this.r.render(this.shade, this.cam);
   }
+  // Дерево квадратов: делим плитку, пока она близко к камере
+  tiles(sim, water) {
+    const q = this.q, c = this.cam.position, K = q.K, P = water ? q.P : q.PL, py = this.pyr, HW = WORLD / 2, cell = sim.L, o = water ? this.gWater : this.gLand, A = o.a.array, leaf = P * cell / (water ? q.fine : 1), out = [], wet = sim.wetMap, amp = this.waves * 1.6 + 9 * (sim.tsu.y ? 1 : 0) + 2, B = this.box;
+    const range = (x, z, s) => { let i0 = Math.floor((x + HW) / WORLD * py.w), i1 = Math.ceil((x + s + HW) / WORLD * py.w) - 1, j0 = Math.floor((z + HW) / WORLD * py.w), j1 = Math.ceil((z + s + HW) / WORLD * py.w) - 1; const outside = i0 < 0 || j0 < 0 || i1 >= py.w || j1 >= py.w; i0 = Math.max(0, i0); j0 = Math.max(0, j0); i1 = Math.min(py.w - 1, i1); j1 = Math.min(py.w - 1, j1); let lo = outside ? -46 : 1e9, hi = outside ? -46 : -1e9, w = outside; for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) { const k = j * py.w + i; if (py.lo[k] < lo) lo = py.lo[k]; if (py.hi[k] > hi) hi = py.hi[k]; if (wet[k]) w = true; } return [lo, hi, w]; };
+    const rec = (x, z, s) => {
+      const dx = Math.max(x - c.x, 0, c.x - x - s), dz = Math.max(z - c.z, 0, c.z - z - s), d = Math.hypot(dx, dz, c.y), split = s > leaf * 1.01 && d < 2 * (s / 2) * K; const big = s > WORLD * 1.01; const [lo, hi, w] = big ? [-46, 200, true] : range(x, z, s);
+      if (water) { if (!w) return; if (lo > 1 && d > q.fin) return; B.min.set(x - 6, Math.min(-amp, lo), z - 6); B.max.set(x + s + 6, Math.max(amp, hi + 4), z + s + 6); } else { if (hi < -30) return; B.min.set(x, lo - 28, z); B.max.set(x + s, hi + (sim.edited ? 60 : 4), z + s); }
+      if (!this.frustum.intersectsBox(B)) return; if (split) { const h = s / 2; rec(x, z, h); rec(x + h, z, h); rec(x, z + h, h); rec(x + h, z + h, h); return; } if (out.length < 1600) out.push([d, x, z, s]); };
+    if (water) rec(-8 * WORLD, -8 * WORLD, 16 * WORLD); else rec(-HW, -HW, WORLD); out.sort((a, b) => a[0] - b[0]); out.forEach(([, x, z, s], i) => { A[i * 4] = x; A[i * 4 + 1] = z; A[i * 4 + 2] = s / P; A[i * 4 + 3] = s; }); o.g.instanceCount = out.length; o.a.clearUpdateRanges(); o.a.addUpdateRange(0, out.length * 4); o.a.needsUpdate = true;
+  }
   render(sim, dt) {
-    const u = this.u, c = this.cam, q = this.q, r = this.r; u.uClock.value += dt; u.uTime.value = sim.time; u.uCam.value.copy(c.position); const rainy = u.uRainy.value;
-    u.tH.value = sim.h.texture; [u.s0.value, u.s1.value, u.s2.value] = sim.s.textures; u.tP1.value = sim.p[1].texture; u.tL0.value = sim.light.texture;
-    if (this.dirty || Math.abs(rainy - (this.lr ?? -1)) > 0.02) { this.exp = this.sky.light(SUN, rainy); this.lr = rainy; const w = Math.max(0, 1 - SUN.y * 3); this.warm.set(1 + 0.05 * w, 1, 1 - 0.04 * w); if (this.dirty) { this.sky.fill(); sim.frame = 0; } this.dirty = false; }
-    this.sky.update(); if (this.n % 4 === 0) this.P.run(this.mLit, this.lit);
+    const u = this.u, c = this.cam, q = this.q, r = this.r; u.uClock.value += dt; u.uCam.value.copy(c.position); const rainy = u.uRainy.value;
+    u.tHa.value = sim.hh[0].texture; u.tH.value = sim.hh[1].texture; u.uMix.value = sim.mix; u.s0a.value = sim.ss[0].textures[0]; [u.s0.value, u.s1.value, u.s2.value] = sim.ss[1].textures; u.tP1.value = sim.p[1].texture; u.tL0.value = sim.light.texture;
+    if (this.dirty || Math.abs(rainy - (this.lr ?? -1)) > 0.02) { this.exp = this.sky.light(SUN, rainy); this.lr = rainy; const w = Math.max(0, 1 - SUN.y * 3); this.warm.set(1 + 0.05 * w, 1, 1 - 0.04 * w); if (this.dirty) { this.sky.fill(); sim.relight(SUN); this.P.run(this.mLit, this.lit); } this.dirty = false; }
+    // тяжёлые, но медленные вещи разнесены по разным кадрам
+    const n = this.n; if (n % (q.every > 3 ? 2 : 1) === 0) this.sky.update(); if (n % 24 === 5 || (sim.lightDirty && n % 6 === 5)) { sim.relight(SUN); sim.lightDirty = Math.max(0, sim.lightDirty - 1); } if (n % 12 === 7) this.P.run(this.mLit, this.lit); if (n % 40 === 11) sim.readWet();
+    this.ocean.update(dt * (this.calm ?? 1), this.waves * (1 + rainy * 0.25)); u.tSlope.value = this.ocean.s[1].texture;
     c.updateMatrixWorld(); this.frustum.setFromProjectionMatrix(this.pm.multiplyMatrices(c.projectionMatrix, c.matrixWorldInverse));
     // точка, вокруг которой нужны тени: куда смотрит камера, но не дальше земли
-    const ground = sim.ready ? Math.max(0, sim.vals[8]) : 0, f = this.tmp.set(0, 0, -1).applyQuaternion(c.quaternion).clone(), hgt = Math.max(1.5, c.position.y - ground), reach = Math.min(420, f.y < -0.04 ? hgt / -f.y : hgt * 12), far = Math.max(26, reach * (hgt < 6 ? 0.35 : 0.9));
-    if (this.n % q.every === 0) this.shadows(f.multiplyScalar(Math.min(reach, hgt < 6 ? 30 : reach)).add(c.position), far);
-    const n = sim.N / this.P_, w = this.P_ * sim.L, a = this.off.array; let k = 0; const L = [];
-    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) { const x = i * w - WORLD / 2, z = j * w - WORLD / 2; this.box.min.set(x, -30, z); this.box.max.set(x + w + 2, 115, z + w + 2); if (this.frustum.intersectsBox(this.box)) L.push([(x + w / 2 - c.position.x) ** 2 + (z + w / 2 - c.position.z) ** 2, i, j]); }
-    L.sort((p, o) => p[0] - o[0]); for (const [, i, j] of L) { a[k++] = i * this.P_; a[k++] = j * this.P_; } this.gLand.instanceCount = L.length; this.off.needsUpdate = true;
+    const ground = sim.ready ? Math.max(0, sim.vals[8]) : 0, f = this.tmp.set(0, 0, -1).applyQuaternion(c.quaternion).clone(), hgt = Math.max(1.5, c.position.y - ground), reach = Math.min(900, f.y < -0.04 ? hgt / -f.y : hgt * 12), far = Math.max(26, reach * (hgt < 6 ? 0.35 : 0.9)); u.uFw.value.set(f.x, f.z).normalize();
+    if (n % q.every === 0) this.shadows(f.clone().multiplyScalar(Math.min(reach, hgt < 6 ? 30 : reach)).add(c.position), far);
+    this.tiles(sim, false); this.tiles(sim, true);
     const low = hgt < 30 && !this.noGrass; this.grass.forEach((g) => { g.visible = low; }); this.rain.visible = rainy > 0.03;
     const W = r.domElement.width, H = r.domElement.height, po = this.post; po.size(W, H); u.uRes.value.set(W, H, 1 / W, 1 / H); u.tScene.value = u.tDepth.value = null;
     r.setRenderTarget(po.a); r.setClearColor(0, 1); r.clear(true, true, false); r.render(this.scene, c);
     po.copy(c); u.tScene.value = po.a.texture; u.tDepth.value = po.a.depthTexture; r.setRenderTarget(po.b); r.render(this.wet, c);
-    const s = f.copy(SUN).multiplyScalar(4000).add(c.position).applyMatrix4(this.pm), on = Math.max(0, 1 - Math.max(0, Math.max(Math.abs(s.x), Math.abs(s.y)) - 1) * 3) * (s.z < 1 ? 1 : 0) * (1 - rainy); this.sunS.set(s.x * 0.5 + 0.5, s.y * 0.5 + 0.5, on * (0.55 + 0.9 * Math.max(0, 1 - SUN.y * 2)), 0);
+    const s = f.copy(SUN).multiplyScalar(9000).add(c.position).applyMatrix4(this.pm), on = Math.max(0, 1 - Math.max(0, Math.max(Math.abs(s.x), Math.abs(s.y)) - 1) * 3) * (s.z < 1 ? 1 : 0) * (1 - rainy); this.sunS.set(s.x * 0.5 + 0.5, s.y * 0.5 + 0.5, on * (0.55 + 0.9 * Math.max(0, 1 - SUN.y * 2)), 0);
     po.finish(this.exp, this.sunS, this.warm); this.n++;
   }
   degrade() { // слабое устройство: убираем самое дорогое на ходу
-    const q = this.q; if (q.ao) q.ao = false; else if (q.ssr) { q.ssr = 0; this.u.uSSR.value = 0; } else if (q.rays) q.rays = false; else if (q.every < 4) { q.every = 4; q.near = Math.min(q.near, 40); this.u.uShP.value.z = q.taps = 3; } else if (!this.noGrass) this.noGrass = true; else return false; return true; }
+    const q = this.q; if (q.ao) q.ao = false; else if (q.ssr) { q.ssr = 0; this.u.uSSR.value = 0; } else if (q.rays) q.rays = false; else if (q.every < 6) { q.every = 6; q.near = Math.min(q.near, 34); q.mid = Math.min(q.mid, 110); this.u.uShP.value.z = q.taps = 3; } else if (this.u.uTier.value) this.u.uTier.value = 0; else if (!this.noGrass) this.noGrass = true; else return false; return true; }
 }

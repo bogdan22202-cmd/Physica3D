@@ -26,6 +26,8 @@
 </div>
 
 <div id="menu" hidden>
+  <p id="fps"></p>
+  <label class="row">Волны <b id="waveV"></b><input id="wave" type="range" min="0" max="4" step="1"></label>
   <label class="row">Размыв земли <b id="eroV"></b><input id="ero" type="range" min="0" max="3" step="1"></label>
   <label class="row">Время суток <b id="hourV"></b><input id="hour" type="range" min="6" max="19.75" step="0.25" value="9.5"></label>
   <button id="rain" class="wide">Включить дождь</button>
@@ -33,13 +35,12 @@
   <button id="snd" class="wide">Выключить звук</button>
   <button id="fresh" class="wide">Новый остров</button>
   <label class="row">Графика
-    <select id="gfx"><option value="0">Простая</option><option value="1">Красивая</option><option value="2">Максимальная</option></select>
+    <select id="gfx"><option value="0">Простая</option><option value="1">Красивая</option><option value="2">Высокая</option><option value="3">Максимальная</option></select>
   </label>
   <label class="row">Точность воды
-    <select id="qual"><option value="256">Низкая</option><option value="384">Средняя</option><option value="512">Высокая</option><option value="768">Максимальная</option></select>
+    <select id="qual"><option value="512">Низкая</option><option value="768">Средняя</option><option value="1024">Высокая</option><option value="1536">Максимальная</option></select>
   </label>
   <p id="help"></p>
-  <p id="fps"></p>
 </div>
 
 <div id="dock">
