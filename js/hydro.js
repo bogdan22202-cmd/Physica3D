@@ -71,6 +71,7 @@ export function validHydro(items,s,N) {
 }
 
 // Все сооружения – одна геометрия, не отдельная сцена из сотен объектов.
+export const wallWidth=(s,L)=>s.hand ? .55 : s.kind==='gate'?Math.max(.8,L*.22):Math.max(1.5,L*.40);
 export function hydroMesh(items,N,pending,uniforms,guide=false) {
   const P=[],C=[],Wood=[],L=WORLD/N, toWorld=v=>v*L-WORLD/2;
   const box=(ax,az,bx,bz,bottom,top,width,color,by=bottom,ty=top,wood=0)=>{
@@ -90,7 +91,7 @@ export function hydroMesh(items,N,pending,uniforms,guide=false) {
     }
     const e=wallEdges(s,N), gate=s.kind==='gate',open=gate&&s.open;
     const col=guide?[.86,.59,.19]:gate?[.48,.255,.105]:[.37,.18,.065],post=guide?[.63,.4,.08]:[.24,.105,.036],cap=guide?[.97,.75,.28]:[.52,.30,.13];
-    const width=gate?Math.max(.8,L*.22):Math.max(1.5,L*.40);
+    const width=wallWidth(s,L);
     // Горизонтальные доски и вертикальные стойки, повторяющие физические грани.
     const bottom=open?s.crest-.9:-70,beam=.28;
     for(const v of e){

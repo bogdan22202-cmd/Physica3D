@@ -11,6 +11,7 @@ import { Ocean } from './ocean.js';
 import { LOGS } from './sim.js';
 import { Weather } from './weather.js';
 import { hydroMesh } from './hydro.js';
+import { treeKey } from './manual.js';
 
 export const SUN = new T.Vector3(-0.52, 0.5, 0.42).normalize(); // откуда светит: днём солнце, ночью луна
 // Растения разложены по участкам 168 м: невидимый участок отбрасывается целиком
@@ -98,18 +99,24 @@ export class View {
   }
   add(sc, m, order) { m.frustumCulled = false; m.renderOrder = order; sc.add(m); return m; }
   setIsland(sim, isl) {
-    this.island.forEach(([s, m]) => { s.remove(m); m.geometry.dispose(); }); this.island = []; this.u.tTrees.value?.dispose(); const put = (s, g, m, o) => { const x = this.add(s, new T.Mesh(g, m), o); this.island.push([s, x]); return x; };
+    this.island.forEach(([s, m]) => { s.remove(m); m.geometry.dispose(); }); this.island = []; this.u.tTrees.value?.dispose(); this.u.tTrees.value=null; const put = (s, g, m, o) => { const x = this.add(s, new T.Mesh(g, m), o); this.island.push([s, x]); return x; };
     const N = sim.N; // пирамида высот: что отсечь по глубине и по обзору
     let w = N / 16, lo = new Float32Array(w * w).fill(1e9), hi = new Float32Array(w * w).fill(-1e9); for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) { const c = (j >> 4) * w + (i >> 4), b = isl.data[(j * N + i) * 4]; if (b < lo[c]) lo[c] = b; if (b > hi[c]) hi[c] = b; }
     this.pyr = { w, lo, hi };
     const ground = sim.ground || isl.data, hAt = (t) => ground[(Math.floor((t.z / WORLD + 0.5) * N) * N + Math.floor((t.x / WORLD + 0.5) * N)) * 4], geo = { fir: G.conifer, palm: G.palm, leaf: G.broadleaf, bush: G.bush }; this.kinds = [];
     const mk = (x, n, mt, sc, second) => { const a = new T.InstancedBufferAttribute(new Float32Array(n * 4), 4), b = new T.InstancedBufferAttribute(new Float32Array(n * (second === 'aS' ? 4 : 1)), second === 'aS' ? 4 : 1); a.setUsage(T.DynamicDrawUsage); b.setUsage(T.DynamicDrawUsage); x.setAttribute('aT', a); x.setAttribute(second, b); x.instanceCount = 0; return { m: put(sc, x, mt, 1), x, a, b, n: 0, cap: n }; };
-    for (const k of KINDS) { const L = (k === 'bush' ? isl.bushes : isl.trees.filter((t) => t.kind === k)).map((t) => ({ ...t, h: hAt(t) })), n = Math.max(1, L.length), bush = k === 'bush';
+    for (const k of KINDS) { const L = (k === 'bush' ? isl.bushes : isl.trees.filter((t) => t.kind === k)).map((t) => ({ ...t, id:treeKey(t), h: hAt(t) })), n = Math.max(1, L.length), bush = k === 'bush';
       this.kinds.push({ C: chunks(L), bush, R: k === 'fir' ? 5 : bush ? 1.6 : 4.4, H: bush ? 0.6 : 4, near: mk(geo[k](true), Math.min(n, 1500), this.mTree, this.scene, 'aB'), mid: bush ? null : mk(geo[k](false), n, this.mTree, this.scene, 'aB'), far: bush ? null : mk(G.distant(k), n, this.mTree, this.scene, 'aB'), sh: mk(this.tier === 3 && k !== 'fir' ? geo[k](true) : geo[k](false), Math.min(n, 2500), this.mTreeS, this.shade, 'aB'), sf: bush ? null : mk(G.distant(k), n, this.mTreeS, this.shade, 'aB') }); }
     this.rocks = { L: isl.rocks.map((t) => { const h = hAt(t); return { ...t, h, h0: h }; }), K: [0, 1, 2, 3, 4].map((k) => { const n = Math.max(1, isl.rocks.filter((t) => (t.k || 0) === k).length); return { near: mk(G.boulder(this.tier > 1 ? 3 : 2, k), Math.min(n, 1200), this.mRock, this.scene, 'aS'), mid: mk(G.boulder(1, k), n, this.mRock, this.scene, 'aS'), sh: mk(G.boulder(1, k), n, this.mRockS, this.shade, 'aS') }; }) };
+    this.treeSource=isl.trees;this.manualSeen=-1;this.updateTreeShade(sim);this.manualSeen=sim.manualVersion;
+    this.u.N.value = N; this.u.L.value = sim.L; this.u.tWind.value = sim.wind.texture; this.u.tSoil.value = sim.soil; this.n = 0; this.seen.p.x = 1e9; this.dirty = true; this.sorted = null; this.rolled = sim.rockPos || null;
+  }
+  updateTreeShade(sim){
     // полумрак под кронами
-    const S = 2048, d = new Uint8Array(S * S), px = S / WORLD; for (const t of isl.trees) { const x = (t.x + WORLD / 2) * px, y = (t.z + WORLD / 2) * px, r = Math.max(1.5, (t.kind === 'palm' ? 1.9 : 2.7) * t.s * px); for (let j = Math.floor(y - r); j <= y + r; j++) for (let i = Math.floor(x - r); i <= x + r; i++) { if (i < 0 || j < 0 || i >= S || j >= S) continue; const c = j * S + i, v = 255 * Math.max(0, 1 - (Math.hypot(i - x, j - y) / r) ** 2) * (t.kind === 'palm' ? 0.5 : 1); d[c] = Math.min(255, d[c] + v); } }
-    const tt = new T.DataTexture(d, S, S, T.RedFormat, T.UnsignedByteType); tt.minFilter = T.LinearMipmapLinearFilter; tt.magFilter = T.LinearFilter; tt.generateMipmaps = true; tt.needsUpdate = true; this.u.tTrees.value = tt; this.u.N.value = N; this.u.L.value = sim.L; this.u.tWind.value = sim.wind.texture; this.u.tSoil.value = sim.soil; this.n = 0; this.seen.p.x = 1e9; this.dirty = true; this.sorted = null; this.rolled = sim.rockPos || null;
+    const S = 2048, d = new Uint8Array(S * S), px = S / WORLD; for (const t of this.treeSource) { if(sim.felled.has(treeKey(t)))continue; const x = (t.x + WORLD / 2) * px, y = (t.z + WORLD / 2) * px, r = Math.max(1.5, (t.kind === 'palm' ? 1.9 : 2.7) * t.s * px); for (let j = Math.floor(y - r); j <= y + r; j++) for (let i = Math.floor(x - r); i <= x + r; i++) { if (i < 0 || j < 0 || i >= S || j >= S) continue; const c = j * S + i, v = 255 * Math.max(0, 1 - (Math.hypot(i - x, j - y) / r) ** 2) * (t.kind === 'palm' ? 0.5 : 1); d[c] = Math.min(255, d[c] + v); } }
+    const tt=this.u.tTrees.value;
+    if(tt?.image?.data?.length===d.length){tt.image.data.set(d);tt.needsUpdate=true;}
+    else {const tex=new T.DataTexture(d,S,S,T.RedFormat,T.UnsignedByteType);tex.minFilter=T.LinearMipmapLinearFilter;tex.magFilter=T.LinearFilter;tex.generateMipmaps=true;tex.needsUpdate=true;this.u.tTrees.value=tex;}
   }
   // Только видимое: подробные рядом с камерой, лёгкие дальше. Списки обновляются, когда камера сдвинулась или повернулась
   fillers() {
@@ -122,7 +129,7 @@ export class View {
     const nr = this.q.near ** 2, md = this.q.mid ** 2, [w, end] = this.fillers(), P = this.frustum.planes.slice(0, 4).map((p) => [p.normal.x, p.normal.y, p.normal.z, p.constant]), lost = this.sim.changed ? 60 : 1.5;
     const sees = (x, y, z, r) => { for (const p of P) if (p[0] * x + p[1] * y + p[2] * z + p[3] < -r) return false; return true; }; // запас r растёт с расстоянием: за 2 кадра камера успевает повернуться
     for (const K of this.kinds) { K.near.n = 0; if (K.mid) K.mid.n = K.far.n = 0; const N1 = [], N2 = [];
-      for (const g of K.C) { const gd = Math.hypot(g.x - c.x, g.h - c.y, g.z - c.z); if ((K.bush && gd - g.r > this.q.near * 1.6) || !sees(g.x, g.h, g.z, g.r + lost + gd * 0.13)) continue; for (const t of g.L) { const dx = t.x - c.x, dy = t.h - c.y, dz = t.z - c.z, d = dx * dx + dy * dy + dz * dz; if (K.bush && d >= nr * 2.4) continue; if (!sees(t.x, t.h + K.H * t.s, t.z, K.R * t.s + lost + Math.sqrt(d) * 0.13)) continue; t.d = d; if (d < nr * (K.bush ? 2.4 : 1)) N1.push(t); else if (d < md) N2.push(t); else if (d < 2.6e6 || t.r > 3.1) w(K.far, t); } } // дальше 1600 м рисуем каждое второе: деревья там мельче точки
+      for (const g of K.C) { const gd = Math.hypot(g.x - c.x, g.h - c.y, g.z - c.z); if ((K.bush && gd - g.r > this.q.near * 1.6) || !sees(g.x, g.h, g.z, g.r + lost + gd * 0.13)) continue; for (const t of g.L) { if(!K.bush&&this.sim.felled.has(t.id))continue; const dx = t.x - c.x, dy = t.h - c.y, dz = t.z - c.z, d = dx * dx + dy * dy + dz * dz; if (K.bush && d >= nr * 2.4) continue; if (!sees(t.x, t.h + K.H * t.s, t.z, K.R * t.s + lost + Math.sqrt(d) * 0.13)) continue; t.d = d; if (d < nr * (K.bush ? 2.4 : 1)) N1.push(t); else if (d < md) N2.push(t); else if (d < 2.6e6 || t.r > 3.1) w(K.far, t); } } // дальше 1600 м рисуем каждое второе: деревья там мельче точки
       const by = (a, b) => a.d - b.d; N1.sort(by); for (const t of N1) w(K.near, t); if (K.mid) { N2.sort(by); for (const t of N2) w(K.mid, t); } end([K.near, K.mid, K.far]); } // ближние первыми: они закрывают дальние, лишнее не красится
     this.stones(); }
   // Камни догоняют места, которые посчитала видеокарта
@@ -138,7 +145,7 @@ export class View {
     (far ? u.uShM2 : u.uShM).value.set(x.x / half, x.y / half, x.z / half, -a / half, y.x / half, y.y / half, y.z / half, -b / half, -s.x / D, -s.y / D, -s.z / D, c / D, 0, 0, 0, 1); (far ? u.uShP2 : u.uShP).value.set(1.0 / S, tx * 1.6 + 0.02, far ? 1 : this.q.taps, half); if (!far) this.half = half;
     // в тени попадает то, чья тень может задеть карту: проверка в координатах солнца
     const [w, end] = this.fillers(), nr = this.q.near ** 2, C = this.cam.position, fine = half < 110, hit = (t, r) => Math.abs(x.x * t.x + x.y * t.h + x.z * t.z - a) < half + r && Math.abs(y.x * t.x + y.y * t.h + y.z * t.z - b) < half + r;
-    for (const K of this.kinds) { K.sh.n = 0; if (K.sf) K.sf.n = 0; for (const g of K.C) { if (!fine && K.bush) break; if (!hit(g, g.r + 9)) continue; for (const t of g.L) { if (!hit(t, 9)) continue; if (fine) { if (!K.bush || (t.x - C.x) ** 2 + (t.z - C.z) ** 2 < nr * 2.4) w(K.sh, t); } else w(K.sf, t); } } end([K.sh, K.sf]); }
+    for (const K of this.kinds) { K.sh.n = 0; if (K.sf) K.sf.n = 0; for (const g of K.C) { if (!fine && K.bush) break; if (!hit(g, g.r + 9)) continue; for (const t of g.L) { if(!K.bush&&this.sim.felled.has(t.id))continue; if (!hit(t, 9)) continue; if (fine) { if (!K.bush || (t.x - C.x) ** 2 + (t.z - C.z) ** 2 < nr * 2.4) w(K.sh, t); } else w(K.sf, t); } } end([K.sh, K.sf]); }
     const R = this.rocks, rs = R.K.map((k) => k.sh); for (const o of rs) o.n = 0; if (half < 260) for (const t of R.L) if (t.s > half * 0.006 && hit(t, t.s * 2.2)) w(rs[t.k || 0], t); end(rs);
     if (far) { const k = u.uShM.value; this.keep ||= new T.Matrix4(); this.keep.copy(k); k.copy(u.uShM2.value); this.draw(T_); k.copy(this.keep); } else this.draw(T_);
   }
@@ -167,7 +174,7 @@ export class View {
     this.hydroSim=sim;
   }
   render(sim, dt) {
-    const u = this.u, c = this.cam, q = this.q, r = this.r, W_ = this.weather; this.sim = sim; u.uClock.value += dt; u.uWind.value.copy(W_.vec); u.uGO.value.copy(W_.offset); this.sky.off.copy(W_.offset); u.uCam.value.copy(c.position); const rainy = u.uRainy.value; sim.tsuShown(u.uTs.value);
+    const u = this.u, c = this.cam, q = this.q, r = this.r, W_ = this.weather; this.sim = sim; if(this.manualSeen!==sim.manualVersion){this.manualSeen=sim.manualVersion;this.updateTreeShade(sim);this.seen.p.x=1e9;this.n=0;} u.uClock.value += dt; u.uWind.value.copy(W_.vec); u.uGO.value.copy(W_.offset); this.sky.off.copy(W_.offset); u.uCam.value.copy(c.position); const rainy = u.uRainy.value; sim.tsuShown(u.uTs.value);
     const w = sim.tsu, near = sim.flood > 0 && (!w || w.pos > w.hit - 260 * sim.floodH); u.uFlood.value += ((near ? 1 : 0) - u.uFlood.value) * Math.min(1, dt * 0.4); u.uFin.value += ((near ? 4000 : q.fin) - u.uFin.value) * Math.min(1, dt * (near ? 0.8 : 0.3)); // пока вода на суше, рисуем её объёмной везде
     u.tHa.value = sim.hh[0].texture; u.tH.value = sim.hh[1].texture; u.uMix.value = sim.mix; u.s0a.value = sim.ss[0].textures[0]; [u.s0.value, u.s1.value, u.s2.value] = sim.ss[1].textures; u.tP1.value = sim.p[1].texture; { const p = sim.Gp && sim.Gp !== sim.G ? sim.Gp : sim.G; u.tG.value = sim.G; u.tGa.value = p; u.uMixG.value = Math.min(1, (sim.gT || 0) / (2 * sim.DT)); } u.tSoil.value = sim.soil; u.tSoil0.value = sim.soil0; u.tL0.value = sim.light.texture;
     if (this.dirty || this.relit || Math.abs(rainy - (this.lr ?? -1)) > 0.02) { this.relit = false; this.exp = this.sky.light(this.real, rainy, this.night); this.lr = rainy; const w = Math.max(0, 1 - Math.abs(this.real.y) * 3); this.warm.set(1 + 0.05 * w, 1, 1 - 0.04 * w); if (this.dirty) { this.sky.fill(); sim.relight(SUN); sim.blow(W_.vec); this.P.run(this.mLit, this.lit); } this.dirty = false; }

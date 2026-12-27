@@ -59,3 +59,20 @@ input[type=range]{accent-color:var(--on);height:28px;margin:0}
 #hydroBox p{margin:8px 0;color:#cee3e5}#hydroBox .wide{font-size:12px;min-height:36px;padding:0 9px;text-align:center}#hydroList{width:100%;min-width:0}#hydroBox input{width:100%}#hydroBox .hydroActions{display:flex;gap:6px}#hydroBox .hydroActions button{flex:1}
 #tools{width:min(252px,calc(100vw - 102px))}#tools button{min-width:0;font-size:11px}#tools button:last-child{font-size:10px}
 @media(max-height:480px){#hydroBox{max-height:calc(100dvh - 202px)}}
+
+/* Нижняя панель ручной работы не смешивается с редактором мира. */
+#hands{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(10px + var(--s));width:min(380px,calc(100vw - 24px));padding:8px;background:rgba(10,30,38,.91);border:1px solid var(--line);border-radius:16px;z-index:2}
+#handStatus{display:flex;justify-content:space-between;gap:8px;align-items:center;font-size:12px;padding:0 4px 6px}
+#handHint{min-width:0;line-height:1.2;color:#d6e6e4}#woodStock{font-weight:700;color:#ffd698;white-space:nowrap}
+#handProgress{height:3px;border-radius:3px;background:var(--line);overflow:hidden;margin:0 4px 6px}#handProgress i{display:block;height:100%;width:0;background:var(--on)}
+#handTools{display:grid;grid-template-columns:repeat(3,1fr);gap:5px}
+#handTools button{position:relative;background:#1b4351;display:grid;justify-items:center;gap:3px;border-radius:10px;padding:5px 7px;min-height:52px;font-size:12px;touch-action:none}
+#handTools button.on{background:var(--on);color:#23180a}
+#handTools button span{position:absolute;top:4px;left:8px;font-size:10px;opacity:.65}
+#handTools svg{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+#cross.handOK{border-color:var(--on);box-shadow:0 0 7px #f2b45a88}
+body.handMode #stick{bottom:calc(118px + var(--s))}
+body.handMode #act{bottom:calc(118px + var(--s))}
+body.handMode #jump{bottom:calc(214px + var(--s))}
+@media(max-height:480px){#hands{width:min(320px,calc(100vw - 236px));bottom:calc(5px + var(--s));padding:5px}#handTools button{min-height:42px;padding:3px;font-size:11px}#handTools svg{width:17px;height:17px}#handStatus{font-size:10px}body.handMode #stick,body.handMode #act{bottom:calc(15px + var(--s))}body.handMode #jump{right:calc(24px + env(safe-area-inset-right,0px));bottom:calc(108px + var(--s))}}
+@media(pointer:coarse){#handTools button span{display:none}}

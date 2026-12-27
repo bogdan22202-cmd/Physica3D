@@ -1,0 +1,33 @@
+import assert from 'node:assert/strict';
+import {WORLD} from '../js/island.js';
+import {Sim} from '../js/sim.js';
+import {treeKey,treeRay,treeYield,copyManual,nearPoint,planHandWall,wallCost,segmentDistance,collideWall,wallRay} from '../js/manual.js';
+import {wallEdges,validHydro,makeHydroMaps,wallWidth,copyHydro} from '../js/hydro.js';
+const tree={x:1,z:3,b:10,s:1};
+const O={x:1,y:11.7,z:0},D={x:0,y:0,z:1};
+assert(treeRay(tree,O,D)<4.5);
+assert.equal(treeRay({...tree,z:10},O,D),Infinity);
+assert.equal(treeRay({...tree,x:5},O,D),Infinity);
+assert(nearPoint({x:1,y:11.7,z:4},O,D));
+assert(!nearPoint({x:1,y:11.7,z:8},O,D));
+assert(!nearPoint({x:3,y:11.7,z:3},O,D));
+const s=Object.create(Sim.prototype);Object.assign(s,{felled:new Set(),wood:0,manualVersion:0});assert.equal(s.fellTree(tree),treeYield(tree));assert.equal(s.fellTree(tree),0);
+assert.equal(s.wood,5);assert(s.felled.has(treeKey(tree)));assert(s.edited);
+const saved=s.manualState(),cl=copyManual(saved);cl.felled.push('new');assert.equal(saved.felled.length,1);
+for(const N of [768,1024,1536]){
+  const L=WORLD/N,wall=planHandWall({x:0,y:10,z:2},{x:0,z:1},L);
+  assert.equal(wallEdges(wall,N).length,1);
+  assert.equal(validHydro([],wall,N),'');assert(validHydro([wall],wall,N));
+  assert(wall.hand&&wallWidth(wall,L)===.55);
+  assert(makeHydroMaps([wall],N).walls);assert(copyHydro([wall])[0].hand);
+  assert(wallCost(L)>0);
+}
+assert.equal(planHandWall({x:0,y:10,z:2},D,WORLD/256),null);
+const wall={a:{x:0,z:-2},b:{x:0,z:2},crest:12,radius:.6},from={x:-1,z:0};
+let p={x:1,z:0,y:10};collideWall(from,p,wall);assert.equal(p.x,-.6);
+p={x:1,z:3,y:10};collideWall({x:-1,z:3},p,wall);assert.equal(p.x,1);
+p={x:1,z:0,y:13};collideWall(from,p,wall);assert.equal(p.x,1);
+assert.equal(wallRay(wall,{x:-2,y:11,z:0},{x:1,y:0,z:0}),2);
+assert.equal(wallRay(wall,{x:-2,y:13,z:0},{x:1,y:0,z:0}),Infinity);
+assert.equal(segmentDistance({x:3,z:0},wall.a,wall.b),3);
+console.log('OK: прицел и дистанция, добыча без повторов, запас и сохранение, стенка по сетке и столкновения.');
