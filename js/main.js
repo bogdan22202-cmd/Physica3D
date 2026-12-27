@@ -39,14 +39,14 @@ function boot() {
   view = new View(renderer, tier); const mode = params.get('weather') || (params.has('seed') ? 'clear' : store.get('weather') || 'auto'); view.weather.set(KINDS[mode] ? mode : 'auto'); $('sky').value = view.weather.mode; view.setHour(hour); hourUI(); resize(); return true;
 }
 // Увеличь GEN, если поменялась генерация: нетронутые острова тогда создаются заново, а не берутся из сохранения
-const GEN = 2;
-function make(n, seed) { // в отдельном потоке, а если браузер его не даёт, то здесь же
-  return new Promise((ok) => { let w; const here = () => { w?.terminate(); ok(generateIsland(n, seed)); }; try { w = new Worker(new URL('./maker.js', import.meta.url), { type: 'module' }); w.onmessage = (e) => { w.terminate(); ok(e.data); }; w.onerror = here; w.postMessage({ N: n, seed }); } catch { here(); } });
+const GEN = 3;
+function make(n, seed, ver) { // в отдельном потоке, а если браузер его не даёт, то здесь же
+  return new Promise((ok) => { let w; const here = () => { w?.terminate(); ok(generateIsland(n, seed, ver)); }; try { w = new Worker(new URL('./maker.js', import.meta.url), { type: 'module' }); w.onmessage = (e) => { w.terminate(); ok(e.data); }; w.onerror = here; w.postMessage({ N: n, seed, ver }); } catch { here(); } });
 }
 // Реки сперва добегают до моря на грубой сетке: она в 8 раз дешевле, потом вода переносится на точную
 async function flow(progress) {
   const M = N / 2, half = (src) => { const o = new Float32Array(M * M * 4); for (let j = 0; j < M; j++) for (let i = 0; i < M; i++) { const k = (j * 2 * N + i * 2) * 4, t = (j * M + i) * 4; for (let c = 0; c < 4; c++) o[t + c] = (src[k + c] + src[k + 4 + c] + src[k + N * 4 + c] + src[k + N * 4 + 4 + c]) / 4; } return o; };
-  const rough = new Sim(renderer, M, { ...island, data: half(island.data), veg: half(island.veg) }); rough.erosion = 0; rough.setSprings(); for (let i = 0; i < 420; i++) { rough.step(); if (i % 30 === 29) { progress(i / 420); await nextFrame(); } }
+  const rough = new Sim(renderer, M, { ...island, data: half(island.data), veg: half(island.veg) }); rough.erosion = 0; rough.springs = island.springs.map((s) => s.lake ? { ...s, q: 60 } : s); /* озеро сразу полное, из него течёт река */ rough.setSprings(); for (let i = 0; i < 420; i++) { rough.step(); if (i % 30 === 29) { progress(i / 420); await nextFrame(); } }
   const got = await rough.save(); rough.dispose(); if (!got) return; const R = got.data, D = island.data, top = (i, j) => { const k = (clamp(j, 0, M - 1) * M + clamp(i, 0, M - 1)) * 4; return R[k + 1] > 0.02 ? R[k] + R[k + 1] : -1e9; };
   for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) { const k = (j * N + i) * 4; if (D[k] < -0.5) continue; const a = i >> 1, b = j >> 1, u = i & 1 ? 1 : -1, v = j & 1 ? 1 : -1; let s = 0, w = 0; for (const [x, y, q] of [[a, b, 9], [a + u, b, 3], [a, b + v, 3], [a + u, b + v, 1]]) { const t = top(x, y); if (t > -1e8) { s += t * q; w += q; } } D[k + 1] = Math.max(D[k + 1], w > 5 ? Math.min(s / w - D[k], 6) : 0); }
 }
@@ -54,15 +54,16 @@ async function newIsland(seed, saved) {
   S.seed = seed;
   S.ready = false; $('load').classList.remove('off'); const bar = $('bar').firstElementChild;
   $('msg').textContent = 'Поднимаю остров со дна'; bar.style.width = '5%'; await nextFrame(); await nextFrame();
-  const key = `${GEN}:${N}:${seed}`, cache = !params.has('seed'); let made = cache ? await loadMade(key).catch(() => null) : null; const old = sim; sim = null;
-  if (made) island = made; else { const job = make(N, seed); view.compile(); island = await job; }
+  const ver = saved && !(saved.gen >= 3) ? 1 : 2; S.gen = ver > 1 ? GEN : 1; /* перекопанный старый остров остаётся прежним */ const key = `${GEN}.${ver}:${N}:${seed}`, cache = !params.has('seed'); let made = cache ? await loadMade(key).catch(() => null) : null; const old = sim; sim = null;
+  if (made) island = made; else { const job = make(N, seed, ver); view.compile(); island = await job; }
   old?.dispose(); if (!saved) { $('msg').textContent = 'Пускаю реки к морю'; if (N >= 512) await flow((k) => { bar.style.width = 15 + 45 * k + '%'; }); }
-  sim = new Sim(renderer, N, island, saved); if (saved?.moved) sim.ground = saved.data; /* сменилась точность: деревья встают на новую сетку */ indexTrees(); sim.onPick = onProbe; view.setIsland(sim, island);
-  if (cache && !made) { const { data, veg, trees, bushes, rocks, springs, start, shore } = island; saveMade(key, { data: data.slice(), veg, trees: trees.map(({ h, d, ...t }) => t), bushes, rocks, springs, start, shore }).catch(() => {}); }
-  if (saved) { sim.springs.forEach((s) => { s.q = s.own ? 16 : 30; }); sim.setSprings(); } applyEro(); weather(0);
+  sim = new Sim(renderer, N, island, saved); if (saved?.moved || saved?.changed === false) sim.ground = saved.data; /* сменилась точность: деревья встают на новую сетку */ indexTrees(); sim.onPick = onProbe; view.setIsland(sim, island);
+  if (saved) { sim.springs.forEach((s) => { s.q = s.own ? 9 : S.gen < 3 ? 14 : s.q; }); sim.setSprings(); } applyEro(); weather(0);
   $('msg').textContent = saved ? 'Возвращаю твой остров' : 'Пускаю реки к морю';
   const total = saved ? 24 : +(params.get('warm') || (N >= 512 ? 140 : 700)), ero = sim.erosion; sim.erosion = 0.15; let t0 = performance.now();
   for (let i = 0; i < total; i++) { sim.step(); if (i % 5 === 4) { renderer.getContext().flush(); if (performance.now() - t0 > 12 || i % 20 === 19) { bar.style.width = 60 + 40 * i / total + '%'; await nextFrame(); t0 = performance.now(); } } }
+  if (!saved) { const d = await sim.save(); if (d) { sim.ground = island.data = d.data; view.setIsland(sim, island); } } /* камни и деревья встают на землю, которая уже улеглась */
+  if (cache && !made) { const { ver: _, soil, data, veg, trees, bushes, rocks, springs, start, shore } = island; saveMade(key, { ver, soil, data: data.slice(), veg, trees: trees.map(({ h, d, ...t }) => t), bushes, rocks, springs, start, shore }).catch(() => {}); }
   sim.erosion = ero; sim.show(); sim.show(); sim.changed = !!saved && saved.changed !== false; sim.edited = !saved; sim.readWet(); $('msg').textContent = 'Навожу красоту'; await nextFrame(); await nextFrame();
   me.x = island.start.x; me.z = island.start.z; me.look = Math.atan2(-me.x, -me.z); sim.stale(); fly = null; tick(0.016); renderer.getContext().finish(); await nextFrame(); last = saveT = performance.now(); S.ready = true; showUndo(); $('load').classList.add('off'); doSave();
 }
@@ -162,17 +163,21 @@ function blockTrees(ground) {
 let saveT = 0, saving = false, noSave = false;
 async function doSave() {
   if (saving || !S.ready || !sim.edited || params.has('seed')) return; saving = true; const s = sim, seed = S.seed; s.edited = false; // правки во время записи попадут в следующее сохранение
-  try { const d = await s.save(); if (d && s === sim) await saveIsland({ ...d, seed, changed: s.changed, gen: GEN }); else s.edited = true; } catch (e) { s.edited = true; console.warn('Не сохранилось', e); if (!noSave) { noSave = true; tip('Остров не сохраняется: в браузере нет места или включён режим инкогнито'); } } saving = false;
+  try { const d = await s.save(); if (d && s === sim) await saveIsland({ ...d, seed, changed: s.changed, gen: S.gen }); else s.edited = true; } catch (e) { s.edited = true; console.warn('Не сохранилось', e); if (!noSave) { noSave = true; tip('Остров не сохраняется: в браузере нет места или включён режим инкогнито'); } } saving = false;
 }
 function autosave(now) { if (now - saveT > 45000 && !S.down) { saveT = now; doSave(); if (clock) store.set('hour', hour.toFixed(2)); } }
 
 /* ---------- родники ---------- */
+// Какой грунт под прицелом
+const SOIL = ['глина', 'песок', 'галька'];
+function soilUI(v) { if ((S.tool !== 1 && S.tool !== 2) || v[19] < 0.5) return; const k = (clamp((v[18] / WORLD + 0.5) * 512 | 0, 0, 511) * 512 + clamp((v[16] / WORLD + 0.5) * 512 | 0, 0, 511)) * 4, s = island.soil; let b = -1; for (let i = 0; i < 3; i++) if (s[k + i] > 127 && (b < 0 || s[k + i] > s[k + b])) b = i; const t = 'Грунт: ' + (b < 0 ? 'обычная земля' : SOIL[b]); if (t !== soilUI.t) $('soilV').textContent = soilUI.t = t; }
 function onProbe(v) {
+  soilUI(v);
   if (!S.springTap || S.springTap-- > 1) return; S.springTap = 0;
   if (v[19] < 0.5) return; const x = v[16], z = v[18], near = sim.springs.findIndex((s) => Math.hypot(s.x - x, s.z - z) < 7);
   sim.snapshot(); showUndo(); if (near >= 0) { sim.springs.splice(near, 1); sim.setSprings(); sim.edited = true; return tip('Родник закрыт'); }
   if (sim.springs.length >= MAX_SPRINGS) return tip('Больше родников не поместится. Нажми на старый, чтобы закрыть его');
-  sim.springs.push({ x, z, r: 3.5, q: 16, own: true }); sim.setSprings(); sim.edited = true; tip('Родник забил. Нажми на него ещё раз, чтобы закрыть');
+  sim.dent(); sim.springs.push({ x, z, r: 3, q: 9, own: true }); sim.setSprings(); sim.edited = true; tip('Родник забил. Нажми на него ещё раз, чтобы закрыть');
 }
 const placeSpring = () => { S.springTap = 3; };
 
@@ -285,7 +290,7 @@ $('hour').addEventListener('input', (e) => { hour = +e.target.value; view.setHou
 const clockUI = () => { $('clock').textContent = clock ? 'Остановить время суток' : 'Пустить время суток'; }; clockUI(); $('clock').addEventListener('click', () => { clock = !clock; store.set('clock', clock ? 1 : 0); clockUI(); });
 $('sky').addEventListener('change', (e) => { view.weather.set(e.target.value); store.set('weather', e.target.value); });
 function hourUI() { if (document.activeElement !== $('hour')) $('hour').value = hour; const m = Math.floor(hour * 60 + 0.01); $('hourV').textContent = `${m / 60 | 0}:${String(m % 60).padStart(2, '0')}`; }
-$('qual').value = N; $('qual').addEventListener('change', async (e) => { const n = +e.target.value; store.set('n2', n); if (!S.ready) return location.reload(); const d = sim.changed || sim.springs.some((s) => s.own) ? await sim.save() : null, walk = { x: me.x, y: 0, z: me.z }; N = n; await newIsland(S.seed, d && { ...resample(d, n), changed: true }).catch((x) => { console.error(x); fail('Не получилось сменить точность: ' + x.message); }); Object.assign(me, walk); me.look = undefined; });
+$('qual').value = N; $('qual').addEventListener('change', async (e) => { const n = +e.target.value; store.set('n2', n); if (!S.ready) return location.reload(); const d = sim.changed || sim.springs.some((s) => s.own) ? await sim.save() : null, walk = { x: me.x, y: 0, z: me.z }; N = n; await newIsland(S.seed, d && { ...resample(d, n), changed: true, gen: S.gen }).catch((x) => { console.error(x); fail('Не получилось сменить точность: ' + x.message); }); Object.assign(me, walk); me.look = undefined; });
 $('act').addEventListener('pointerdown', (e) => { e.preventDefault(); $('act').setPointerCapture(e.pointerId); use(true); }); for (const t of ['pointerup', 'pointercancel']) $('act').addEventListener(t, () => use(false));
 $('jump').addEventListener('pointerdown', (e) => { e.preventDefault(); me.jump = true; });
 const full = () => document.fullscreenElement; $('full').hidden = !document.fullscreenEnabled; $('full').addEventListener('click', () => { (full() ? document.exitFullscreen() : document.documentElement.requestFullscreen({ navigationUI: 'hide' })).catch(() => {}); }); document.addEventListener('fullscreenchange', () => { $('full').textContent = full() ? 'Выйти из полного экрана' : 'Во весь экран'; });

@@ -1,7 +1,7 @@
 // Материалы земли, коры, листьев и пены рисует видеокарта при запуске, картинок в игре нет.
 // Каждый слой: нормаль (r, g), высота b, оттенок a. Все слои бесшовные.
 import * as T from '../lib/three.min.js';
-export const LAYER = { rock: 0, sand: 1, grass: 2, dirt: 3, bark: 4, foam: 5, leaf: 6 };
+export const LAYER = { rock: 0, sand: 1, grass: 2, dirt: 3, bark: 4, foam: 5, leaf: 6, clay: 7, gravel: 8, strata: 9 };
 const GEN = `out vec4 o; uniform int uLayer;
 uint H(uvec2 v){ v=v*1664525u+1013904223u; v.x+=v.y*1664525u; v.y+=v.x*1664525u; v^=v>>16u; v.x+=v.y*1664525u; v.y+=v.x*1664525u; v^=v>>16u; return v.x^v.y; }
 float h1(vec2 p, vec2 per, float s){ ivec2 i=ivec2(mod(p,per)); return float(H(uvec2(i)+uvec2(uint(s)*131u+7u,uint(s)*57u))&0xffffffu)/16777215.; }
@@ -21,15 +21,18 @@ void main(){ vec2 u=vUv, id; float h=0., t=0.;
   else if(uLayer==3){ h=fbm(u,7.,6,41.)*.45; t=fbm(u,9.,4,42.)*.5; for(int k=0;k<3;k++){ float sc=k==0?9.:k==1?19.:37.; vec3 c=wor(u+(fbm(u,16.,2,44.)-.5)*.02,vec2(sc),45.+float(k),id); float r=.18+.24*h1(id,vec2(sc),48.+float(k)), pr=step(k==0?.68:.45,h1(id,vec2(sc),52.+float(k))); float q=c.x/r; if(q<1.&&pr>.5){ float ph=.30+sqrt(1.-q*q)*r*(k==0?1.3:k==1?.9:.6)+.05*fbm(u,40.,2,3.); if(ph>h){ h=ph; t=.5+.5*h1(id,vec2(sc),56.); } } } }
   else if(uLayer==4){ vec2 w=u+vec2((fbm(u,5.,3,61.)-.5)*.06,0.); vec3 c=wor(w,vec2(13.,4.),62.,id), d=wor(w,vec2(29.,9.),63.,id); h=smoothstep(.02,.45,c.y-c.x)*.6+smoothstep(0.,.4,d.y-d.x)*.25+fbm(u,20.,3,64.)*.15; t=fbm(u,6.,4,65.); }
   else if(uLayer==5){ vec2 w=u+(vec2(fbm(u,5.,4,71.),fbm(u,5.,4,72.))-.5)*.14; vec3 a=wor(w,vec2(7.),73.,id), b=wor(w,vec2(17.),74.,id), c=wor(w,vec2(41.),75.,id); float n=(1.-smoothstep(0.,.30,a.y-a.x))*.55+(1.-smoothstep(0.,.34,b.y-b.x))*.34+(1.-smoothstep(0.,.4,c.y-c.x))*.18; h=clamp(n*.72+fbm(u,6.,5,77.)*.42-.02,0.,1.); t=(1.-smoothstep(.1,.5,c.x)); }
+  else if(uLayer==7){ vec2 w=u+(vec2(fbm(u,8.,3,91.),fbm(u,8.,3,92.))-.5)*.05; vec3 a=wor(w,vec2(9.),93.,id), b=wor(w,vec2(23.),94.,id); float c1=smoothstep(.0,.085,a.y-a.x), c2=smoothstep(.0,.10,b.y-b.x), m=smoothstep(.40,.62,fbm(u,4.,3,95.)); h=.42+.20*c1*m+.10*c2*m+(1.-m)*.26+fbm(u,18.,4,96.)*.16-.06; t=fbm(u,7.,5,97.); } // глина: гладкая, местами в трещинах
+  else if(uLayer==8){ h=.10+fbm(u,30.,3,101.)*.15; t=.3; for(int k=0;k<4;k++){ float sc=k==0?8.:k==1?15.:k==2?27.:46.; vec3 c=wor(u+(fbm(u,20.,2,103.)-.5)*.015,vec2(sc),105.+float(k),id); float r=.34+.16*h1(id,vec2(sc),108.+float(k)); float q=c.x/r; if(q<1.&&h1(id,vec2(sc),112.+float(k))>(k<2?.35:.12)){ float ph=.22+pow(1.-q*q,.42)*(k==0?.62:k==1?.46:k==2?.34:.22)*(.75+.35*h1(id,vec2(sc),118.)); if(ph>h){ h=ph; t=h1(id,vec2(sc),116.); } } } } // окатанная галька
+  else if(uLayer==9){ float wv=fbm(u,3.,4,121.); float y=u.y*11.+wv*1.6; float i0=floor(y), f=fract(y); vec2 P=vec2(1.,11.); float a=h1(vec2(0.,i0),P,122.), b=h1(vec2(0.,i0+1.),P,122.); float led=mix(a,b,smoothstep(.72,1.,f)); vec3 c=wor(u+vec2(wv*.05,0.),vec2(5.,11.),124.,id); h=led*.48+.14*smoothstep(.0,.12,c.y-c.x)-.10*smoothstep(.10,.0,abs(f-.86))+fbm(u,10.,6,126.)*.34; t=mix(a,b,smoothstep(.6,1.,f))*.6+fbm(u,6.,4,128.)*.4; } // слоистая скала
   else { vec2 p=u; for(int k=0;k<4;k++){ float f=k<2?5.:7.; vec2 q=p*f,i=floor(q),g0=fract(q); for(int y=-1;y<=1;y++)for(int x=-1;x<=1;x++){ vec2 g=vec2(x,y),c=i+g; float s=80.+float(k)*7.; if(h1(c,vec2(f),s+5.)<.52) continue; float a=h1(c,vec2(f),s)*6.283; vec2 d=g0-g-h2(c,vec2(f),s+1.); d=vec2(d.x*cos(a)+d.y*sin(a),d.y*cos(a)-d.x*sin(a)); float L=.62,x1=d.x/L; float wd=.24*(1.-x1*x1)*(1.+.35*x1); if(abs(x1)<1.&&abs(d.y)<wd){ float hh=.35+.12*float(k)+.15*(1.-abs(d.y)/wd)-.06*(1.-smoothstep(0.,.02,abs(d.y))); if(hh>h){ h=hh; t=h1(c,vec2(f),s+3.)*.8+.2*abs(x1); } } } } }
   o=vec4(0.,0.,clamp(h,0.,1.),clamp(t,0.,1.)); }`;
 const NRM = `out vec4 o; uniform sampler2D t; uniform float uS,uP; void main(){ vec4 c=texture(t,vUv); vec2 e=vec2(uP,0.); float x=texture(t,vUv-e.xy).b-texture(t,vUv+e.xy).b, y=texture(t,vUv-e.yx).b-texture(t,vUv+e.yx).b; vec2 n=vec2(x,y)*uS; n/=sqrt(1.+dot(n,n)); o=vec4(n*.5+.5,c.b,c.a); }`;
 export function buildMaterials(P, S) {
   const mk = { depthBuffer: false, wrapS: T.RepeatWrapping, wrapT: T.RepeatWrapping };
   const tmp = new T.WebGLRenderTarget(S, S, { ...mk, type: T.HalfFloatType, minFilter: T.LinearFilter, magFilter: T.LinearFilter });
-  const arr = new T.WebGLArrayRenderTarget(S, S, 7, { ...mk, generateMipmaps: true }), x = arr.texture; x.wrapS = x.wrapT = T.RepeatWrapping; x.minFilter = T.LinearMipmapLinearFilter; x.magFilter = T.LinearFilter; x.generateMipmaps = true; x.anisotropy = S > 512 ? 8 : 2;
-  const a = P.mat(GEN, { uLayer: { value: 0 } }), b = P.mat(NRM, { t: { value: tmp.texture }, uS: { value: 1 }, uP: { value: 1 / S } }), k = S / 1024; const st = [16, 7, 7, 14, 10, 4, 6];
-  for (let i = 0; i < 7; i++) { a.uniforms.uLayer.value = i; P.run(a, tmp); b.uniforms.uS.value = st[i] * k; x.mipmapsAutoUpdate = i === 6; P.run(b, arr, i); }
+  const arr = new T.WebGLArrayRenderTarget(S, S, 10, { ...mk, generateMipmaps: true }), x = arr.texture; x.wrapS = x.wrapT = T.RepeatWrapping; x.minFilter = T.LinearMipmapLinearFilter; x.magFilter = T.LinearFilter; x.generateMipmaps = true; x.anisotropy = S > 512 ? 8 : 2;
+  const a = P.mat(GEN, { uLayer: { value: 0 } }), b = P.mat(NRM, { t: { value: tmp.texture }, uS: { value: 1 }, uP: { value: 1 / S } }), k = S / 1024; const st = [16, 7, 7, 14, 10, 4, 6, 9, 13, 15];
+  for (let i = 0; i < 10; i++) { a.uniforms.uLayer.value = i; P.run(a, tmp); b.uniforms.uS.value = st[i] * k; x.mipmapsAutoUpdate = i === 9; P.run(b, arr, i); }
   P.r.setRenderTarget(null); tmp.dispose(); a.dispose(); b.dispose(); return arr;
 }
 // Объёмный шум для облаков

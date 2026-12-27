@@ -22,7 +22,7 @@ export class Weather {
     this.turn(); this.gust = 1 + 0.22 * Math.sin(this.t * 0.31) * Math.sin(this.t * 0.17 + 1); this.vec.z = this.wind * this.gust; this.vec.w += dt * (0.8 + 0.7 * this.wind); // фаза копится, поэтому раскачка не прыгает при смене силы
     const v = 5 + 6 * this.wind; this.offset.x += this.vec.x * v * dt; this.offset.y += this.vec.y * v * dt;
   }
-  get rain() { const x = Math.min(1, Math.max(0, (this.wet - 0.45) / 0.4)); return x * 0.0034 * (0.75 + 0.3 * this.wind); }
+  get rain() { const x = Math.min(1, Math.max(0, (this.wet - 0.45) / 0.4)); return x * 0.0013 * (0.75 + 0.3 * this.wind); }
   // Куда дует: словами для меню
   get side() { const a = Math.atan2(-this.vec.x, this.vec.y); return ['северный', 'северо-восточный', 'восточный', 'юго-восточный', 'южный', 'юго-западный', 'западный', 'северо-западный'][((Math.round(-a / (Math.PI / 4)) % 8) + 8) % 8]; }
 }
