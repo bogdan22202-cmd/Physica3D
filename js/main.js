@@ -6,6 +6,7 @@ import { Sound } from './sound.js';
 import { loadIsland, saveIsland, loadMade, saveMade, resample } from './store.js';
 import { KINDS, advanceHour } from './weather.js';
 import { validHydro, planHydro, wallEdges, wallWidth } from './hydro.js';
+import { MAX_TIMBER, MAX_PARTS, timberRay, planPart, partID, partName, partCost, floorAt, collideParts } from './timber.js';
 import { REACH, MAX_HAND_CELL, treeKey, treeRay, nearPoint, planHandWall, wallCost, segmentDistance, collideWall, wallRay } from './manual.js';
 
 const $ = (id) => document.getElementById(id), canvas = $('c');
@@ -21,7 +22,7 @@ let N = +(params.get('n') || store.get('n3') || 1024); if (![256, 384, 512, 768,
 let tier = +(params.get('g') ?? store.get('g2') ?? (touch ? 1 : 2)); if (![0, 1, 2, 3].includes(tier)) tier = 1;
 let renderer, view, sim, island, hour = +(params.get('hour') || store.get('hour') || 9.5), clock = !params.has('hour') && store.get('clock') !== '0';
 let dayMinutes=+(store.get('dayMinutes')||90); if(![30,60,90,120,180].includes(dayMinutes))dayMinutes=90;
-const S = { tool: 0, hand:'dig', handDown:false, handProgress:0, handPreview:null, size: 7, speed: 1, walk: false, down: false, fresh: true, px: innerWidth / 2, py: innerHeight / 2, hover: !touch, springTap: false, ready: false, paused: false };
+const S = { tool: 0, hand:'dig', buildKind:'post', handDown:false, handProgress:0, handPreview:null, size: 7, speed: 1, walk: false, down: false, fresh: true, px: innerWidth / 2, py: innerHeight / 2, hover: !touch, springTap: false, ready: false, paused: false };
 // Камера: облёт вокруг точки или вид от первого лица
 const orb = { x: 0, y: 8, z: 0, yaw: 0.7, pitch: 0.24, dist: 1900, dt: 1900 }, LIM = WORLD * 0.47, FAR = 3800;
 const me = { x: 0, y: 0, z: 0, vy: 0, yaw: 0, pitch: -0.12, mx: 0, my: 0, bob: 0, water: 0 };
@@ -113,11 +114,13 @@ function tick(dt, elapsed=dt) {
   aim(); sim.pick(O, D, S.tool === 3);
   manualTick(dt);
   if (S.down && S.tool >= 1 && S.tool <= 3) { sim.brush(S.tool, S.size, dt * power(), S.fresh, S.tool === 2 ? MATS[S.mat] : null); S.fresh = false; if (S.tap) use(false); }
-  sim.advance(elapsed * S.speed); view.calm = Math.min(S.speed, 1.5);
+  sim.advance(elapsed * S.speed);
+  const yaw=Math.atan2(D.z,D.x),carryPose=S.walk?{x:O.x+Math.cos(yaw)*1.05,z:O.z+Math.sin(yaw)*1.05,y:O.y-.84,yaw:yaw+Math.PI/2,pitch:.02}:null;
+  sim.updateTimber(elapsed,S.speed,carryPose,getWalls());view.calm = Math.min(S.speed, 1.5);
   if (S.walk) sim.readProbe(me.x, me.z, me.x, me.z, me.x, me.z,handActive()&&S.hand==='axe'?S.handTree:null); else sim.readProbe(me.x, me.z, view.cam.position.x, view.cam.position.z, orb.x, orb.z);
   view.u.uTool.value = S.tool <= 4 && S.tool && (S.hover || S.down || S.walk) ? (S.tool === 4 ? 3 : S.tool) : 0; view.u.uR.value = S.tool === 4 ? 4 : Math.max(S.size, sim.L * 1.35); if(handActive()&&S.hand==='dig'&&$('cross').classList.contains('handOK')){view.u.uTool.value=1;view.u.uR.value=sim.L*1.05;}
   weather(elapsed);
-  view.updateHydro(sim,S.hydroFirst,handActive()?S.handPreview:S.hydroPreview); view.render(sim, dt); sound.update(sim, S, view, dt);
+  view.updateHydro(sim,S.hydroFirst,handActive()?S.handPreview:S.hydroPreview);view.updateManualObjects(sim,handActive()?S.partGuide:null); view.render(sim, dt); sound.update(sim, S, view, dt);
 }
 function rumble(dt) { // земля дрожит, когда стена воды рядом с камерой
   const w = sim.tsu; S.roar = 0; if (!w || !S.speed) return; const c = view.cam, d = Math.abs(c.position.x * w.dx + c.position.z * w.dz - w.pos), n = clamp(1 - d / (300 + w.height * 9), 0, 1) * clamp((w.pos - w.from) / 120, 0, 1); S.roar = n * n; const t = performance.now() / 1000, k = S.roar * (0.004 + w.height * 0.0001);
@@ -143,13 +146,13 @@ function moveWalk(dt) {
   const a = sim.vals, ground = a[0], depth = Math.max(0, a[1]), vx = a[4], vz = a[5], swim = clamp((depth - 0.5) / 0.9, 0, 1);
   let f = (keys.has('KeyW') || keys.has('ArrowUp')) - (keys.has('KeyS') || keys.has('ArrowDown')) - me.my, r = (keys.has('KeyD') || keys.has('ArrowRight')) - (keys.has('KeyA') || keys.has('ArrowLeft')) + me.mx;
   const l = Math.hypot(f, r); if (l > 1) { f /= l; r /= l; }
-  const sp = (keys.has('ShiftLeft') ? 11 : 5.5) * (1 - swim * 0.55), s = Math.sin(me.yaw), c = Math.cos(me.yaw), push = clamp(depth / 0.9, 0, 1) * 0.85;
+  const sp = (keys.has('ShiftLeft') ? 11 : 5.5) * (1 - swim * 0.55) * (sim.carried ? .7 : 1), s = Math.sin(me.yaw), c = Math.cos(me.yaw), push = clamp(depth / 0.9, 0, 1) * 0.85;
   const from={x:me.x,z:me.z};
   me.x = clamp(me.x + ((c * r - s * f) * sp + vx * push) * dt, -LIM, LIM); me.z = clamp(me.z + ((-s * r - c * f) * sp + vz * push) * dt, -LIM, LIM);
-  if (depth < 1 && a[22] < 0.4) blockTrees(ground); if (depth < 1.5) blockRocks(); blockWalls(from); // поваленное дерево не мешает
+  if (depth < 1 && a[22] < 0.4) blockTrees(ground); if (depth < 1.5) blockRocks(); blockWalls(from);collideParts(sim.parts,from,me); // поваленное дерево не мешает
   if (!sim.ready) return;
   if (me.y === 0) me.y = ground;
-  const foot = Math.max(ground, ground + depth - 1.35); // в глубокой воде плывём
+  const foot = Math.max(floorAt(sim.parts,me,ground), ground + depth - 1.35); // в глубокой воде плывём
   if (me.y <= foot + 0.05) { const up = (foot - me.y) * Math.min(1, dt * 14); me.y += me.y >= ground - 0.05 ? Math.min(up, 5 * dt) : up; /* накрыло водой: всплываем, а не выскакиваем */ me.vy = keys.has('Space') || me.jump ? 5.2 : 0; if (me.vy) me.y += 0.07; me.jump = false; } else me.vy -= 14 * dt;
   me.y = Math.max(me.y + me.vy * dt, Math.min(foot, me.y + 6 * dt)); if (me.y < ground - 0.5) me.y = ground;
   me.bob += Math.min(1, l) * sp * dt * (me.y < foot + 0.1 ? 1 : 0);
@@ -167,7 +170,7 @@ function blockTrees(ground) {
 
 // Стены совпадают с физическими гранями сетки; открытый шлюз не мешает проходу.
 let wallCache={sim:null,version:-1,segments:[]};
-function blockWalls(from){
+function getWalls(){
   if(wallCache.sim!==sim||wallCache.version!==sim.hydroVersion){
     const L=sim.L,w=x=>x*L-WORLD/2,segments=[];
     for(const item of sim.hydro){if(item.kind==='pump'||(item.kind==='gate'&&item.open))continue;
@@ -176,24 +179,25 @@ function blockWalls(from){
     }
     wallCache={sim,version:sim.hydroVersion,segments};
   }
-  for(const seg of wallCache.segments)collideWall(from,me,seg);
+  return wallCache.segments;
 }
+function blockWalls(from){for(const seg of getWalls())collideWall(from,me,seg);}
 
 /* ---------- ручные инструменты ---------- */
-const HAND_NAMES={dig:'Копать',axe:'Рубить',wall:'Строить'};
+const HAND_NAMES={dig:'Копать',axe:'Рубить',log:'Бревно',wall:'Строить'};
 const handActive=()=>S.walk&&!$('dock').classList.contains('open')&&!S.tool;
-function stopHand(){S.handDown=false;S.handProgress=0;S.handKey=null;S.handSnapshot=false;S.handPreview=null;S.handPreviewKey=null;S.handTree=null;}
+function stopHand(){S.handDown=false;S.handProgress=0;S.handKey=null;S.handSnapshot=false;S.handPreview=null;S.handPreviewKey=null;S.handTree=null;S.partGuide=null;S.partGuideKey=null;}
 function handUI(){
-  const active=handActive();$('hands').hidden=!active;document.body.classList.toggle('handMode',active);
+  const active=handActive();$('hands').hidden=!active;document.body.classList.toggle('handMode',active);$('handBuild').hidden=!(active&&S.hand==='wall');document.body.classList.toggle('handBuildMode',active&&S.hand==='wall');
   for(const b of document.querySelectorAll('#handTools button')){const on=b.dataset.hand===S.hand;b.classList.toggle('on',on);b.setAttribute('aria-pressed',on);}
   $('act').hidden=!(S.walk&&touch&&(active||S.tool>0&&S.tool<8));$('act').textContent=active?HAND_NAMES[S.hand]:NAMES[S.tool];
   if(!active)$('cross').classList.remove('handOK');
-  if(sim)$('woodStock').textContent='Дерево: '+sim.wood;
+  if(sim)$('woodStock').textContent='Дерево: '+sim.wood+(sim.carried?' · Бревно':'');
 }
 function selectHand(kind){if(!HAND_NAMES[kind]||!S.walk)return;stopHand();S.hand=kind;editor(false);handUI();}
 function handHUD(message,ok=false,progress=0){
   if($('handHint').textContent!==message)$('handHint').textContent=message;
-  const wood='Дерево: '+sim.wood;if($('woodStock').textContent!==wood)$('woodStock').textContent=wood;
+  const wood='Дерево: '+sim.wood+(sim.carried?' · Бревно':'');if($('woodStock').textContent!==wood)$('woodStock').textContent=wood;
   const percent=Math.round(clamp(progress,0,1)*100);$('handProgress').firstElementChild.style.width=percent+'%';$('handProgress').setAttribute('aria-valuenow',percent);
   $('cross').classList.toggle('handOK',ok);
 }
@@ -208,52 +212,68 @@ function candidateTree(groundHit,wallHit){
   return best;
 }
 function manualTick(dt){
-  if(!S.ready||!handActive()||!$('menu').hidden){S.handTree=null;S.handPreview=null;S.handPreviewKey=null;return;}
-  const v=sim.vals,p={x:v[16],y:v[17],z:v[18]};let wallHit=Infinity;for(const seg of wallCache.segments)wallHit=Math.min(wallHit,wallRay(seg,O,D));
+  if(!S.ready||!handActive()||!$('menu').hidden){S.handTree=null;S.handPreview=null;S.handPreviewKey=null;S.partGuide=null;S.partGuideKey=null;return;}
+  const v=sim.vals,p={x:v[16],y:v[17],z:v[18]};let wallHit=Infinity;for(const seg of getWalls())wallHit=Math.min(wallHit,wallRay(seg,O,D));
   const hit=sim.ready&&v[19]>.5&&nearPoint(p,O,D)&&Math.hypot(p.x-O.x,p.y-O.y,p.z-O.z)<wallHit?p:null;
-  let target=null,key='',seconds=1,label='',reason='';
+  const groundHit=hit?Math.hypot(p.x-O.x,p.y-O.y,p.z-O.z):Infinity;
+  let target=null,key='',seconds=1,label='',reason='',action=S.hand,guide=null;
+  const aimedBody=state=>{let body=null,dist=Math.min(wallHit,groundHit+.15);for(const b of sim.timber){if(b.state!==state)continue;const q=timberRay(b,O,D);if(q<dist){dist=q;body=b;}}return body;};
   if(S.hand==='axe'){
-    const t=S.handTree=candidateTree(hit,wallHit);
-    if(!t)reason='Подойди к дереву и наведи на ствол';
-    else if(Math.hypot(v[24]-t.x,v[25]-t.z)>.05)reason='Проверяю дерево…';
-    else if(v[27]>.40||Math.abs(v[26]-treeBase(t))>3.2)reason='Дерево уже повалено или подмыто';
-    else {target=t;key=treeKey(t);seconds=2.4*t.s;label='Рубить ствол';}
+    if(sim.carried){S.handTree=null;target=sim.carried;key=target.id;seconds=1.25;label='Распилить бревно в руках';action='saw';}
+    else {
+      const trunk=aimedBody('fallen'),t=S.handTree=trunk?null:candidateTree(hit,wallHit);
+      if(trunk){if(sim.timber.length>=MAX_TIMBER)reason='Освободи место для брёвен';else{target=trunk;key=trunk.id;seconds=1.3;label='Разделить ствол на брёвна';action='split';}}
+      else if(!t)reason='Наведи на ствол дерева';
+      else if(sim.timber.length>=MAX_TIMBER)reason='Слишком много брёвен в мире';
+      else if(Math.hypot(v[24]-t.x,v[25]-t.z)>.05)reason='Проверяю дерево…';
+      else if(v[27]>.40||Math.abs(v[26]-treeBase(t))>3.2)reason='Дерево уже повалено или подмыто';
+      else {target=t;key=treeKey(t);seconds=2.4*t.s;label='Рубить ствол';action='fell';}
+    }
+  }else if(S.hand==='log'){
+    S.handTree=null;
+    if(sim.carried){target=sim.carried;key=target.id;seconds=.3;label='Положить бревно';action='drop';}
+    else{const log=aimedBody('log');if(log){target=log;key=log.id;seconds=.45;label='Взять бревно';action='take';}else reason='Наведи на обрезанное бревно';}
   }else if(S.hand==='dig'){
     S.handTree=null;if(!hit)reason='Наведи на грунт в пределах 4,5 м';
     else if(hit.y<-3)reason='Слишком глубоко';
     else {target=hit;key='dig';seconds=.65;label='Копать грунт';}
   }else if(S.hand==='wall'){
     S.handTree=null;
-    if(sim.L>MAX_HAND_CELL)reason='Для постройки повысь точность воды';
+    if(S.buildKind!=='wall'){
+      const part=planPart(S.buildKind,hit,sim.parts,O,D);
+      if(!part)reason=S.buildKind==='beam'?'Наведи между верхами двух соседних стоек':'Выбери свободное место на грунте';
+      else if(part.kind==='post'&&Math.hypot(part.x-me.x,part.z-me.z)<.65)reason='Не под ногами';
+      else if(sim.parts.length>=MAX_PARTS)reason='Лимит деревянных деталей';
+      else{guide=part;key=partID(part);const cost=partCost(part);
+        if(sim.wood<cost)reason='Нужно дерева: '+cost;else {target=part;seconds=1.45;label=partName[part.kind]+' · '+cost+' дерева';action='part';}
+      }
+    }else if(sim.L>MAX_HAND_CELL)reason='Для стенки повысь точность воды';
     else if(!hit||hit.y<-2)reason='Наведи на землю или мелководье';
-    else {
+    else{
       const s=planHandWall(hit,D,sim.L),d=segmentDistance(me,s.a,s.b),cost=wallCost(sim.L),err=validHydro(sim.hydro,s,sim.N);
       key=[s.a.x,s.a.z,s.b.x,s.b.z,s.crest].join(':');
-      if(err){reason=err;key='';}
-      else if(d<.85||d>REACH){reason='Подбери место рядом, не под ногами';key='';}
+      if(err){reason=err;key='';}else if(d<.85||d>REACH){reason='Подбери место рядом, не под ногами';key='';}
       else {if(S.handPreviewKey!==key){S.handPreview=s;S.handPreviewKey=key;}
-        if(sim.wood<cost)reason='Нужно дерева: '+cost;
-        else {target=s;seconds=2;label='Строить стенку · '+cost+' дерева';}
+        if(sim.wood<cost)reason='Нужно дерева: '+cost;else{target=s;seconds=2;label='Стенка · '+cost+' дерева';action='wall';}
       }
     }
-    if(!key||S.handPreviewKey!==key){S.handPreview=null;S.handPreviewKey=null;}
   }
-  if(S.hand!=='wall'){S.handPreview=null;S.handPreviewKey=null;}
+  if(!guide){S.partGuide=null;S.partGuideKey=null;}else if(S.partGuideKey!==key){S.partGuide=guide;S.partGuideKey=key;}
+  if(S.hand!=='wall'||S.buildKind!=='wall'||!key||S.handPreviewKey!==key){S.handPreview=null;S.handPreviewKey=null;}
   if(!target||!S.handDown){S.handProgress=0;S.handKey=null;handHUD(reason||label,!!target);return;}
   if(key!==S.handKey){S.handKey=key;S.handProgress=0;}
-  S.handProgress+=dt/seconds;
-  handHUD(label,true,S.handProgress);
+  S.handProgress+=dt/seconds;handHUD(label,true,S.handProgress);
   if(S.handProgress<1)return;
   if(!S.handSnapshot){sim.snapshot();showUndo();S.handSnapshot=true;}
-  if(S.hand==='dig'){
-    sim.brush(1,sim.L*1.05,.18,true,null,REACH);S.handProgress=0;return;
-  }
-  if(S.hand==='axe'){
-    const count=sim.fellTree(target);if(count){sim.lightDirty=2;tip('Добыто дерева: +'+count);doSave();}
-  }else {
-    const cost=wallCost(sim.L);if(sim.wood>=cost&&!validHydro(sim.hydro,target,sim.N)){sim.wood-=cost;sim.hydro.push(target);hydroChanged();tip('Деревянная стенка построена');}
-  }
-  stopHand();handUI();
+  if(action==='dig'){sim.brush(1,sim.L*1.05,.18,true,null,REACH);S.handProgress=0;return;}
+  if(action==='fell'){if(sim.fellTree(target,v[26],Math.atan2(target.z-me.z,target.x-me.x))){sim.lightDirty=2;tip('Дерево падает');}}
+  else if(action==='split'){if(sim.cutTrunk(target))tip('Получено два бревна');}
+  else if(action==='take'){if(sim.takeLog(target))tip('Бревно в руках. Рубить — распилить; Бревно — положить');}
+  else if(action==='drop'){if(sim.dropLog())tip('Бревно положено');}
+  else if(action==='saw'){const count=sim.sawLog();if(count)tip('Доски в запас: +'+count);}
+  else if(action==='part'){if(sim.createPart(target))tip(partName[target.kind]+' установлена');}
+  else {const cost=wallCost(sim.L);if(sim.wood>=cost&&!validHydro(sim.hydro,target,sim.N)){sim.wood-=cost;sim.hydro.push(target);hydroChanged();tip('Деревянная стенка построена');}}
+  stopHand();handUI();doSave();
 }
 
 /* ---------- сохранение на устройстве ---------- */
@@ -330,7 +350,7 @@ canvas.addEventListener('wheel', (e) => { e.preventDefault(); if (S.walk) { setS
 addEventListener('blur', () => { keys.clear(); use(false); });
 addEventListener('keydown', (e) => {
   if (e.target.matches?.('select,input,button')) return; if (e.code === 'Space') e.preventDefault(); keys.add(e.code); if (e.repeat) return;
-  const d = /^Digit([1-8])$/.exec(e.code); if(d&&handActive()&&+d[1]<=3)selectHand(['dig','axe','wall'][+d[1]-1]);else if(d){editor(true);setTool(+d[1]);} if(e.code==='KeyE'&&handActive())use(true); if (e.code === 'KeyF' && S.ready) setWalk(!S.walk); if (e.code === 'KeyZ' && S.ready) $('undo').click();
+  const d = /^Digit([1-8])$/.exec(e.code); if(d&&handActive()&&+d[1]<=4)selectHand(['dig','axe','log','wall'][+d[1]-1]);else if(d){editor(true);setTool(+d[1]);} if(e.code==='KeyE'&&handActive())use(true); if (e.code === 'KeyF' && S.ready) setWalk(!S.walk); if (e.code === 'KeyZ' && S.ready) $('undo').click();
   if (e.code === 'Escape') { $('menu').hidden = true; cancelHydro(); }
   if (e.code === 'BracketLeft') setSize(S.size - 1.5); if (e.code === 'BracketRight') setSize(S.size + 1.5);
 });
@@ -399,8 +419,8 @@ function powUI() { if (!POW[S.tool] && POW[S.tool] !== 0) return; $('pow').value
 $('pow').addEventListener('input', (e) => { POW[S.tool] = +e.target.value; powUI(); store.set('pow' + S.tool, POW[S.tool]); });
 function setSize(v) { S.size = clamp(v, 2.5, 26); $('size').value = S.size; }
 function setWalk(on) {
-  stopHand(); S.walk = on; use(false); if(on)editor(false); $('walk').textContent = on ? 'Сверху' : 'Пешком'; $('walk').classList.toggle('on', on); $('cross').hidden = !on; $('stick').hidden = !(on && touch); $('act').hidden = !(on && touch && S.tool > 0 && S.tool < 8); $('jump').hidden = !(on && touch);
-  if (on) { me.y = 0; sim.stale(); me.yaw = orb.yaw; if (me.look !== undefined) { me.yaw = me.look; me.pitch = -0.12; me.look = undefined; } else { me.x = orb.x; me.z = orb.z; } if (S.size > 8) setSize(4); tip(touch ? 'Выбери инструмент снизу и удерживай кнопку действия' : 'WASD — идти, 1–3 — инструменты, удерживай ЛКМ или E'); }
+  stopHand();if(!on&&sim?.carried)sim.dropLog(); S.walk = on; use(false); if(on)editor(false); $('walk').textContent = on ? 'Сверху' : 'Пешком'; $('walk').classList.toggle('on', on); $('cross').hidden = !on; $('stick').hidden = !(on && touch); $('act').hidden = !(on && touch && S.tool > 0 && S.tool < 8); $('jump').hidden = !(on && touch);
+  if (on) { me.y = 0; sim.stale(); me.yaw = orb.yaw; if (me.look !== undefined) { me.yaw = me.look; me.pitch = -0.12; me.look = undefined; } else { me.x = orb.x; me.z = orb.z; } if (S.size > 8) setSize(4); tip(touch ? 'Выбери инструмент снизу и удерживай кнопку действия' : 'WASD — идти, 1–4 — инструменты, удерживай ЛКМ или E'); }
   else { document.exitPointerLock?.(); orb.x = me.x; orb.z = me.z; orb.yaw = me.yaw; orb.dt = Math.min(orb.dt, 90); orb.dist = 20; orb.lift = 0; orb.pitch = 0.5; }
   handUI();
 }
@@ -445,13 +465,14 @@ const clockUI = () => { $('clock').textContent = clock ? 'Остановить �
 $('sky').addEventListener('change', (e) => { view.weather.set(e.target.value); store.set('weather', e.target.value); });
 function hourUI() { if (document.activeElement !== $('hour')) $('hour').value = hour; const m = Math.floor(hour * 60 + 0.01); $('hourV').textContent = `${m / 60 | 0}:${String(m % 60).padStart(2, '0')}`; }
 $('qual').value = N; $('qual').addEventListener('change', async (e) => { const n = +e.target.value; store.set('n3', n); if (!S.ready) return location.reload(); const d = sim.changed || sim.springs.some((s) => s.own) ? await sim.save() : null, walk = { x: me.x, y: 0, z: me.z }; N = n; await newIsland(S.seed, d && { ...resample(d, n), changed: true, gen: S.gen }).catch((x) => { console.error(x); fail('Не получилось сменить точность: ' + x.message); }); Object.assign(me, walk); me.look = undefined; });
+$('handPart').addEventListener('change',e=>{S.buildKind=e.target.value;stopHand();e.target.blur();});
 document.querySelectorAll('#handTools button').forEach(b=>b.addEventListener('click',()=>{selectHand(b.dataset.hand);b.blur();}));
 $('act').addEventListener('pointerdown', (e) => { e.preventDefault(); $('act').setPointerCapture(e.pointerId); use(true); }); for (const t of ['pointerup', 'pointercancel','lostpointercapture']) $('act').addEventListener(t, () => use(false));
 $('jump').addEventListener('pointerdown', (e) => { e.preventDefault(); me.jump = true; });
 const full = () => document.fullscreenElement; $('full').hidden = !document.fullscreenEnabled; $('full').addEventListener('click', () => { (full() ? document.exitFullscreen() : document.documentElement.requestFullscreen({ navigationUI: 'hide' })).catch(() => {}); }); document.addEventListener('fullscreenchange', () => { $('full').textContent = full() ? 'Выйти из полного экрана' : 'Во весь экран'; });
 // ползунок отпускает клавиатуру, иначе стрелки крутят его, а не камеру
 document.querySelectorAll('input[type=range]').forEach((r) => r.addEventListener('change', () => r.blur()));
-$('help').textContent = touch ? 'Один палец крутит камеру, два двигают и приближают.\nИнструменты лежат в «Редакторе»: выбери один, и палец начнёт работать. Нажми на него ещё раз, чтобы убрать.' : 'Левая кнопка: инструмент. Правая: крутить камеру. Колесо: ближе и дальше. WASD: двигаться. Пешком: 1–3 — ручные инструменты, удерживай ЛКМ или E. Редактор: 1–8, [ и ]: размер. F: пешком, Z: отменить.';
+$('help').textContent = touch ? 'Один палец крутит камеру, два двигают и приближают.\nИнструменты лежат в «Редакторе»: выбери один, и палец начнёт работать. Нажми на него ещё раз, чтобы убрать.' : 'Левая кнопка: инструмент. Правая: крутить камеру. Колесо: ближе и дальше. WASD: двигаться. Пешком: 1–4 — ручные инструменты, удерживай ЛКМ или E. Редактор: 1–8, [ и ]: размер. F: пешком, Z: отменить.';
 setTool(0);
 
 if (boot()) {

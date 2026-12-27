@@ -10,7 +10,8 @@ import * as T from '../lib/three.min.js';
 import { WORLD } from './island.js';
 import { Passes } from './fullscreen.js';
 import { copyHydro, makeHydroMaps } from './hydro.js';
-import { copyManual, treeKey, treeYield } from './manual.js';
+import { copyManual, treeKey } from './manual.js';
+import { MAX_TIMBER, fallingTree, splitTree, timberPoints, stepTimber, partCost, partID, MAX_PARTS } from './timber.js';
 
 // Цунами: стена воды идёт с моря по прямой, перед ней море отступает. uTs = направление, путь фронта, высота.
 // Эта же формула рисует волну за краем карты, поэтому она видна издалека и без стыков.
@@ -118,6 +119,7 @@ void main(){ float t=.3,pt=0.; o=vec4(0); for(int i=0;i<480;i++){ vec3 p=uO+uD*t
     if(g<0.){ float a=pt,b=t; for(int k=0;k<10;k++){ float m=.5*(a+b); vec3 q=uO+uD*m; if(q.y<H(q.xz)) b=m; else a=m; } vec3 q=uO+uD*b; if(max(abs(q.x),abs(q.z))<${HW}) o=vec4(q,1.); return; }
     pt=t; t+=max(.3+t*.0012,g*.45); if(t>8000.) return; } }`;
 // Значения в точках, нужных процессору: игрок, скорость, камера, цель камеры, курсор, шум воды вокруг
+const TIMBER_PROBE = `out vec4 o; uniform sampler2D tTimberPts; void main(){vec4 p=texelFetch(tTimberPts,ivec2(int(gl_FragCoord.x),0),0);vec2 q=(p.xy/${W}+.5)*float(N)-.5;vec4 a=bl(tA,q),v=bl(tV,q);o=vec4(a.xy,v.xy);}`;
 const PROBE = `out vec4 o; uniform vec4 uPts; uniform vec2 uPt2; uniform sampler2D tP1,tWind; uniform vec3 uHandTree;
 void main(){ int i=int(gl_FragCoord.x); vec2 p=i<2?uPts.xy:i==2?uPts.zw:uPt2; if(i==4){ o=texelFetch(tP1,ivec2(0),0); return; } vec2 q=(p/${W}+.5)*float(N)-.5;
   if(i==1){ o=bl(tV,q); return; } if(i==6){ if(uHandTree.z>.5){ivec2 tc=ivec2((uHandTree.xy/${W}+.5)*float(N));o=vec4(uHandTree.xy,rd(tA,tc).x,rd(tG,tc).z);return;} o=vec4(ground(texelFetch(tP1,ivec2(0),0).xz/${W}+.5).rgb,rd(tA,ivec2((texelFetch(tP1,ivec2(0),0).xz/${W}+.5)*float(N))).w); return; }
@@ -180,7 +182,7 @@ void main(){ vec2 p=(vUv-.5)*${W}, d=uWind.xy; float h=H(p), m=0., t=14., av=0.;
 
 export class Sim {
   constructor(renderer, N, island, saved) {
-    this.r = renderer; this.N = N; this.L = WORLD / N; this.DT = 0.040 * this.L; this.time = 0; this.springs = saved?.springs || island.springs.slice(); this.undo = []; this.hydro = copyHydro(saved?.hydro || []); this.hydroVersion = 0; const hand=copyManual(saved?.manual); this.wood=hand.wood; this.felled=new Set(hand.felled); this.manualVersion=0;
+    this.r = renderer; this.N = N; this.L = WORLD / N; this.DT = 0.040 * this.L; this.time = 0; this.springs = saved?.springs || island.springs.slice(); this.undo = []; this.hydro = copyHydro(saved?.hydro || []); this.hydroVersion = 0; const hand=copyManual(saved?.manual); this.wood=hand.wood; this.felled=new Set(hand.felled); this.manualVersion=0;this.timber=hand.timber;this.parts=hand.parts;this.partsVersion=0;this.timberSamples=new Map();
     this.rain = 0; this.erosion = 1; this.wave = 1; this.tsu = null; this.flood = 0; this.floodH = 1; this.phase = 0; this.acc = 0; this.steps = 0; this.mix = 1; this.lightDirty = 0; this.edited = false; /* есть что сохранить */ this.changed = false; /* рельеф уже не тот, что создан вначале */ this.gen = 0;
     this.P = new Passes(renderer);
     const rt = (w, h, { n = 1, half = false, types, fmt = T.RGBAFormat } = {}) => { const t = new T.WebGLRenderTarget(w, h, { count: n, type: half ? T.HalfFloatType : T.FloatType, format: fmt, depthBuffer: false, minFilter: half ? T.LinearFilter : T.NearestFilter, magFilter: half ? T.LinearFilter : T.NearestFilter }); types?.forEach((x, i) => { t.textures[i].type = x; }); return t; };
@@ -191,8 +193,8 @@ export class Sim {
     const w = N / 16; this.wetN = w; this.wetRT = new T.WebGLRenderTarget(w, w, { depthBuffer: false, minFilter: T.NearestFilter, magFilter: T.NearestFilter }); this.wetBuf = new Uint8Array(w * w * 4); this.wetMap = new Uint8Array(w * w).fill(1);
     this.painted = !!saved?.soil; this.stir = 0; this.roll = 0; const sz = Math.sqrt(island.soil.length / 4), so = this.soil0 = new T.DataTexture(island.soil, sz, sz, T.RGBAFormat, T.UnsignedByteType); so.minFilter = so.magFilter = T.LinearFilter; so.needsUpdate = true; const mkSoil = () => new T.WebGLRenderTarget(SOIL, SOIL, { type: T.HalfFloatType, depthBuffer: false, minFilter: T.LinearFilter, magFilter: T.LinearFilter }); this.mkSoil = mkSoil; this.so = [mkSoil(), mkSoil()];
     const S = island.shore, st = new T.DataTexture(S.data, S.n, S.n, T.RGBAFormat, T.HalfFloatType); st.minFilter = st.magFilter = T.LinearFilter; st.needsUpdate = true;
-    const v = (value) => ({ value }); this.u = { tSoil: v(so), tSoil0: v(so), uUnpack: v(0), tA: v(null), tQ: v(null), tV: v(null), tG: v(null), tP0: v(null), tP1: v(null), tH: v(null), tS: v(null), tShore: v(st), tSrc: v(this.src.texture), tBarrier: v(null), tPump: v(null), uBarriers: v(0), dt: v(this.DT), L: v(this.L), N: v(N), uTime: v(0), uWave: v(1), uTs: v(new T.Vector4()), uSpr: v(Array.from({ length: MAX_SPRINGS }, () => new T.Vector4())), uRain: v(0), uEro: v(1), uFl: v(0), uR: v(6), uAmt: v(0), uTool: v(0), uO: v(new T.Vector3()), uD: v(new T.Vector3()), uSurf: v(0), uNear: v(0), uPts: v(new T.Vector4()), uPt2: v(new T.Vector2()), uSun: v(new T.Vector3()), uCell: v(this.L * 2), uDt: v(0), tTree: v(null), tLog: v(null), tLogB: v(null), tHa: v(null), uMix: v(1), uWind: v(new T.Vector4(1, 0, 1, 0)), tWind: v(null), tDebris: v(so), uMatl: v(new T.Vector4()), uStone: v(0), uReach:v(0),uHandTree:v(new T.Vector3()) }; this.wind = rt(256, 256, { half: true }); this.u.tWind.value = this.wind.texture;
-    this.m = {}; for (const [k, f] of Object.entries({ FLUX, WATER, PUMP, EROSION, BRUSH, PICK, PROBE, HEIGHTS, SURFACE, LIGHT, COPY, SRC, WETMAP, WIND, LOG, ROCK, COPY1, SOIL0, PAINT, STIR })) this.m[k] = this.P.mat(HEAD + f, this.u);
+    const v = (value) => ({ value }); this.u = { tSoil: v(so), tSoil0: v(so), uUnpack: v(0), tA: v(null), tQ: v(null), tV: v(null), tG: v(null), tP0: v(null), tP1: v(null), tH: v(null), tS: v(null), tShore: v(st), tSrc: v(this.src.texture), tBarrier: v(null), tPump: v(null), uBarriers: v(0), dt: v(this.DT), L: v(this.L), N: v(N), uTime: v(0), uWave: v(1), uTs: v(new T.Vector4()), uSpr: v(Array.from({ length: MAX_SPRINGS }, () => new T.Vector4())), uRain: v(0), uEro: v(1), uFl: v(0), uR: v(6), uAmt: v(0), uTool: v(0), uO: v(new T.Vector3()), uD: v(new T.Vector3()), uSurf: v(0), uNear: v(0), uPts: v(new T.Vector4()), uPt2: v(new T.Vector2()), uSun: v(new T.Vector3()), uCell: v(this.L * 2), uDt: v(0), tTree: v(null), tLog: v(null), tLogB: v(null), tHa: v(null), uMix: v(1), uWind: v(new T.Vector4(1, 0, 1, 0)), tWind: v(null), tDebris: v(so), uMatl: v(new T.Vector4()), uStone: v(0), uReach:v(0),uHandTree:v(new T.Vector3()),tTimberPts:v(null) }; this.wind = rt(256, 256, { half: true }); this.u.tWind.value = this.wind.texture;
+    this.m = {}; for (const [k, f] of Object.entries({ FLUX, WATER, PUMP, EROSION, BRUSH, PICK, PROBE, TIMBER_PROBE, HEIGHTS, SURFACE, LIGHT, COPY, SRC, WETMAP, WIND, LOG, ROCK, COPY1, SOIL0, PAINT, STIR })) this.m[k] = this.P.mat(HEAD + f, this.u);
     const tex = (d) => { const t = new T.DataTexture(d, N, N, T.RGBAFormat, T.FloatType); t.needsUpdate = true; return t; }, zero = tex(new Float32Array(N * N * 4));
     this.A = tex(saved?.data || island.data); this.G = tex(saved?.veg || island.veg); this.Vt = zero; this.init = [this.A, this.G, zero]; this.shoreTex = st;
     for (const t of [...this.q, ...this.p]) { renderer.setRenderTarget(t); renderer.setClearColor(0, 0); renderer.clear(true, false, false); } this.Q = this.q[0].texture; if (saved?.soil) { const t = new T.DataTexture(saved.soil, SOIL, SOIL, T.RGBAFormat, T.UnsignedByteType); t.minFilter = t.magFilter = T.LinearFilter; t.needsUpdate = true; this.u.tDebris.value = t; this.u.uUnpack.value = PACK; this.run('SOIL0', this.so[0]); t.dispose(); } else { this.u.uUnpack.value = -1; this.run('SOIL0', this.so[0]); } this.u.uUnpack.value = 0; this.useSoil(); this.setSprings(); this.setHydro(); this.show(); this.show();
@@ -268,14 +270,40 @@ export class Sim {
     const n = LOGS * LOGS, d = new Float32Array(n * 4), k = Math.max(1, trees.length / n); this.treeSlots=new Map(); for (let i = 0; i < n && i * k < trees.length; i++) { const t = trees[Math.floor(i * k)],id=treeKey(t); this.treeSlots.set(id,{i,s:t.s});d.set([t.x, t.z, this.felled.has(id)?0:t.s, t.kind === 'palm' ? 1 : 0], i * 4); }
     const t = this.trees = new T.DataTexture(d, LOGS, LOGS, T.RGBAFormat, T.FloatType); t.needsUpdate = true; this.u.tTree.value = t; const mk = () => new T.WebGLRenderTarget(LOGS, LOGS, { count: 2, type: T.FloatType, depthBuffer: false, minFilter: T.NearestFilter, magFilter: T.NearestFilter }); this.logs = [mk(), mk()]; for (const x of this.logs) { this.r.setRenderTarget(x); this.r.setClearColor(0, 0); this.r.clear(true, false, false); }
   }
-  manualState(){return {wood:this.wood,felled:[...this.felled]};}
+  manualState(saving=false){return {wood:this.wood,felled:[...this.felled],timber:this.timber.map(b=>({...b,...(saving&&b.state==='carried'?{state:'log',vx:0,vy:0,vz:0}:null)})),parts:this.parts.map(p=>({...p}))};}
+  get carried(){return this.timber.find(b=>b.state==='carried');}
+  markManual(){this.changed=this.edited=true;}
+  createPart(p){const cost=partCost(p);if(this.wood<cost||this.parts.length>=MAX_PARTS||this.parts.some(q=>partID(q)===partID(p)))return false;this.wood-=cost;this.parts.push({...p});this.partsVersion++;this.markManual();return true;}
+  cutTrunk(b){const i=this.timber.indexOf(b);if(i<0||this.timber.length>=MAX_TIMBER)return false;const logs=splitTree(b);if(!logs.length)return false;this.timber.splice(i,1,...logs);this.timberSamples.delete(b.id);this.markManual();return true;}
+  takeLog(b){if(this.carried||b.state!=='log'||!this.timber.includes(b))return false;b.state='carried';b.vx=b.vy=b.vz=0;this.timberSamples.delete(b.id);this.markManual();return true;}
+  dropLog(){const b=this.carried;if(!b)return false;b.state='log';b.vx=b.vy=b.vz=0;this.timberSamples.delete(b.id);this.markManual();return true;}
+  sawLog(){const b=this.carried;if(!b)return 0;this.timber.splice(this.timber.indexOf(b),1);this.timberSamples.delete(b.id);this.wood+=b.wood;this.markManual();return b.wood;}
+  sampleTimber(realDt){
+    if(!this.timber.some(b=>b.state!=='carried'))return;
+    this.timberWait=(this.timberWait||0)+realDt;if(this.timberBusy||this.timberWait<.1)return;this.timberWait=0;
+    const width=MAX_TIMBER*3;if(!this.timberProbe){const d=new Float32Array(width*4);this.timberPos=new T.DataTexture(d,width,1,T.RGBAFormat,T.FloatType);this.timberPos.needsUpdate=true;this.timberProbe=new T.WebGLRenderTarget(width,1,{type:T.FloatType,depthBuffer:false,minFilter:T.NearestFilter,magFilter:T.NearestFilter});this.timberBuf=new Float32Array(width*4);}
+    const bodies=this.timber.filter(b=>b.state!=='carried').slice(0,MAX_TIMBER),data=this.timberPos.image.data,probe=this.timberProbe;data.fill(0);
+    bodies.forEach((b,i)=>timberPoints(b).forEach((p,j)=>data.set([p.x,p.z,0,0],(i*3+j)*4)));
+    this.timberPos.needsUpdate=true;this.u.tTimberPts.value=this.timberPos;this.run('TIMBER_PROBE',probe);this.timberBusy=true;
+    this.r.readRenderTargetPixelsAsync(probe,0,0,width,1,this.timberBuf).then(()=>{
+      if(this.timberProbe!==probe)return;for(let i=0;i<bodies.length;i++){const b=bodies[i];if(!this.timber.includes(b)||b.state==='carried')continue;const vals=[];for(let j=0;j<3;j++){const k=(i*3+j)*4;vals.push({g:this.timberBuf[k],d:Math.max(0,this.timberBuf[k+1]),vx:this.timberBuf[k+2],vz:this.timberBuf[k+3]});}this.timberSamples.set(b.id,vals);}this.timberBusy=false;
+    },()=>{this.timberBusy=false;});
+  }
+  updateTimber(realDt,speed,pose,walls=[]){
+    const carried=this.carried;if(carried&&pose){Object.assign(carried,pose);carried.vx=carried.vy=carried.vz=0;}
+    this.sampleTimber(realDt);
+    const dt=Math.min(.5,realDt*speed);if(dt<=0)return;
+    const count=Math.ceil(dt/.035);let moved=false;
+    for(const b of this.timber){const sample=this.timberSamples.get(b.id);if(!sample)continue;for(let j=0;j<count;j++)moved=stepTimber(b,dt/count,sample,walls)||moved;}
+    if(moved)this.edited=true;
+  }
   syncFelled(){
     if(this.trees){for(const [id,{i,s}] of this.treeSlots)this.trees.image.data[i*4+2]=this.felled.has(id)?0:s;this.trees.needsUpdate=true;}
     this.manualVersion++;
   }
-  fellTree(tree){
-    const id=treeKey(tree);if(this.felled.has(id))return 0;
-    const count=treeYield(tree);this.felled.add(id);this.wood+=count;this.syncFelled();this.changed=this.edited=true;return count;
+  fellTree(tree,y=tree.b,yaw=0){
+    const id=treeKey(tree);if(this.felled.has(id)||this.timber.length>=MAX_TIMBER)return 0;
+    this.felled.add(id);this.timber.push(fallingTree(tree,y,yaw));this.syncFelled();this.markManual();return 1;
   }
   // Валуны: место каждого считает видеокарта, список для рисования обновляется по её ответу
   boulders(rocks, moved) {
@@ -292,12 +320,12 @@ export class Sim {
   // Снимок перед каждым мазком, чтобы его можно было отменить
   snapshot() { const t = this.undo.length >= 3 ? this.undo.shift() : { rt: this.mk(), soil: this.mkSoil() }; this.run('COPY', t.rt); this.u.tDebris.value = this.soil; this.run('SOIL0', t.soil); t.painted = this.painted; t.rocks = this.rockPos; t.springs = this.springs.map((s) => ({ ...s })); t.hydro=copyHydro(this.hydro);t.manual=this.manualState(); this.undo.push(t); }
   restore() {
-    const t = this.undo.pop(); if (!t) return false; const d = this.other(this.ag, this.used()); [this.A, this.G] = t.rt.textures; this.run('COPY', d); [this.A, this.G] = d.textures; this.u.tDebris.value = t.soil.texture; this.run('SOIL0', this.so[1]); this.so.reverse(); this.useSoil(); this.painted = t.painted; t.soil.dispose(); if (this.rk) { this.rkGen = (this.rkGen || 0) + 1; const s = new Float32Array(ROCKS * ROCKS * 4); if (t.rocks) s.set(t.rocks); else { const d = this.rockT.image.data; for (let i = 0; i < this.nRocks; i++) s.set([d[i * 4], d[i * 4 + 1], -999, 0], i * 4); } this.setRocks(s); this.rockPos = s; this.rockNew = true; } this.stir = this.roll = 0; this.springs = t.springs; this.setSprings(); this.hydro=copyHydro(t.hydro);this.setHydro();const hand=copyManual(t.manual);this.wood=hand.wood;this.felled=new Set(hand.felled);this.syncFelled(); t.rt.dispose(); this.tsu = null; this.flood = 0; this.u.uTs.value.w = 0; for (const x of this.logs || []) { this.r.setRenderTarget(x); this.r.setClearColor(0, 0); this.r.clear(true, false, false); } // Отмена не должна завершать незаконченный шаг от старого состояния.
+    const t = this.undo.pop(); if (!t) return false; const d = this.other(this.ag, this.used()); [this.A, this.G] = t.rt.textures; this.run('COPY', d); [this.A, this.G] = d.textures; this.u.tDebris.value = t.soil.texture; this.run('SOIL0', this.so[1]); this.so.reverse(); this.useSoil(); this.painted = t.painted; t.soil.dispose(); if (this.rk) { this.rkGen = (this.rkGen || 0) + 1; const s = new Float32Array(ROCKS * ROCKS * 4); if (t.rocks) s.set(t.rocks); else { const d = this.rockT.image.data; for (let i = 0; i < this.nRocks; i++) s.set([d[i * 4], d[i * 4 + 1], -999, 0], i * 4); } this.setRocks(s); this.rockPos = s; this.rockNew = true; } this.stir = this.roll = 0; this.springs = t.springs; this.setSprings(); this.hydro=copyHydro(t.hydro);this.setHydro();const hand=copyManual(t.manual);this.wood=hand.wood;this.felled=new Set(hand.felled);this.timber=hand.timber;this.parts=hand.parts;this.partsVersion++;this.timberSamples.clear();this.syncFelled(); t.rt.dispose(); this.tsu = null; this.flood = 0; this.u.uTs.value.w = 0; for (const x of this.logs || []) { this.r.setRenderTarget(x); this.r.setClearColor(0, 0); this.r.clear(true, false, false); } // Отмена не должна завершать незаконченный шаг от старого состояния.
     this.phase=0;this.acc=0;this.mix=1;this.gT=0;this.Gp=this.G;this.Vt=this.init[2];
     for(const q of this.q){this.r.setRenderTarget(q);this.r.setClearColor(0,0);this.r.clear(true,false,false);}this.Q=this.q[0].texture;
     this.show(); this.show(); this.lightDirty = 2; this.edited = this.changed = true; return true; }
   async save() {
-    const manual=this.manualState(),hydro=copyHydro(this.hydro),springs=this.springs.map(x=>({...x}));
+    const manual=this.manualState(true),hydro=copyHydro(this.hydro),springs=this.springs.map(x=>({...x}));
     const N = this.N, find = (t) => { for (const p of [...this.av, ...this.ag]) { const i = p.textures.indexOf(t); if (i >= 0) return [p, i]; } }, a = find(this.A), g = find(this.G); if (!a) return null;
     const data = new Float32Array(N * N * 4), half = g && new Uint16Array(N * N * 4), read = (t, buf) => this.r.readRenderTargetPixelsAsync(t[0], 0, 0, N, N, buf, undefined, t[1]); const soil = this.painted ? new Uint16Array(SOIL * SOIL * 4) : null; await Promise.all([read(a, data), g && read(g, half), soil && this.r.readRenderTargetPixelsAsync(this.so[0], 0, 0, SOIL, SOIL, soil)]); if (this.r.getContext().isContextLost()) return null; // видеокарта сбросилась: в буфере мусор
     const cover = new Uint8Array(N * N * 2), un = (h) => { const e = h >> 10; return 255 * Math.min(1, e ? (1 + (h & 1023) / 1024) * 2 ** (e - 15) : 0); }, G = this.init[1].image.data; // cover: трава и поваленные деревья
@@ -316,5 +344,5 @@ export class Sim {
   tsunami(dx, dz, from, hit, height) { this.hitOn = false; this.floodH = height / 24; this.tsu = { dx, dz, from, hit, height, pos: from, a: from, b: from }; this.flood = height > 30 ? 420 : 320; this.edited = this.changed = true; }
   tsuAt(pos, out) { const w = this.tsu; if (!w) return out.set(1, 0, 0, 0); const s = (a, b, x) => { x = Math.min(1, Math.max(0, (x - a) / (b - a))); return x * x * (3 - 2 * x); }; return out.set(w.dx, w.dz, pos, w.height * s(w.from, w.from + 90, pos) * (1 - s(4000, 5200, pos))); }
   tsuShown(out) { const w = this.tsu; this.tsuAt(w ? w.a + (w.b - w.a) * this.mix : 0, out); if (w && w.pos > 5250) { this.tsu = null; this.u.uTs.value.w = 0; } return out; }
-  dispose() { for (const t of [...this.undo.flatMap((x) => [x.rt, x.soil]), ...this.so, this.soil0, ...(this.rk || []), this.rockT, ...this.q, ...this.av, ...this.ag, ...this.p, ...this.hh, ...this.ss, this.spare, this.nextS, this.light, this.wind, this.src, this.barrierTex, this.pumpTex, this.probe, this.wetRT, this.shoreTex, this.trees, ...(this.logs || []), ...this.init]) t?.dispose(); for (const k in this.m) this.m[k].dispose(); }
+  dispose() { for (const t of [...this.undo.flatMap((x) => [x.rt, x.soil]), ...this.so, this.soil0, ...(this.rk || []), this.rockT, ...this.q, ...this.av, ...this.ag, ...this.p, ...this.hh, ...this.ss, this.spare, this.nextS, this.light, this.wind, this.src, this.barrierTex, this.pumpTex, this.probe, this.timberProbe, this.timberPos, this.wetRT, this.shoreTex, this.trees, ...(this.logs || []), ...this.init]) t?.dispose(); this.timberProbe=null;for (const k in this.m) this.m[k].dispose(); }
 }

@@ -39,6 +39,12 @@ export function broadleaf(hi) {
   for (const c of cl) cards(b, hi ? Math.round(c[3] * 17) : 5, c, [c[3] * 1.12, c[3] * 0.82, c[3] * 1.12], hi ? 1.3 : 2.4, hi ? 1.05 : 1.7); return b.done();
 }
 export function bush() { sd = 33; const b = builder(); for (const c of [[0, 0.62, 0, 0.8], [0.6, 0.45, 0.25, 0.6], [-0.5, 0.45, -0.3, 0.6]]) cards(b, 13, c, [c[3], c[3] * 0.72, c[3]], 0.8, 0.75); return b.done(); }
+// Отдельное обрезанное бревно: длина по Y, торцы и кора.
+export function cutLog(){
+  const b=builder(),col=[.22,.135,.075],pale=[.52,.37,.19],n=9;b.tube([[0,-.5,0],[0,.5,0]],[1,.83],n,col);
+  for(const side of [-1,1])for(let i=0;i<n;i++){const a=i/n*6.283185,f=(i+1)/n*6.283185,r=side<0?1:.83,u=[0,side,0];b.v([0,side*.5,0],u,pale,[.5,.5,0]);b.v([r*Math.cos(a),side*.5,r*Math.sin(a)],u,pale,[0,0,0]);b.v([r*Math.cos(f),side*.5,r*Math.sin(f)],u,pale,[1,1,0]);}
+  return b.done();
+}
 // Поваленный ствол: лежит вдоль x, с корнями и обломанной кроной
 export function log() {
   sd = 71; const b = builder(), bark = [0.20, 0.145, 0.10], pale = [0.42, 0.32, 0.21]; b.tube([[-3.2, 0, 0], [-2.5, 0, 0], [2.6, 0.05, 0]], [0.36, 0.22, 0.10], 5, bark);

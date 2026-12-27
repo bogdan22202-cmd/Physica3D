@@ -76,3 +76,11 @@ body.handMode #act{bottom:calc(118px + var(--s))}
 body.handMode #jump{bottom:calc(214px + var(--s))}
 @media(max-height:480px){#hands{width:min(320px,calc(100vw - 236px));bottom:calc(5px + var(--s));padding:5px}#handTools button{min-height:42px;padding:3px;font-size:11px}#handTools svg{width:17px;height:17px}#handStatus{font-size:10px}body.handMode #stick,body.handMode #act{bottom:calc(15px + var(--s))}body.handMode #jump{right:calc(24px + env(safe-area-inset-right,0px));bottom:calc(108px + var(--s))}}
 @media(pointer:coarse){#handTools button span{display:none}}
+
+#hands{width:min(440px,calc(100vw - 24px))}
+#handTools{grid-template-columns:repeat(4,minmax(0,1fr))}
+#handBuild{display:flex;align-items:center;justify-content:space-between;font-size:12px;margin:0 4px 6px;gap:12px}
+#handBuild select{background:#1b4351;border-radius:7px;min-height:28px;padding:0 7px}
+body.handBuildMode #stick,body.handBuildMode #act{bottom:calc(158px + var(--s))}
+body.handBuildMode #jump{bottom:calc(254px + var(--s))}
+@media(max-height:480px){#hands{width:min(365px,calc(100vw - 236px))}#handTools button{font-size:10px;padding:3px}body.handBuildMode #stick,body.handBuildMode #act{bottom:calc(15px + var(--s))}body.handBuildMode #jump{bottom:calc(108px + var(--s))}}

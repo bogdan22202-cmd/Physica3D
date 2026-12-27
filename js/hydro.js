@@ -72,7 +72,7 @@ export function validHydro(items,s,N) {
 
 // Все сооружения – одна геометрия, не отдельная сцена из сотен объектов.
 export const wallWidth=(s,L)=>s.hand ? .55 : s.kind==='gate'?Math.max(.8,L*.22):Math.max(1.5,L*.40);
-export function hydroMesh(items,N,pending,uniforms,guide=false) {
+export function hydroMesh(items,N,pending,uniforms,guide=false,parts=[]) {
   const P=[],C=[],Wood=[],L=WORLD/N, toWorld=v=>v*L-WORLD/2;
   const box=(ax,az,bx,bz,bottom,top,width,color,by=bottom,ty=top,wood=0)=>{
     const dx=bx-ax,dz=bz-az,len=Math.hypot(dx,dz)||1,wx=-dz/len*width/2,wz=dx/len*width/2;
@@ -108,6 +108,12 @@ export function hydroMesh(items,N,pending,uniforms,guide=false) {
         if(gate)box(x-r*1.1,z,x+r*1.1,z,s.crest+.4,s.crest+1.1,2.2*r,cap,s.crest+.4,s.crest+1.1,2);
       }
     }
+  }
+  const timber=guide?[.91,.64,.23]:[.42,.24,.105],trim=guide?[.97,.76,.35]:[.52,.31,.14];
+  for(const p of parts){
+    if(p.kind==='post'){box(p.x-.14,p.z,p.x+.14,p.z,p.y,p.y+2.2,.28,timber,p.y,p.y+2.2,2);box(p.x-.16,p.z,p.x+.16,p.z,p.y+2.12,p.y+2.2,.32,trim,p.y+2.12,p.y+2.2,2);}
+    else if(p.kind==='beam')box(p.x,p.z,p.bx,p.bz,p.y-.12,p.y+.12,.22,timber,p.by-.12,p.by+.12,2);
+    else if(p.kind==='deck')for(let i=0;i<6;i++){const z=p.z-1+(i+.5)/3;box(p.x-1,z,p.x+1,z,p.y-.08,p.y+.12,.315,i%2?trim:timber,p.y-.08,p.y+.12,2);}
   }
   if(pending)marker(pending.x,pending.y,pending.z,[.95,.60,.10]);
   if(!P.length)return null;

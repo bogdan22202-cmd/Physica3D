@@ -11,8 +11,8 @@ assert.equal(treeRay({...tree,x:5},O,D),Infinity);
 assert(nearPoint({x:1,y:11.7,z:4},O,D));
 assert(!nearPoint({x:1,y:11.7,z:8},O,D));
 assert(!nearPoint({x:3,y:11.7,z:3},O,D));
-const s=Object.create(Sim.prototype);Object.assign(s,{felled:new Set(),wood:0,manualVersion:0});assert.equal(s.fellTree(tree),treeYield(tree));assert.equal(s.fellTree(tree),0);
-assert.equal(s.wood,5);assert(s.felled.has(treeKey(tree)));assert(s.edited);
+const s=Object.create(Sim.prototype);Object.assign(s,{felled:new Set(),wood:0,manualVersion:0,timber:[],parts:[],timberSamples:new Map(),partsVersion:0});assert.equal(s.fellTree(tree),1);assert.equal(s.fellTree(tree),0);
+assert.equal(s.wood,0);assert.equal(s.timber[0].wood,treeYield(tree));assert(s.felled.has(treeKey(tree)));assert(s.edited);
 const saved=s.manualState(),cl=copyManual(saved);cl.felled.push('new');assert.equal(saved.felled.length,1);
 for(const N of [768,1024,1536]){
   const L=WORLD/N,wall=planHandWall({x:0,y:10,z:2},{x:0,z:1},L);

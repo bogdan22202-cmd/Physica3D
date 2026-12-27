@@ -12,6 +12,7 @@ import { LOGS } from './sim.js';
 import { Weather } from './weather.js';
 import { hydroMesh } from './hydro.js';
 import { treeKey } from './manual.js';
+import { timberAxis } from './timber.js';
 
 export const SUN = new T.Vector3(-0.52, 0.5, 0.42).normalize(); // откуда светит: днём солнце, ночью луна
 // Растения разложены по участкам 168 м: невидимый участок отбрасывается целиком
@@ -173,6 +174,25 @@ export class View {
     }
     this.hydroSim=sim;
   }
+  updateManualObjects(sim,preview){
+    const remove=name=>{const m=this[name];if(m){this.scene.remove(m);m.geometry.dispose();m.material.dispose();this[name]=null;}};
+    if(this.timberSim!==sim||this.partsVersion!==sim.partsVersion){remove('partsMesh');this.partsMesh=hydroMesh([],sim.N,null,this.u,false,sim.parts);if(this.partsMesh)this.scene.add(this.partsMesh);this.partsVersion=sim.partsVersion;}
+    if(this.timberSim!==sim||this.partGuide!==preview){remove('partsGuide');this.partsGuide=preview?hydroMesh([],sim.N,null,this.u,true,[preview]):null;if(this.partsGuide)this.scene.add(this.partsGuide);this.partGuide=preview;}
+    this.timberSim=sim;this.timberMeshes||=new Map();
+    const active=new Set(sim.timber.map(b=>b.id));
+    for(const [id,m] of this.timberMeshes)if(!active.has(id)){this.scene.remove(m);m.geometry.dispose();this.timberMeshes.delete(id);}
+    if(!sim.timber.length)return;
+    this.timberMaterial||=new T.RawShaderMaterial({glslVersion:T.GLSL3,side:T.DoubleSide,alphaToCoverage:this.q.msaa>0,uniforms:this.u,
+      vertexShader:`precision highp float;in vec3 position,normal,color,aE;uniform mat4 modelMatrix,viewMatrix,projectionMatrix;out vec3 vP,vN,vC,vE;out float vY;void main(){vP=(modelMatrix*vec4(position,1.)).xyz;vN=normalize(mat3(modelMatrix)*normal);vC=color;vE=aE;vY=position.y;gl_Position=projectionMatrix*viewMatrix*vec4(vP,1.);}`,
+      fragmentShader:X.TREE_F});
+    const up=new T.Vector3(0,1,0),axis=new T.Vector3();
+    for(const b of sim.timber){
+      const tree=b.state==='fall'||b.state==='fallen',type=tree?b.kind:'log';let m=this.timberMeshes.get(b.id);
+      if(m&&m.timberType!==type){this.scene.remove(m);m.geometry.dispose();this.timberMeshes.delete(b.id);m=null;}
+      if(!m){const src=tree?(b.kind==='palm'?G.palm(true):b.kind==='leaf'?G.broadleaf(true):G.conifer(true)):G.cutLog(),g=new T.BufferGeometry();for(const name of ['position','normal','color','aE'])g.setAttribute(name,src.getAttribute(name));m=new T.Mesh(g,this.timberMaterial);m.timberType=type;this.add(this.scene,m,1);this.timberMeshes.set(b.id,m);}
+      const a=timberAxis(b);m.position.set(b.x,b.y,b.z);m.quaternion.setFromUnitVectors(up,axis.set(a.x,a.y,a.z).normalize());if(tree){m.scale.setScalar(b.size);m.rotateY(b.roll||0);}else m.scale.set(b.radius,b.length,b.radius);
+    }
+  }
   render(sim, dt) {
     const u = this.u, c = this.cam, q = this.q, r = this.r, W_ = this.weather; this.sim = sim; if(this.manualSeen!==sim.manualVersion){this.manualSeen=sim.manualVersion;this.updateTreeShade(sim);this.seen.p.x=1e9;this.n=0;} u.uClock.value += dt; u.uWind.value.copy(W_.vec); u.uGO.value.copy(W_.offset); this.sky.off.copy(W_.offset); u.uCam.value.copy(c.position); const rainy = u.uRainy.value; sim.tsuShown(u.uTs.value);
     const w = sim.tsu, near = sim.flood > 0 && (!w || w.pos > w.hit - 260 * sim.floodH); u.uFlood.value += ((near ? 1 : 0) - u.uFlood.value) * Math.min(1, dt * 0.4); u.uFin.value += ((near ? 4000 : q.fin) - u.uFin.value) * Math.min(1, dt * (near ? 0.8 : 0.3)); // пока вода на суше, рисуем её объёмной везде
@@ -202,7 +222,7 @@ export class View {
   compile() { const mats = [...Object.values(this.post.m), this.sky.m, this.mLit, ...Object.values(this.ocean.m)]; for (const s of [this.scene, this.wet, this.shade]) this.r.compile(s, this.cam); this.P.compile(mats); }
   dispose() {
     for (const s of [this.scene, this.wet, this.shade]) s.traverse((o) => { o.geometry?.dispose(); o.material?.dispose(); }); const u = this.u; for (const t of [u.tNoise, u.tWaves, u.tTrees, u.t3]) t.value?.dispose(); for (const t of [this.sh, this.shFar]) { t.depthTexture.dispose(); t.dispose(); }
-    this.post.free(); for (const m of [...Object.values(this.post.m), this.sky.m, this.mLit]) m.dispose(); for (const t of [this.lit, this.mats, ...this.sky.rt]) t.dispose(); this.ocean.dispose();
+    this.timberMaterial?.dispose();this.post.free(); for (const m of [...Object.values(this.post.m), this.sky.m, this.mLit]) m.dispose(); for (const t of [this.lit, this.mats, ...this.sky.rt]) t.dispose(); this.ocean.dispose();
   }
   degrade() { // слабое устройство: убираем самое дорогое на ходу
     const q = this.q; if (q.ao) q.ao = false; else if (q.ssr) { q.ssr = 0; this.u.uSSR.value = 0; } else if (q.rays) q.rays = false; else if (q.every < 6) { q.every = 6; q.near = Math.min(q.near, 34); q.mid = Math.min(q.mid, 110); this.u.uShP.value.z = q.taps = 3; } else if (this.u.uTier.value) this.u.uTier.value = 0; else if (!this.noGrass) this.noGrass = true; else { this.spent = true; return false; } return true; }
