@@ -35,3 +35,6 @@ input[type=range]{accent-color:var(--on);height:28px;margin:0}
 #bar{height:6px;width:220px;margin:auto;border-radius:3px;background:var(--line);overflow:hidden}
 #bar i{display:block;height:100%;width:0;background:var(--on);transition:width .15s}
 @media (max-height:480px){#dock{gap:5px}#tools svg{width:20px;height:20px}#tools button{padding:4px}#stick{bottom:calc(20px + var(--s))}#act{bottom:calc(24px + var(--s))}#sizeBox{padding:0 12px}#dock{max-width:calc(100vw - 300px)}#tools button{min-width:54px}}
+#undo{position:fixed;top:calc(10px + env(safe-area-inset-top,0px));left:calc(10px + env(safe-area-inset-left,0px));width:46px;padding:0;display:grid;place-items:center}
+#undo svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+#undo:disabled{opacity:.4}

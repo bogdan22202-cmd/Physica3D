@@ -2,6 +2,8 @@ import * as T from '../lib/three.min.js';
 import { generateIsland, WORLD } from './island.js';
 import { Sim, MAX_SPRINGS } from './sim.js';
 import { View, SUN } from './render.js';
+import { Sound } from './sound.js';
+import { loadIsland, saveIsland, resample } from './store.js';
 
 const $ = (id) => document.getElementById(id), canvas = $('c');
 const params = new URLSearchParams(location.search);
@@ -9,6 +11,7 @@ const touch = matchMedia('(pointer:coarse)').matches;
 const store = { get: (k) => { try { return localStorage.getItem('physica3d.' + k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem('physica3d.' + k, v); } catch { /* хранилище закрыто */ } } };
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
 const fail = (t) => { $('load').classList.remove('off'); $('msg').textContent = t; $('bar').hidden = true; };
+const sound = new Sound(store.get('snd') !== '0');
 const nextFrame = () => new Promise((r) => requestAnimationFrame(r));
 
 let N = +(params.get('n') || store.get('n') || (touch ? 384 : 512)); if (![256, 384, 512, 768].includes(N)) N = 384;
@@ -26,18 +29,19 @@ function boot() {
   if (!gl.getExtension('EXT_color_buffer_float')) return fail('Видеокарта этого устройства не умеет считать физику воды (нет EXT_color_buffer_float). Попробуй другой браузер или устройство.'), false;
   renderer.autoClear = true; renderer.outputColorSpace = T.LinearSRGBColorSpace; renderer.toneMapping = T.NoToneMapping;
   canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); S.ready = false; fail('Видеокарта сбросила игру. Обнови страницу, а в меню можно снизить качество.'); });
-  view = new View(renderer, touch ? 10 : 22); resize(); return true;
+  view = new View(renderer, touch ? 10 : 22, touch); resize(); return true;
 }
-async function newIsland(seed) {
+async function newIsland(seed, saved) {
+  S.seed = seed;
   S.ready = false; $('load').classList.remove('off'); const bar = $('bar').firstElementChild;
   $('msg').textContent = 'Поднимаю остров со дна'; bar.style.width = '5%'; await nextFrame(); await nextFrame();
-  island = generateIsland(N, seed); sim?.dispose(); sim = new Sim(renderer, N, island); sim.onPick = onProbe; view.setIsland(sim, island);
+  island = generateIsland(N, seed); sim?.dispose(); sim = new Sim(renderer, N, island, saved); indexTrees(); sim.onPick = onProbe; view.setIsland(sim, island);
   applyEro(); applyRain(false);
-  $('msg').textContent = 'Пускаю реки к морю';
-  const total = +(params.get('warm') || 900), ero = sim.erosion; sim.erosion = 0.15;
+  $('msg').textContent = saved ? 'Возвращаю твой остров' : 'Пускаю реки к морю';
+  const total = saved ? 90 : +(params.get('warm') || 900), ero = sim.erosion; sim.erosion = 0.15;
   for (let i = 0; i < total; i++) { sim.step(0.033); if (i % 30 === 29) { bar.style.width = 10 + 90 * i / total + '%'; await nextFrame(); } }
   sim.erosion = ero;
-  me.x = island.start.x; me.z = island.start.z; me.look = Math.atan2(me.x - (island.start.tx ?? 0), me.z - (island.start.tz ?? 0)); sim.ready = false; last = performance.now(); S.ready = true; $('load').classList.add('off');
+  me.x = island.start.x; me.z = island.start.z; me.look = Math.atan2(me.x - (island.start.tx ?? 0), me.z - (island.start.tz ?? 0)); sim.ready = false; last = saveT = performance.now(); S.ready = true; showUndo(); $('load').classList.add('off');
 }
 
 /* ---------- кадр ---------- */
@@ -46,11 +50,12 @@ function resize() { const w = innerWidth, h = innerHeight, base = Math.min(devic
 function adapt(ms, now) { // держим плавность: при просадке снижаем разрешение картинки
   ema += (ms - ema) * 0.05; if (now - scaleT < 1500) return;
   const s = ema > 24 ? Math.max(0.5, scale * 0.85) : ema < 17.5 ? Math.min(1, scale * 1.08) : scale;
+  if (s <= 0.5 && ema > 30) view.noGrass = true; // совсем слабому устройству трава не по силам
   if (Math.abs(s - scale) > 0.01) { scale = s; resize(); } scaleT = now;
 }
 function frame(now) {
   requestAnimationFrame(frame); if (!S.ready || S.paused) return;
-  const ms = Math.min(200, now - last); last = now; adapt(ms, now); tick(Math.min(ms / 1000, 0.066));
+  const ms = Math.min(200, now - last); last = now; adapt(ms, now); autosave(now); tick(Math.min(ms / 1000, 0.066));
 }
 function tick(dt) {
   const T_ = dt * S.speed, lim = Math.min(0.036, 0.055 * (sim.L / 1.5)), n = clamp(Math.ceil(T_ / lim), 1, 10);
@@ -59,10 +64,10 @@ function tick(dt) {
   if (S.down && S.tool >= 1 && S.tool <= 3) { sim.brush(S.tool, S.size, dt * (S.tool === 3 ? 4 : 5), S.fresh); S.fresh = false; }
   for (let i = 0; i < n; i++) sim.step(Math.min(T_ / n, lim));
   sim.surface(SUN);
-  if (S.walk) sim.readProbe(me.x, me.z, me.x, me.z, orb.x, orb.z); else sim.readProbe(me.x, me.z, view.cam.position.x, view.cam.position.z, orb.x, orb.z);
+  if (S.walk) sim.readProbe(me.x, me.z, me.x, me.z, me.x, me.z); else sim.readProbe(me.x, me.z, view.cam.position.x, view.cam.position.z, orb.x, orb.z);
   view.u.uTool.value = S.tool && (S.hover || S.down || S.walk) ? (S.tool === 4 ? 3 : S.tool) : 0; view.u.uR.value = S.tool === 4 ? 4 : S.size;
   view.u.uRainy.value += ((sim.rain > 0 ? 1 : 0) - view.u.uRainy.value) * Math.min(1, dt * 1.2);
-  view.render(sim, dt);
+  view.render(sim, dt); sound.update(sim, S, view.cam, dt);
 }
 function aim() {
   if (S.walk) ndc.set(0, 0); else ndc.set(S.px / innerWidth * 2 - 1, 1 - S.py / innerHeight * 2);
@@ -85,6 +90,7 @@ function moveWalk(dt) {
   const l = Math.hypot(f, r); if (l > 1) { f /= l; r /= l; }
   const sp = (keys.has('ShiftLeft') ? 11 : 5.5) * (1 - swim * 0.55), s = Math.sin(me.yaw), c = Math.cos(me.yaw), push = clamp(depth / 0.9, 0, 1) * 0.85;
   me.x = clamp(me.x + ((c * r - s * f) * sp + vx * push) * dt, -340, 340); me.z = clamp(me.z + ((-s * r - c * f) * sp + vz * push) * dt, -340, 340);
+  if (depth < 1) blockTrees(ground);
   if (!sim.ready) return;
   if (me.y === 0) me.y = ground;
   const foot = Math.max(ground, ground + depth - 1.35); // в глубокой воде плывём
@@ -94,11 +100,27 @@ function moveWalk(dt) {
   view.cam.position.set(me.x, me.y + 1.72 + Math.sin(me.bob * 1.6) * 0.045, me.z); view.cam.rotation.set(me.pitch, me.yaw, 0);
 }
 
+/* ---------- стволы деревьев не пускают сквозь себя ---------- */
+let grid = new Map(); const gk = (x, z) => Math.floor(x / 4) * 4096 + Math.floor(z / 4);
+function indexTrees() { grid = new Map(); for (const t of island.trees) { const k = gk(t.x, t.z); grid.has(k) ? grid.get(k).push(t) : grid.set(k, [t]); } }
+function blockTrees(ground) {
+  for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) for (const t of grid.get(gk(me.x + i * 4, me.z + j * 4)) || []) {
+    const dx = me.x - t.x, dz = me.z - t.z, d = Math.hypot(dx, dz), R = 0.55; if (d < R && d > 1e-3 && Math.abs(ground - t.b) < 1.5) { me.x = t.x + dx / d * R; me.z = t.z + dz / d * R; } }
+}
+
+/* ---------- сохранение на устройстве ---------- */
+let saveT = 0, saving = false;
+async function doSave() {
+  if (saving || !S.ready || params.has('seed')) return; saving = true; const s = sim, seed = S.seed;
+  try { const d = await s.save(); if (d && s === sim) await saveIsland({ ...d, seed, v: 1 }); } catch (e) { console.warn('Не сохранилось', e); } saving = false;
+}
+function autosave(now) { if (now - saveT > 20000 && !S.down) { saveT = now; doSave(); } }
+
 /* ---------- родники ---------- */
 function onProbe(v) {
   if (!S.springTap || S.springTap-- > 1) return; S.springTap = 0;
   if (v[19] < 0.5) return; const x = v[16], z = v[18], near = sim.springs.findIndex((s) => Math.hypot(s.x - x, s.z - z) < 7);
-  if (near >= 0) { sim.springs.splice(near, 1); return tip('Родник закрыт'); }
+  sim.snapshot(); showUndo(); if (near >= 0) { sim.springs.splice(near, 1); return tip('Родник закрыт'); }
   if (sim.springs.length >= MAX_SPRINGS) return tip('Больше родников не поместится. Нажми на старый, чтобы закрыть его');
   sim.springs.push({ x, z, r: 3.5, q: 5, own: true }); tip('Родник забил. Нажми на него ещё раз, чтобы закрыть');
 }
@@ -150,14 +172,14 @@ canvas.addEventListener('wheel', (e) => { e.preventDefault(); if (S.walk) { setS
 addEventListener('blur', () => { keys.clear(); use(false); });
 addEventListener('keydown', (e) => {
   if (e.target.matches?.('select')) return; if (e.code === 'Space') e.preventDefault(); keys.add(e.code); if (e.repeat) return;
-  const d = /^Digit([1-5])$/.exec(e.code); if (d) setTool(+d[1] - 1); if (e.code === 'KeyF') setWalk(!S.walk);
+  const d = /^Digit([1-5])$/.exec(e.code); if (d) setTool(+d[1] - 1); if (e.code === 'KeyF' && S.ready) setWalk(!S.walk); if (e.code === 'KeyZ' && S.ready) $('undo').click();
   if (e.code === 'BracketLeft') setSize(S.size - 1.5); if (e.code === 'BracketRight') setSize(S.size + 1.5);
 });
 addEventListener('keyup', (e) => keys.delete(e.code)); addEventListener('resize', () => view && resize());
-document.addEventListener('visibilitychange', () => { S.paused = document.hidden; last = performance.now(); });
+document.addEventListener('visibilitychange', () => { S.paused = document.hidden; if (document.hidden) doSave(); sound.pause(document.hidden); last = performance.now(); });
 function turn(dx, dy) { orb.yaw -= dx * 0.005; orb.pitch = clamp(orb.pitch + dy * 0.004, 0.06, 1.5); }
 function look(dx, dy) { me.yaw -= dx; me.pitch = clamp(me.pitch - dy, -1.5, 1.5); }
-function use(on) { if (on && S.tool === 4) { placeSpring(); return; } if (on && !S.down) S.fresh = true; S.down = on && isUse(); }
+function use(on) { if (on && S.tool === 4) { placeSpring(); return; } sound.start(); if (on && !S.down && isUse()) { S.fresh = true; sim.snapshot(); showUndo(); } S.down = on && isUse(); }
 
 /* ---------- кнопки ---------- */
 const NAMES = ['Осмотр', 'Копать', 'Насыпать', 'Лить', 'Родник'];
@@ -181,14 +203,26 @@ $('walk').addEventListener('click', () => { if (S.ready) setWalk(!S.walk); });
 $('speed').addEventListener('click', () => { S.speed = { 1: 3, 3: 8, 8: 0, 0: 1 }[S.speed]; $('speed').textContent = S.speed ? `Время ×${S.speed}` : 'Пауза'; $('speed').classList.toggle('on', S.speed !== 1); });
 $('rain').addEventListener('click', () => applyRain(!sim.rain));
 $('tsu').addEventListener('click', () => { sim.tsunami(6.5); $('menu').hidden = true; tip('С моря идёт большая волна'); });
-$('fresh').addEventListener('click', () => { $('menu').hidden = true; if (S.walk) setWalk(false); newIsland((Math.random() * 1e9) | 0); });
-$('qual').value = N; $('qual').addEventListener('change', (e) => { store.set('n', e.target.value); location.reload(); });
+let sure = -1e9;
+$('fresh').addEventListener('click', () => {
+  if (performance.now() - sure > 4000) { sure = performance.now(); $('fresh').textContent = 'Этот остров пропадёт. Нажми ещё раз'; setTimeout(() => { $('fresh').textContent = 'Новый остров'; }, 4000); return; }
+  sure = -1e9; $('fresh').textContent = 'Новый остров'; $('menu').hidden = true; if (S.walk) setWalk(false); newIsland((Math.random() * 1e9) | 0); });
+$('undo').addEventListener('click', () => { if (S.ready && sim.restore()) { S.down = false; tip('Вернул как было'); showUndo(); } });
+function showUndo() { $('undo').disabled = !sim.undo.length; }
+const sndUI = () => { $('snd').textContent = sound.on ? 'Выключить звук' : 'Включить звук'; };
+$('snd').addEventListener('click', () => { sound.toggle(); store.set('snd', sound.on ? 1 : 0); sndUI(); }); sndUI();
+$('qual').value = N; $('qual').addEventListener('change', async (e) => { store.set('n', e.target.value); await doSave(); location.reload(); });
 $('act').addEventListener('pointerdown', (e) => { e.preventDefault(); $('act').setPointerCapture(e.pointerId); use(true); }); for (const t of ['pointerup', 'pointercancel']) $('act').addEventListener(t, () => use(false));
-$('help').textContent = touch ? 'Осмотр: один палец крутит камеру, два пальца двигают и приближают.\nС инструментом: один палец работает, два крутят камеру.' : 'Левая кнопка: инструмент. Правая: крутить камеру. Колесо: ближе и дальше. WASD: двигаться. Клавиши 1-5: инструменты, [ и ]: размер, F: пешком.';
+$('help').textContent = touch ? 'Осмотр: один палец крутит камеру, два пальца двигают и приближают.\nС инструментом: один палец работает, два крутят камеру.' : 'Левая кнопка: инструмент. Правая: крутить камеру. Колесо: ближе и дальше. WASD: двигаться. Клавиши 1-5: инструменты, [ и ]: размер, F: пешком, Z: отменить.';
 setTool(0);
 
 if (boot()) {
-  window.game = { S, orb, me, tick, setWalk, setTool, get sim() { return sim; }, get view() { return view; }, get island() { return island; }, aim };
-  newIsland(+(params.get('seed') || 7)).then(() => { if (!params.has('still')) requestAnimationFrame(frame); }, (e) => { console.error(e); fail('Не получилось запустить игру: ' + e.message); });
+  window.game = { S, doSave, orb, me, tick, setWalk, setTool, get sim() { return sim; }, get view() { return view; }, get island() { return island; }, aim };
+  const start = async () => {
+    const saved = params.has('seed') ? null : await loadIsland().catch(() => null);
+    if (saved?.v === 1) { try { return await newIsland(saved.seed, resample(saved, N)); } catch (e) { console.warn(e); } }
+    return newIsland(+(params.get('seed') || 7));
+  };
+  start().then(() => { if (!params.has('still')) requestAnimationFrame(frame); }, (e) => { console.error(e); fail('Не получилось запустить игру: ' + e.message); });
   if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 }

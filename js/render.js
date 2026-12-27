@@ -52,7 +52,7 @@ void main(){ vec2 uv=vP.xz/${W}+.5; vec4 a=texture(s0,uv), b=texture(s1,uv), g=t
   c=mix(c,grass,vg);
   float wet=b.w*(1.-vg*.6); c*=mix(vec3(1.),vec3(.52,.50,.48),wet);
   // нормаль с мелким рельефом
-  float bump=(det*.55)*(1.-.5*fsand); vec2 e=vec2(.0035,0.);
+  float bump=(det*(.55+.6*rk))*(1.-.5*fsand); vec2 e=vec2(.0035,0.);
   vec2 bn=vec2(texture(tNoise,q2+e.xy).r-n2.r, texture(tNoise,q2+e.yx).r-n2.r)*6.
         +vec2(texture(tNoise,q3+e.xy).g-n3.g, texture(tNoise,q3+e.yx).g-n3.g)*3.;
   vec3 n=normalize(vec3(-a.x-bn.x*bump,1.,-a.y-bn.y*bump));
@@ -130,20 +130,49 @@ const SKY_V = `in vec3 position; uniform mat4 viewMatrix,projectionMatrix; out v
 const SKY_F = `${COMMON} in vec3 vD_; out vec4 o; void main(){ vec3 d=normalize(vD_); vec3 c=sky(vec3(d.x,max(d.y,0.),d.z)); c+=sunCol()*(1.-uRainy)*smoothstep(.99955,.9998,dot(d,uSun))*6.; o=vec4(tone(c),1.); }`;
 
 const TREE_V = `precision highp float; precision highp int; precision highp sampler2D;
-in vec3 position,normal,color; in vec4 aT; in float aB; uniform mat4 viewMatrix,projectionMatrix; uniform sampler2D tH; uniform float uClock,L; uniform int N;
-out vec3 vP,vN,vC;
+in vec3 position,normal,color; in vec3 aE; in vec4 aT; in float aB; uniform mat4 viewMatrix,projectionMatrix; uniform sampler2D tH; uniform float uClock,L; uniform int N;
+out vec3 vP,vN,vC,vE;
 void main(){ ivec2 c=ivec2((aT.xy/${W}+.5)*float(N)); vec4 h=texelFetch(tH,c,0);
   float lost=aB-h.y, lean=smoothstep(.7,2.,abs(lost)); lean=max(lean,smoothstep(1.6,3.2,h.z));
-  float gone=1.-smoothstep(3.2,4.4,max(abs(lost),h.z)); 
-  float s=sin(aT.w),k=cos(aT.w); vec3 p=position*aT.z*gone, n=normal;
-  p.xz+=vec2(sin(uClock*1.3+aT.x),cos(uClock*1.1+aT.y))*.006*p.y*p.y*.35;
+  float gone=1.-smoothstep(3.2,4.4,max(abs(lost),h.z));
+  float s=sin(aT.w),k=cos(aT.w); vec3 p=position*aT.z*gone, n=normal; p.xz*=.85+.3*fract(aT.w*3.7);
+  float gust=.7+.6*sin(uClock*.35+aT.x*.03+aT.y*.02);
+  p.xz+=vec2(sin(uClock*1.3+aT.x),cos(uClock*1.1+aT.y))*.0021*p.y*p.y*gust;
+  p.y+=aE.x*sin(uClock*2.3+position.x*2.+position.z*3.+aT.x)*.07*gust;
   float a=lean*1.45, sa=sin(a), ca=cos(a); p.xy=vec2(p.x*ca+p.y*sa,p.y*ca-p.x*sa); n.xy=vec2(n.x*ca+n.y*sa,n.y*ca-n.x*sa);
   p.xz=vec2(p.x*k+p.z*s,p.z*k-p.x*s); n.xz=vec2(n.x*k+n.z*s,n.z*k-n.x*s);
-  vP=p+vec3(aT.x,h.y-.15,aT.y); vN=n; vC=color*(.82+.36*fract(aT.w*7.3)); gl_Position=projectionMatrix*viewMatrix*vec4(vP,1.); }`;
-const TREE_F = `${COMMON} in vec3 vP,vN,vC; out vec4 o; uniform sampler2D tLight;
-void main(){ vec3 n=normalize(vN); if(!gl_FrontFacing) n=-n; float li=texture(tLight,vP.xz/${W}+.5).x; float nl=max(dot(n,uSun)*.75+.25,0.);
-  float back=pow(max(dot(normalize(vP-uCam),uSun),0.),4.)*.35;
-  vec3 c=vC*(sunCol()*(nl+back)*li+mix(vec3(.26,.24,.18),vec3(.42,.56,.78),n.y*.5+.5)*.8); o=vec4(tone(fog(c,vP)),1.); }`;
+  vP=p+vec3(aT.x,h.y-.15,aT.y); vN=n; vE=aE; vC=color*(.75+.45*fract(aT.w*7.3))*mix(vec3(1.),vec3(1.12,1.,.75),fract(aT.w*5.1)); gl_Position=projectionMatrix*viewMatrix*vec4(vP,1.); }`;
+// vE: x — близость к краю кроны или листа, y — координата вдоль, z — вид (0 ствол, 1 хвоя, 2 пальмовый лист)
+const TREE_F = `${COMMON} in vec3 vP,vN,vC,vE; out vec4 o; uniform sampler2D tLight;
+void main(){ float dist=length(vP-uCam); vec3 n=normalize(vN); vec3 al=vC; float ao=1.;
+  if(vE.z>1.5){ float f=abs(fract(vE.y*15.-vE.x*1.6)-.5)*2.; if(dist<150.&&vE.x>.12&&f>1.15-vE.x*.55) discard; al*=.75+.5*(1.-vE.x)*.6+.2*f; }
+  else if(vE.z>.5){ float q=texture(tNoise,vec2(vE.y*1.7,vE.x*.55)+vP.y*.013).g; if(dist<220.&&vE.x>.62&&q<(vE.x-.62)*1.9) discard;
+    al*=.62+.75*q; ao=.45+.55*vE.x; n=normalize(n+vec3(q-.5,0.,.5-q)*.7); }
+  else al*=.7+.6*texture(tNoise,vec2(vE.y*2.,vP.y*.6)).g;
+  if(vE.z>1.5) n=normalize(n+vec3(0.,.35,0.));
+  float li=texture(tLight,vP.xz/${W}+.5).x; float nl=max(dot(n,uSun)*.75+.25,0.);
+  float back=pow(max(dot(normalize(vP-uCam),uSun),0.),4.)*.5*step(.5,vE.z);
+  vec3 c=al*(sunCol()*(nl+back)*li+mix(vec3(.26,.24,.18),vec3(.42,.56,.78),n.y*.5+.5)*.8)*ao; o=vec4(tone(fog(c,vP)),1.); }`;
+
+// Трава под ногами: пучки едут вместе с камерой, но каждый привязан к своему месту на земле
+const GRASS = 46;
+const GRASS_V = `precision highp float; precision highp int; precision highp sampler2D;
+in vec3 position; in vec4 aG; uniform mat4 viewMatrix,projectionMatrix; uniform sampler2D tH,s0,s2,tNoise; uniform vec3 uCam; uniform float uClock; uniform int N;
+out vec3 vP,vN; out float vT,vR;
+void main(){ const float S=${GRASS.toFixed(1)}; vec2 p=aG.xy*S; p+=S*floor((uCam.xz-p)/S+.5); vec2 cell=floor(p/S-aG.xy+.5);
+  float rnd=fract(aG.z+fract(sin(dot(cell,vec2(12.98,78.23)))*437.5)); vec2 uv=p/${W}+.5, q=uv*float(N)-.5; ivec2 i=ivec2(floor(q)); vec2 f=q-vec2(i);
+  vec4 h=mix(mix(texelFetch(tH,i,0),texelFetch(tH,i+ivec2(1,0),0),f.x),mix(texelFetch(tH,i+ivec2(0,1),0),texelFetch(tH,i+ivec2(1,1),0),f.x),f.y);
+  vec2 g=textureLod(s0,uv,0.).xy; float veg=textureLod(s2,uv,0.).z, d=distance(vec3(p.x,h.y,p.y),uCam);
+  float k=smoothstep(.45,.8,veg+(rnd-.5)*.3)*(1.-smoothstep(.55,.85,length(g)))*(1.-smoothstep(S*.26,S*.48,d))*step(h.z,.05);
+  float cl=textureLod(tNoise,p*.045,0.).g; float H_=(.16+.40*rnd*cl+.12*cl)*k, a=aG.w*6.283, s=sin(a), c=cos(a);
+  vec3 v=vec3(position.x*c+position.z*s,position.y,position.z*c-position.x*s); float t=position.y; v.xz*=.6+.6*rnd; v*=vec3(H_/.35,H_,H_/.35);
+  float w=sin(uClock*1.9+p.x*.35+p.y*.22)+.5*sin(uClock*3.7+p.x*1.1); v.xz+=vec2(.8,.5)*w*.12*t*t*H_;
+  vP=vec3(p.x,h.y-.02,p.y)+v; vN=normalize(vec3(-g.x,1.,-g.y)); vT=t; vR=rnd; gl_Position=k<.02?vec4(2.,2.,2.,1.):projectionMatrix*viewMatrix*vec4(vP,1.); }`;
+const GRASS_F = `${COMMON} in vec3 vP,vN; in float vT,vR; out vec4 o; uniform sampler2D tLight,tTrees;
+void main(){ vec4 n1=texture(tNoise,vP.xz*.021), n2=texture(tNoise,mat2(.8,.6,-.6,.8)*vP.xz*.13); vec2 uv=vP.xz/${W}+.5; vec4 li=texture(tLight,uv);
+  vec3 g=mix(vec3(.075,.155,.035),vec3(.25,.30,.075),n1.g*.55+n2.r*.45)*mix(.62,1.5,vT)*(.85+.35*vR); float sh=li.x*(1.-.62*texture(tTrees,uv).r);
+  float back=pow(max(dot(normalize(vP-uCam),uSun),0.),3.)*.7*vT;
+  vec3 c=g*(sunCol()*(max(dot(vN,uSun),0.)+back)*sh+vec3(.40,.53,.72)*li.y*.95); o=vec4(tone(fog(c,vP)),1.); }`;
 
 // Бесшовные текстуры шума и ряби, считаются один раз
 function noiseTextures() {
@@ -166,30 +195,41 @@ function noiseTextures() {
   return [n, w].map((d) => { const t = new T.DataTexture(d, S, S, T.RGBAFormat, T.UnsignedByteType); t.wrapS = t.wrapT = T.RepeatWrapping; t.minFilter = T.LinearMipmapLinearFilter; t.magFilter = T.LinearFilter; t.generateMipmaps = true; t.anisotropy = 4; t.needsUpdate = true; return t; });
 }
 
-function treeGeo(palm) {
-  const P = [], Nn = [], C = [];
-  const tri = (a, b, c, col, na) => { const u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], v = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
-    const n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]], l = Math.hypot(...n) || 1;
-    [a, b, c].forEach((p, i) => { P.push(...p); Nn.push(...(na ? na[i] : n.map((x) => x / l))); C.push(...(Array.isArray(col[0]) ? col[i] : col)); }); };
-  const tube = (pts, rad, seg, col) => { for (let q = 0; q < pts.length - 1; q++) for (let i = 0; i < seg; i++) { const a = (i / seg) * 6.2832, b = ((i + 1) / seg) * 6.2832;
-    const f = (k, t) => [pts[k][0] + Math.cos(t) * rad[k], pts[k][1], pts[k][2] + Math.sin(t) * rad[k]], m = (t) => [Math.cos(t), 0, Math.sin(t)];
-    tri(f(q, a), f(q + 1, a), f(q + 1, b), col, [m(a), m(a), m(b)]); tri(f(q, a), f(q + 1, b), f(q, b), col, [m(a), m(b), m(b)]); } };
+function treeGeo(palm, lite) {
+  const P = [], Nn = [], C = [], E = [];
+  const vert = (p, n, c, e) => { P.push(...p); Nn.push(...n); C.push(...c); E.push(...e); };
+  const tube = (pts, rad, seg, col) => { for (let q = 0; q < pts.length - 1; q++) for (let i = 0; i < seg; i++) {
+    const f = (k, j) => { const t = (j / seg) * 6.2832; vert([pts[k][0] + Math.cos(t) * rad[k], pts[k][1], pts[k][2] + Math.sin(t) * rad[k]], [Math.cos(t), 0, Math.sin(t)], col, [0, j / seg, 0]); };
+    f(q, i); f(q + 1, i); f(q + 1, i + 1); f(q, i); f(q + 1, i + 1); f(q, i + 1); } };
   if (palm) {
-    const tr = [[0, 0, 0], [0.25, 2, 0], [0.75, 4, 0], [1.5, 6.2, 0]]; tube(tr, [0.24, 0.17, 0.14, 0.12], 5, [0.33, 0.25, 0.17]);
-    for (let i = 0; i < 9; i++) { const a = (i / 9) * 6.2832 + (i % 2) * 0.2, x = Math.cos(a), z = Math.sin(a), up = i % 2 ? 0.75 : 0.25; let prev = null;
-      for (let s = 0; s <= 4; s++) { const t = s / 4, r = 2.9 * t, y = 6.2 + up * Math.sin(t * 2.2) - 1.9 * t * t, w = 0.5 * Math.sin(Math.PI * Math.min(1, t * 0.86 + 0.14)); const m = [1.5 + x * r, y, z * r], l = [m[0] - z * w, y - w * 0.45, m[2] + x * w], rr = [m[0] + z * w, y - w * 0.45, m[2] - x * w];
-        if (prev) { const c = [0.10 + 0.07 * t, 0.25 + 0.05 * t, 0.04]; tri(prev.m, m, l, c); tri(prev.m, l, prev.l, c); tri(prev.m, rr, m, c); tri(prev.m, prev.r, rr, c); } prev = { m, l, r: rr }; } }
+    tube([[0, 0, 0], [0.12, 0.9, 0], [0.32, 2.4, 0], [0.8, 4.4, 0], [1.5, 6.25, 0]], [0.27, 0.19, 0.16, 0.14, 0.12], lite ? 5 : 7, [0.36, 0.28, 0.19]);
+    const F = lite ? 11 : 15, S = lite ? 5 : 7;
+    for (let i = 0; i < F; i++) {
+      const a = (i / F) * 6.2832 * 2 + (i % 3) * 0.3, x = Math.cos(a), z = Math.sin(a), up = [1.15, 0.65, 0.1][i % 3], len = [2.5, 3.1, 2.9][i % 3], rows = [];
+      for (let s = 0; s <= S; s++) { const t = s / S, r = len * t * (1 - 0.12 * t), y = 6.25 + up * Math.sin(t * 2) - 2.1 * t * t, w = 0.62 * Math.pow(Math.sin(Math.PI * (0.1 + 0.88 * t)), 0.7) * (1 - 0.35 * t);
+        const m = [1.5 + x * r, y, z * r], dr = w * 0.5; rows.push([m, [m[0] - z * w, y - dr, m[2] + x * w], [m[0] + z * w, y - dr, m[2] - x * w], t]); }
+      for (let s = 0; s < S; s++) for (const side of [1, 2]) { const A = rows[s], B = rows[s + 1], sg = side === 1 ? 1 : -1, n = [-z * 0.45 * sg, 0.85, x * 0.45 * sg];
+        const v = (R, k) => vert(R[k], n, [0.075 + 0.07 * R[3], 0.185 + 0.05 * R[3], 0.035], [k ? 1 : 0, R[3], 2]); v(A, 0); v(B, 0); v(B, side); v(A, 0); v(B, side); v(A, side); }
+    }
   } else {
-    tube([[0, 0, 0], [0, 2.4, 0]], [0.26, 0.18], 5, [0.22, 0.15, 0.10]);
-    [[1.3, 2.05, 3.3], [2.9, 1.65, 3.0], [4.5, 1.2, 2.7], [6.0, 0.75, 2.3]].forEach(([y, r, hh], q) => { const sg = 9; for (let i = 0; i < sg; i++) { const a = (i / sg) * 6.2832 + q, b = ((i + 1) / sg) * 6.2832 + q, j = (k) => r * (0.86 + 0.28 * (((k % sg) * 7 + q * 3) % 5) / 5), dy = (k) => 0.35 * (((k % sg) * 5 + q) % 3) / 2;
-      const A = [Math.cos(a) * j(i), y - dy(i), Math.sin(a) * j(i)], B = [Math.cos(b) * j(i + 1), y - dy(i + 1), Math.sin(b) * j(i + 1)], dk = [0.045, 0.10, 0.04], lt = [0.10, 0.20, 0.07];
-      const na = [Math.cos(a) * 0.85, 0.5, Math.sin(a) * 0.85], nb = [Math.cos(b) * 0.85, 0.5, Math.sin(b) * 0.85]; tri(A, [0, y + hh, 0], B, [dk, lt, dk], [na, [0, 1, 0], nb]); } });
+    tube([[0, 0, 0], [0, 1, 0], [0, 7.6, 0]], [0.3, 0.2, 0.05], lite ? 5 : 7, [0.24, 0.165, 0.11]);
+    const T_ = lite ? 6 : 9, sg = lite ? 9 : 12;
+    for (let q = 0; q < T_; q++) { const f = q / (T_ - 1), y = 1.25 + 6.3 * Math.pow(f, 0.92), r = 2.15 * Math.pow(1 - f, 0.8) + 0.28, hh = 1.0 + 0.9 * (1 - f), dk = [0.035, 0.085, 0.035], lt = [0.085, 0.185, 0.06];
+      for (let i = 0; i < sg; i++) { const pt = (k) => { const m = k % sg, a = (m / sg) * 6.2832 + q * 0.83, j = r * (0.80 + 0.34 * (((m * 7 + q * 5) % 6) / 5)), d = 0.12 + 0.30 * j * 0.6; return [[Math.cos(a) * j, y - d, Math.sin(a) * j], [Math.cos(a) * 0.8, 0.6, Math.sin(a) * 0.8]]; };
+        const [a, na] = pt(i), [b, nb] = pt(i + 1), k0 = (i / sg) * 3, k1 = ((i + 1) / sg) * 3; vert(a, na, lt, [1, k0, 1]); vert([0, y + hh, 0], [0, 1, 0], dk, [0, (k0 + k1) / 2, 1]); vert(b, nb, lt, [1, k1, 1]); } }
   }
-  const g = new T.InstancedBufferGeometry(); g.setAttribute('position', new T.BufferAttribute(new Float32Array(P), 3)); g.setAttribute('normal', new T.BufferAttribute(new Float32Array(Nn), 3)); g.setAttribute('color', new T.BufferAttribute(new Float32Array(C), 3)); return g;
+  const g = new T.InstancedBufferGeometry(); for (const [k, v] of [['position', P], ['normal', Nn], ['color', C], ['aE', E]]) g.setAttribute(k, new T.BufferAttribute(new Float32Array(v), 3)); return g;
+}
+function grassGeo(count) {
+  const P = [], tri = (a, x, lean) => { const c = Math.cos(a), s = Math.sin(a), w = 0.035, L = lean, b = (t, side) => [x[0] + c * w * side * (1 - t * 0.6) - s * L * t * t, t, x[1] + s * w * side * (1 - t * 0.6) + c * L * t * t]; P.push(...b(0, -1), ...b(0, 1), ...b(0.55, 1), ...b(0, -1), ...b(0.55, 1), ...b(0.55, -1), ...b(0.55, -1), ...b(0.55, 1), ...b(1, 0)); };
+  for (let i = 0; i < 6; i++) tri(i * 1.13, [Math.cos(i * 2.4) * 0.05 * i, Math.sin(i * 2.4) * 0.05 * i], 0.12 + (i % 3) * 0.13);
+  const g = new T.InstancedBufferGeometry(), a = new Float32Array(count * 4); let s = 9; const R = () => ((s = (Math.imul(s, 1664525) + 1013904223) >>> 0) / 4294967296); for (let i = 0; i < a.length; i++) a[i] = R();
+  g.setAttribute('position', new T.BufferAttribute(new Float32Array(P), 3)); g.setAttribute('aG', new T.InstancedBufferAttribute(a, 4)); g.instanceCount = count; return g;
 }
 
 export class View {
-  constructor(renderer, refl) {
+  constructor(renderer, refl, lite) {
+    this.lite = lite;
     this.r = renderer; this.scene = new T.Scene(); this.cam = new T.PerspectiveCamera(58, 1, 0.25, 9000); this.cam.rotation.order = 'YXZ';
     const [nz, wv] = noiseTextures(), v = (value) => ({ value });
     this.u = { uCam: v(new T.Vector3()), uSun: v(SUN), uClock: v(0), uRainy: v(0), tNoise: v(nz), tWaves: v(wv), tH: v(null), s0: v(null), s1: v(null), s2: v(null), tLight: v(null), tTrees: v(null), tP1: v(null), uR: v(6), uTool: v(0), N: v(1), L: v(1), uTime: v(0), uTsu: v(null) };
@@ -197,6 +237,7 @@ export class View {
     const blend = { transparent: true, blending: T.CustomBlending, blendSrc: T.OneFactor, blendDst: T.OneMinusSrcAlphaFactor, blendEquation: T.AddEquation, side: T.DoubleSide };
     this.mLand = mat(GRID_V(false), LAND_F); this.mWater = mat(GRID_V(true), waterF(false, refl), blend); this.mFar = mat(FAR_V, waterF(true, 0), blend);
     this.mTree = mat(TREE_V, TREE_F, { side: T.DoubleSide }); this.mSky = mat(SKY_V, SKY_F, { side: T.DoubleSide, depthWrite: false });
+    this.grass = null; const mGrass = mat(GRASS_V, GRASS_F, { side: T.DoubleSide });
     // небо
     const sg = new T.BufferGeometry(), sp = []; const q = (a, b, c, d) => sp.push(...a, ...b, ...c, ...a, ...c, ...d);
     q([-1, -1, -1], [1, -1, -1], [1, 1, -1], [-1, 1, -1]); q([1, -1, 1], [-1, -1, 1], [-1, 1, 1], [1, 1, 1]); q([1, -1, -1], [1, -1, 1], [1, 1, 1], [1, 1, -1]); q([-1, -1, 1], [-1, -1, -1], [-1, 1, -1], [-1, 1, 1]); q([-1, 1, -1], [1, 1, -1], [1, 1, 1], [-1, 1, 1]); q([-1, -1, 1], [1, -1, 1], [1, -1, -1], [-1, -1, -1]);
@@ -207,6 +248,7 @@ export class View {
     const R = E * 4; for (let r = 0; r < rings.length - 1; r++) for (let i = 0; i < R; i++) { const a = r * R + i, b = r * R + ((i + 1) % R); fi.push(a, b, a + R, b, b + R, a + R); }
     const fg = new T.BufferGeometry(); fg.setAttribute('position', new T.BufferAttribute(new Float32Array(fp), 3)); fg.setIndex(new T.BufferAttribute(new Uint32Array(fi), 1));
     this.add(new T.Mesh(fg, this.mFar), 2);
+    this.grass = this.add(new T.Mesh(grassGeo(lite ? 3500 : 15000), mGrass), 0);
     this.frustum = new T.Frustum(); this.pm = new T.Matrix4(); this.box = new T.Box3(); this.island = [];
   }
   add(m, order) { m.frustumCulled = false; m.renderOrder = order; this.scene.add(m); return m; }
@@ -218,7 +260,7 @@ export class View {
     const mk = () => { const g = new T.InstancedBufferGeometry(); g.setAttribute('position', new T.BufferAttribute(new Float32Array(pos), 3)); g.setIndex(new T.BufferAttribute(new Uint16Array(idx), 1)); this.off = new T.InstancedBufferAttribute(new Float32Array(((N / P) ** 2) * 2), 2); g.setAttribute('aOff', this.off); return g; };
     this.gLand = mk(); this.gWater = this.gLand; this.P = P;
     this.island.push(this.add(new T.Mesh(this.gLand, this.mLand), 0), this.add(new T.Mesh(this.gLand, this.mWater), 3));
-    for (const palm of [false, true]) { const L = isl.trees.filter((t) => t.palm === palm), g = treeGeo(palm), a = new Float32Array(L.length * 4), b = new Float32Array(L.length);
+    for (const palm of [false, true]) { const L = isl.trees.filter((t) => t.palm === palm), g = treeGeo(palm, this.lite), a = new Float32Array(L.length * 4), b = new Float32Array(L.length);
       L.forEach((t, i) => { a.set([t.x, t.z, t.s, t.r], i * 4); const c = Math.floor((t.z / WORLD + 0.5) * N) * N + Math.floor((t.x / WORLD + 0.5) * N); b[i] = isl.data[c * 4]; });
       g.setAttribute('aT', new T.InstancedBufferAttribute(a, 4)); g.setAttribute('aB', new T.InstancedBufferAttribute(b, 1)); g.instanceCount = L.length; this.island.push(this.add(new T.Mesh(g, this.mTree), 0)); }
     // тень под деревьями
@@ -229,7 +271,7 @@ export class View {
     this.u.N.value = N; this.u.L.value = sim.L; this.u.uTsu.value = sim.tsu;
   }
   render(sim, dt) {
-    const u = this.u, c = this.cam; u.uClock.value += dt; u.uTime.value = sim.time; u.uCam.value.copy(c.position);
+    const u = this.u, c = this.cam; this.grass.visible = !this.noGrass && (!sim.ready || c.position.y - sim.vals[8] < 24); u.uClock.value += dt; u.uTime.value = sim.time; u.uCam.value.copy(c.position);
     u.tH.value = sim.h.texture; [u.s0.value, u.s1.value, u.s2.value] = sim.s.textures; u.tLight.value = sim.light.texture; u.tP1.value = sim.p[1].texture;
     c.updateMatrixWorld(); this.frustum.setFromProjectionMatrix(this.pm.multiplyMatrices(c.projectionMatrix, c.matrixWorldInverse));
     const n = sim.N / this.P, w = this.P * sim.L, a = this.off.array; let k = 0; const L = [];

@@ -15,7 +15,8 @@ float wave(vec2 p, vec2 dir, float len, float a){
   float k = 6.2831853/len; return a*sin(k*dot(dir,p) - k*sqrt(9.81*${SEA_DEPTH.toFixed(1)})*uTime);
 }
 float seaEta(vec2 p){
-  float e = wave(p, vec2(.860,.510), 74., .30) + wave(p, vec2(.545,.838), 47., .17) + wave(p, vec2(.995,-.0995), 31., .10);
+  float e = wave(p, vec2(.860,.510), 83., .24) + wave(p, vec2(.545,.838), 57., .17) + wave(p, vec2(.995,-.0995), 44., .13)
+    + wave(p, vec2(.247,.969), 35., .10) + wave(p, vec2(.707,-.707), 29., .07);
   float x = (dot(uTsu.xy,p) - uTsu.z)/34.; return e + uTsu.w*exp(-x*x);
 }`;
 
@@ -135,6 +136,9 @@ void main(){ int i=int(gl_FragCoord.x); vec2 p=i<2?uPts.xy:i==2?uPts.zw:uPt2;
   if(i==4){ o=texelFetch(tP1,ivec2(0),0); return; }
   vec2 q=(p/${WORLD.toFixed(1)}+.5)*float(N)-.5; ivec2 k=ivec2(floor(q)); vec2 f=q-vec2(k), X=vec2(0);
   if(i==1){ o=mix(mix(rd(tV,k),rd(tV,k+ivec2(1,0)),f.x),mix(rd(tV,k+ivec2(0,1)),rd(tV,k+ivec2(1,1)),f.x),f.y); return; }
+  if(i==5){ o=vec4(0); vec2 c0=uPt2; // шум воды вокруг: река и прибой
+    for(int j=0;j<24;j++){ float a=float(j)*2.4, r=3.+float(j)*1.9; ivec2 z=ivec2(((c0+r*vec2(cos(a),sin(a)))/${WORLD.toFixed(1)}+.5)*float(N));
+      vec4 A=rd(tA,z), V=rd(tV,z); float w=1./(1.+r*.08); if(A.x>.3) o.x+=w*min(A.y,1.)*min(length(V.xy),6.)*(1.+V.z); else o.y+=w*(.35+V.z+min(length(V.xy),2.)*.4); } return; }
   o=mix(mix(rd(tA,k),rd(tA,k+ivec2(1,0)),f.x),mix(rd(tA,k+ivec2(0,1)),rd(tA,k+ivec2(1,1)),f.x),f.y);
 }`;
 
@@ -152,6 +156,8 @@ void main(){ ivec2 c=ivec2(gl_FragCoord.xy), X=ivec2(1,0), Y=ivec2(0,1);
   o1=vec4(a.x,a.y,v.z,v.w); o2=vec4(v.xy,k.x,a.y>.01?a.z/max(a.y,.05):0.); }`;
 
 // Мягкие тени от рельефа и затенение впадин
+const COPY = `layout(location=0) out vec4 oA; layout(location=1) out vec4 oG; void main(){ ivec2 c=ivec2(gl_FragCoord.xy); oA=rd(tA,c); oG=rd(tG,c); }`;
+
 const LIGHT = `out vec4 o; uniform sampler2D tS; uniform vec3 uSun; uniform float uCell;
 float H(vec2 p){ return textureLod(tS,p/${WORLD.toFixed(1)}+.5,0.).x; }
 void main(){ vec2 p=gl_FragCoord.xy*uCell-${(WORLD / 2).toFixed(1)}; float h=max(H(p),0.)+.25, sh=1., t=1.8;
@@ -161,8 +167,8 @@ void main(){ vec2 p=gl_FragCoord.xy*uCell-${(WORLD / 2).toFixed(1)}; float h=max
   o=vec4(smoothstep(0.,1.,sh), 1.-.85*ao/8., 0., 1.); }`;
 
 export class Sim {
-  constructor(renderer, N, island) {
-    this.r = renderer; this.N = N; this.L = WORLD / N; this.time = 0; this.springs = island.springs.slice();
+  constructor(renderer, N, island, saved) {
+    this.r = renderer; this.N = N; this.L = WORLD / N; this.time = 0; this.springs = saved?.springs || island.springs.slice(); this.undo = [];
     this.rain = 0; this.erosion = 1; this.tsu = new T.Vector4(1, 0, -1e5, 0); this.frame = 0;
     this.scene = new T.Scene(); this.cam = new T.Camera();
     const g = new T.BufferGeometry(); g.setAttribute('position', new T.BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3));
@@ -173,7 +179,7 @@ export class Sim {
     // A и вторая текстура (V или G) пишутся парами
     this.q = [rt(N, N), rt(N, N)]; this.av = [rt(N, N, 2), rt(N, N, 2)]; this.ag = [rt(N, N, 2), rt(N, N, 2)];
     this.h = rt(N, N); this.s = rt(N, N, 3, true); this.light = rt(N / 2, N / 2, 1, true);
-    this.p = [rt(1, 1), rt(1, 1)]; this.probe = rt(5, 1); this.buf = new Float32Array(20); this.vals = new Float32Array(20); this.busy = false;
+    this.p = [rt(1, 1), rt(1, 1)]; this.probe = rt(6, 1); this.buf = new Float32Array(24); this.vals = new Float32Array(24); this.mk = () => rt(N, N, 2); this.busy = false;
     const u = { tA: 0, tQ: 0, tV: 0, tG: 0, tP0: 0, tP1: 0, tH: 0, tS: 0 }; this.u = {};
     for (const k in u) this.u[k] = { value: null };
     Object.assign(this.u, { dt: { value: 0 }, L: { value: this.L }, N: { value: N }, uTime: { value: 0 }, uTsu: { value: this.tsu },
@@ -181,11 +187,11 @@ export class Sim {
       uR: { value: 6 }, uAmt: { value: 0 }, uTool: { value: 0 }, uO: { value: new T.Vector3() }, uD: { value: new T.Vector3() }, uSurf: { value: 0 },
       uPts: { value: new T.Vector4() }, uPt2: { value: new T.Vector2() }, uSun: { value: new T.Vector3() }, uCell: { value: this.L * 2 } });
     this.m = {};
-    for (const [k, f] of Object.entries({ FLUX, WATER, EROSION, BRUSH, PICK, PROBE, HEIGHTS, SURFACE, LIGHT }))
+    for (const [k, f] of Object.entries({ FLUX, WATER, EROSION, BRUSH, PICK, PROBE, HEIGHTS, SURFACE, LIGHT, COPY }))
       this.m[k] = new T.RawShaderMaterial({ glslVersion: T.GLSL3, vertexShader: VERT, fragmentShader: HEAD + f, uniforms: this.u, depthTest: false, depthWrite: false, blending: T.NoBlending });
     // начальное состояние
     const tex = (d) => { const t = new T.DataTexture(d, N, N, T.RGBAFormat, T.FloatType); t.needsUpdate = true; return t; };
-    const a = tex(island.data), v = tex(island.veg);
+    const a = tex(saved?.data || island.data), v = tex(saved?.veg || island.veg);
     this.A = a; this.G = v; this.Vt = tex(new Float32Array(N * N * 4)); this.init = [a, v, this.Vt];
     for (const t of this.q) this.clear(t); for (const t of this.p) this.clear(t);
     this.Q = this.q[0].texture;
@@ -214,12 +220,26 @@ export class Sim {
     u.uTool.value = tool; u.uR.value = radius; u.uAmt.value = amt;
     const t = this.other(this.ag, this.used()); this.run('BRUSH', t); this.A = t.textures[0]; this.G = t.textures[1];
   }
+  // Снимок перед каждым мазком, чтобы его можно было отменить
+  snapshot() {
+    const t = this.undo.length >= 3 ? this.undo.shift() : { rt: this.mk() }; this.run('COPY', t.rt); t.springs = this.springs.map((s) => ({ ...s })); this.undo.push(t);
+  }
+  restore() {
+    const t = this.undo.pop(); if (!t) return false; const u = this.used(), d = this.other(this.ag, u); [this.A, this.G] = t.rt.textures; this.run('COPY', d);
+    [this.A, this.G] = d.textures; this.springs = t.springs; t.rt.dispose(); return true;
+  }
+  async save() {
+    const N = this.N, find = (t) => { for (const p of [...this.av, ...this.ag]) { const i = p.textures.indexOf(t); if (i >= 0) return [p, i]; } };
+    const a = find(this.A), g = find(this.G); if (!a || !g) return null;
+    const data = new Float32Array(N * N * 4), veg = new Float32Array(N * N * 4), rd = (p, i, b) => this.r.readRenderTargetPixelsAsync(p, 0, 0, N, N, b, undefined, i);
+    await Promise.all([rd(...a, data), rd(...g, veg)]); return { N, data, veg, springs: this.springs.map((s) => ({ ...s })) };
+  }
   // Асинхронное чтение: не тормозит кадр, ответ приходит через 1-2 кадра
   readProbe(px, pz, cx, cz, tx, tz) {
     if (this.busy) return; this.busy = true;
     this.u.uPts.value.set(px, pz, cx, cz); this.u.uPt2.value.set(tx, tz); this.u.tP1.value = this.p[1].texture;
     this.run('PROBE', this.probe);
-    this.r.readRenderTargetPixelsAsync(this.probe, 0, 0, 5, 1, this.buf).then(() => { this.vals.set(this.buf); this.ready = true; this.busy = false; this.onPick?.(this.vals); }, () => { this.busy = false; });
+    this.r.readRenderTargetPixelsAsync(this.probe, 0, 0, 6, 1, this.buf).then(() => { this.vals.set(this.buf); this.ready = true; this.busy = false; this.onPick?.(this.vals); }, () => { this.busy = false; });
   }
   surface(sun) {
     this.run('HEIGHTS', this.h); this.u.tH.value = this.h.texture; this.run('SURFACE', this.s);
@@ -230,5 +250,5 @@ export class Sim {
     const a = Math.random() * 6.283, x = Math.cos(a), y = Math.sin(a);
     this.tsu.set(x, y, -(Math.abs(x) + Math.abs(y)) * WORLD / 2 - 90, height);
   }
-  dispose() { for (const t of [...this.q, ...this.av, ...this.ag, ...this.p, this.h, this.s, this.light, this.probe, ...this.init]) t.dispose(); for (const k in this.m) this.m[k].dispose(); }
+  dispose() { for (const t of [...this.undo.map((t) => t.rt), ...this.q, ...this.av, ...this.ag, ...this.p, this.h, this.s, this.light, this.probe, ...this.init]) t.dispose(); for (const k in this.m) this.m[k].dispose(); }
 }

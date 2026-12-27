@@ -6,6 +6,7 @@
 <meta name="theme-color" content="#12303d">
 <meta name="description" content="Остров, где вода и земля живут по законам физики: копай русла, пускай реки, смотри, как поток точит берег.">
 <title>Physica 3D: живой остров</title>
+<meta name="claude:search" content="Браузерная 3D-песочница с физикой воды и земли. Остров с океаном и реками: можно копать русла, насыпать дамбы, лить воду, ставить родники, включать дождь и большую волну. Поток размывает берега. Летающая камера и прогулка пешком, для телефона и ПК.">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icon-192.png">
@@ -17,6 +18,7 @@
 <div id="stick" hidden><i></i></div>
 <button id="act" hidden aria-label="Применить инструмент"></button>
 
+<button id="undo" class="chip" disabled aria-label="Отменить последнее действие"><svg viewBox="0 0 24 24"><path d="M8 5 3.500 9.500 8 14M4 9.500h10a5.500 5.500 0 0 1 0 11H9"/></svg></button>
 <div id="top">
   <button id="walk" class="chip">Пешком</button>
   <button id="speed" class="chip">Время ×1</button>
@@ -27,6 +29,7 @@
   <label class="row">Размыв земли <b id="eroV"></b><input id="ero" type="range" min="0" max="3" step="1"></label>
   <button id="rain" class="wide">Включить дождь</button>
   <button id="tsu" class="wide">Пустить большую волну</button>
+  <button id="snd" class="wide">Выключить звук</button>
   <button id="fresh" class="wide">Новый остров</button>
   <label class="row">Качество
     <select id="qual"><option value="256">Низкое</option><option value="384">Среднее</option><option value="512">Высокое</option><option value="768">Максимум</option></select>
