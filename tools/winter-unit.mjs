@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {Winter,ice,snow,material} from '../js/winter.js';
-import {rim,pattern} from '../js/ice.js';
+import {rim,pattern,TILE,COLS} from '../js/ice.js';
 import {WinterView} from '../js/winter-view.js';
 import {Sound} from '../js/sound.js';
 import * as T from '../lib/three.min.js';
@@ -57,9 +57,9 @@ for(let i=0;i<96;i++){
   for(const sign of [-1,1]){
     const d=rad+sign*.065;
     assert.equal(!!restored.site(site.x+d*x,site.z+d*z),sign<0);
-    const tx=Math.floor(256+512*(k%2)+100*d*(x*c+z*b)/site.r);
-    const ty=Math.floor(256+512*(k>>1)+100*d*(z*c-x*b)/site.r);
-    assert.equal(atlas[4*(ty*1024+tx)+3]<128,sign<0);
+    const tx=Math.floor(128+50*d*(x*c+z*b)/site.r);
+    const ty=Math.floor(128+50*d*(z*c-x*b)/site.r);
+    assert.equal(atlas[4*(ty*TILE*COLS+tx)+3]<128,sign<0);
   }
 }
 assert(renderer.data.some(v=>v>0));

@@ -112,7 +112,11 @@ void main(){ vec2 g=position.xz, w=aN.xy+g*aN.z; float d=distance(vec3(w.x,0.,w.
    ${water ? `vBedFoam=mix(textureLod(s1a,w/${W}+.5,0.).xz,textureLod(s1,w/${W}+.5,0.).xz,uMix);
   float st=aN.z*(1.+m); vT=max(smoothstep(${(WORLD * 0.44).toFixed(1)},${(WORLD * 0.49).toFixed(1)},max(abs(w.x),abs(w.y))),smoothstep(9.,14.,-h.y))*smoothstep(0.,2.,uTs.w); vec2 ts=tsu(w,st*2.4); h.x=mix(h.x,ts.x,vT); vD=mix(edgeDepth,h.x-h.y,vT); vAt=seaAtt(-h.y,h.x); vQ=w; vec3 D=vec3(0.); if(uTs.w>0.) D.xz+=uTs.xy*max(h.x-3.,0.)*.42*smoothstep(-1.,4.,-h.y);
   for(int k=0;k<3;k++){ if(vAt[k]<.001) continue; float l=log2(st*uFn/LS[k])+.3; if(l>6.5) continue; vec3 e=textureLod(tDisp,vec3(seaUV(w,k),float(k)),max(l,0.)).xyz; e.xz=unrot(e.xz,k); D+=e*vAt[k]; }
-  vH=D.y+h.x*smoothstep(3.,1.,abs(h.x))+max(h.x-4.,0.)*.09; vP=vec3(w.x+D.x,h.x+D.y,w.y+D.z);` : `vec2 uv=w/${W}+.5;
+  vH=D.y+h.x*smoothstep(3.,1.,abs(h.x))+max(h.x-4.,0.)*.09; vP=vec3(w.x+D.x,h.x+D.y,w.y+D.z);
+  if(uFreeze>.5&&abs(uFlex.z)>.00001&&distance(w,uFlex.xy)<5.){
+    vec2 fv=mix(textureLod(s2a,w/${W}+.5,0.).xy,textureLod(s2,w/${W}+.5,0.).xy,uMix);
+    if(iceDepth(w,h.x,vD,length(fv))>0.)vP.y-=bow(w);
+  }` : `vec2 uv=w/${W}+.5;
   vSurface=mix(textureLod(s1a,uv,0.),textureLod(s1,uv,0.),uMix);
   vFlow=mix(textureLod(s2a,uv,0.),textureLod(s2,uv,0.),uMix);
   vSurface.yz*=shore;
@@ -317,7 +321,7 @@ void main(){ if(vD<.004) discard; float dist=length(vP-uCam); vec3 V=(uCam-vP)/d
         float r2=dot(delta,delta);
         if(r2>6.35)continue;
         vec4 pat=uPattern[j];
-        mat2 rot=mat2(pat.x,-pat.y,pat.y,pat.x)*(100./1024.);
+        mat2 rot=mat2(50./2048.,0.,0.,50./1024.)*mat2(pat.x,-pat.y,pat.y,pat.x);
         vec2 tc=pat.zw+rot*delta;
         vec4 cut=textureLod(tFracture,tc,0.);
         vec2 rear=rot*shift/site.z;
@@ -361,7 +365,9 @@ void main(){ if(vD<.004) discard; float dist=length(vP-uCam); vec3 V=(uCam-vP)/d
       glass=mix(glass,vec3(.70,.91,1.),min(1.,crack*crack+.79*lip));
       vec3 slab=glass*lightIce;
       vec2 grain=texture(tWaves,vQ*.034).xy-.5;
-      vec3 reflectDir=reflect(-V,normalize(vec3(grain.x*.075,1.,grain.y*.075)));
+      vec2 slope=grain*.075-1.06*(vQ-uFlex.xy)*bow(vQ);
+      vec3 reflectDir=reflect(-V,normalize(vec3(slope.x,1.,slope.y)));
+      slab*=1.+clamp(dot(slope,uSun.xz)*2.,-.22,.22);
       reflectDir.y=abs(reflectDir.y);
       slab+=sky(reflectDir)*(.027+.73*pow(1.-abs(V.y),4.));
       slab+=uSunC*li*pow(max(0.,dot(reflectDir,uSun)),230.)*.7;

@@ -1,4 +1,4 @@
-import {pattern,fractureMap,MAX_VERTICES} from './ice.js';
+import {pattern,paintFracture,TILE,COLS,ROWS,MAX_VERTICES} from './ice.js';
 import * as T from '../lib/three.min.js';
 
 export const SHARD_V=`precision highp float;
@@ -40,7 +40,9 @@ export class WinterView{
     trail.minFilter=trail.magFilter=T.LinearFilter;trail.needsUpdate=true;
     u.tTrail={value:trail};u.uTrailCenter={value:new T.Vector2()};
     u.uWinter={value:0};u.uFreeze={value:0};
-    const fracture=new T.DataTexture(fractureMap(),1024,1024,T.RGBAFormat,T.UnsignedByteType);
+    this.slots=[];
+    u.uFlex={value:new T.Vector4()};
+    const fracture=new T.DataTexture(new Uint8Array(TILE*TILE*COLS*ROWS*4),TILE*COLS,TILE*ROWS,T.RGBAFormat,T.UnsignedByteType);
     fracture.minFilter=fracture.magFilter=T.LinearFilter;fracture.needsUpdate=true;
     u.tFracture={value:fracture};u.uPattern={value:new Float32Array(128)};
     u.uBreaks={value:new Float32Array(128)};u.uBreakCount={value:0};
@@ -67,6 +69,8 @@ export class WinterView{
     this.mesh.visible=!!(u.uFreeze.value&&w.pieces.length);
     if(!w?.active)return;
     if(this.state!==w)for(const site of w.sites)this.progress.set(site,site.damage);
+    const f=w.flex;
+    u.uFlex.value.set(f.x,f.z,f.depth,f.v);
     const center=u.uTrailCenter.value;
     if(this.state!==w||this.rev!==w.revision||Math.abs(cam.x-center.x)>6||Math.abs(cam.z-center.y)>6){
       if(this.state!==w||Math.abs(cam.x-center.x)>6||Math.abs(cam.z-center.y)>6)center.set(cam.x,cam.z);
@@ -76,8 +80,16 @@ export class WinterView{
     }
     u.uBreakCount.value=w.sites.length;
     w.sites.forEach((s,i)=>{
-      const {k,c,b}=pattern(s);
-      u.uPattern.value.set([c,b,.25+.5*(k%2),.25+.5*(k>>1)],4*i);
+      const {c,b}=pattern(s);
+      let slot=this.slots.indexOf(s);
+      if(slot<0){
+        slot=this.slots.findIndex(old=>!w.sites.includes(old));
+        if(slot<0)slot=this.slots.length;
+        this.slots[slot]=s;
+        paintFracture(u.tFracture.value.image.data,slot,s);
+        u.tFracture.value.needsUpdate=true;
+      }
+      u.uPattern.value.set([c,b,(slot%COLS+.5)/COLS,(Math.floor(slot/COLS)+.5)/ROWS],4*i);
       // A crack can propagate over several frames. A hole must open at once.
       const amount=s.damage>=1?1:Math.min(s.damage,(this.progress.get(s)||0)+dt*2.7);
       this.progress.set(s,amount);
@@ -108,6 +120,11 @@ export class WinterView{
         tri(bottom[k],bottom[j],edge[k],l+.06);
       }
     }
-    position.needsUpdate=light.needsUpdate=true;g.setDrawRange(0,i);
+    for(const attr of [position,light]){
+      attr.clearUpdateRanges();
+      attr.addUpdateRange(0,i*attr.itemSize);
+      attr.needsUpdate=true;
+    }
+    g.setDrawRange(0,i);
   }
 }

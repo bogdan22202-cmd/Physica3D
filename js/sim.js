@@ -124,8 +124,17 @@ void main(){ float t=.3,pt=0.; o=vec4(0); for(int i=0;i<480;i++){ vec3 p=uO+uD*t
     pt=t; t+=max(.3+t*.0012,g*.45); if(t>8000.) return; } }`;
 // Значения в точках, нужных процессору: игрок, скорость, камера, цель камеры, курсор, шум воды вокруг
 const TIMBER_PROBE = `out vec4 o; uniform sampler2D tTimberPts; void main(){vec4 p=texelFetch(tTimberPts,ivec2(int(gl_FragCoord.x),0),0);vec2 q=(p.xy/${W}+.5)*float(N)-.5;vec4 a=bl(tA,q),v=bl(tV,q);o=vec4(a.xy,v.xy);}`;
-const PROBE = `out vec4 o; uniform vec4 uPts; uniform vec2 uPt2; uniform sampler2D tP1,tWind; uniform vec3 uHandTree;
+const PROBE = `out vec4 o; uniform vec4 uPts; uniform vec2 uPt2; uniform sampler2D tP1,tWind; uniform vec3 uHandTree; uniform vec4 uCrackPaths[8]; uniform int uProbeIce;
 void main(){ int i=int(gl_FragCoord.x); vec2 p=i<2?uPts.xy:i==2?uPts.zw:uPt2; if(i==4){ o=texelFetch(tP1,ivec2(0),0); return; } vec2 q=(p/${W}+.5)*float(N)-.5;
+  if(i>=11){
+    if(uProbeIce==0){o=vec4(0);return;}
+    int j=i-11;
+    vec4 path=uCrackPaths[j/5];
+    vec2 point=mix(path.xy,path.zw,float(1+j%5)*.2);
+    vec2 cell=(point/${W}+.5)*float(N)-.5;
+    o=vec4(bl(tA,cell).xy,bl(tV,cell).xy);
+    return;
+  }
   if(i==10){
     vec2 qHit=(texelFetch(tP1,ivec2(0),0).xz/${W}+.5)*float(N)-.5;
     o=vec4(bl(tA,qHit).y,bl(tV,qHit).xy,0.);
@@ -205,11 +214,11 @@ export class Sim {
     const mixed = { n: 2, types: [T.FloatType, T.HalfFloatType] };
     this.q = [rt(N, N, { fmt: T.RGFormat }), rt(N, N, { fmt: T.RGFormat })]; this.av = [rt(N, N, mixed), rt(N, N, mixed)]; this.ag = [rt(N, N, mixed), rt(N, N, mixed)];
     this.hh = [rt(N, N), rt(N, N)]; this.ss = [rt(N, N, { n: 3, half: true }), rt(N, N, { n: 3, half: true })]; this.light = rt(N / 2, N / 2, { half: true }); this.src = rt(N, N, { half: true });
-    this.p = [rt(1, 1), rt(1, 1)]; this.probe = rt(11, 1); this.buf = new Float32Array(44); this.vals = new Float32Array(44); this.mk = () => rt(N, N, mixed);
+    this.p = [rt(1, 1), rt(1, 1)]; this.probe = rt(51, 1); this.buf = new Float32Array(204); this.vals = new Float32Array(44); this.mk = () => rt(N, N, mixed);
     const w = N / 16; this.wetN = w; this.wetRT = new T.WebGLRenderTarget(w, w, { depthBuffer: false, minFilter: T.NearestFilter, magFilter: T.NearestFilter }); this.wetBuf = new Uint8Array(w * w * 4); this.wetMap = new Uint8Array(w * w).fill(1);
     this.painted = !!saved?.soil; this.stir = 0; this.roll = 0; const sz = Math.sqrt(island.soil.length / 4), so = this.soil0 = new T.DataTexture(island.soil, sz, sz, T.RGBAFormat, T.UnsignedByteType); so.minFilter = so.magFilter = T.LinearFilter; so.needsUpdate = true; const mkSoil = () => new T.WebGLRenderTarget(SOIL, SOIL, { type: T.HalfFloatType, depthBuffer: false, minFilter: T.LinearFilter, magFilter: T.LinearFilter }); this.mkSoil = mkSoil; this.so = [mkSoil(), mkSoil()];
     const S = island.shore, st = new T.DataTexture(S.data, S.n, S.n, T.RGBAFormat, T.HalfFloatType); st.minFilter = st.magFilter = T.LinearFilter; st.needsUpdate = true;
-    const v = (value) => ({ value }); this.u = { tSoil: v(so), tSoil0: v(so), uUnpack: v(0), tA: v(null), tQ: v(null), tV: v(null), tG: v(null), tP0: v(null), tP1: v(null), tH: v(null), tS: v(null), tShore: v(st), tSrc: v(this.src.texture), tBarrier: v(null), tPump: v(null), uBarriers: v(0), uRiverBoost: v(0), dt: v(this.DT), L: v(this.L), N: v(N), uTime: v(0), uWave: v(1), uTs: v(new T.Vector4()), uSpr: v(Array.from({ length: MAX_SPRINGS }, () => new T.Vector4())), uRain: v(0), uEro: v(1), uFl: v(0), uR: v(6), uAmt: v(0), uTool: v(0), uO: v(new T.Vector3()), uD: v(new T.Vector3()), uSurf: v(0), uNear: v(0), uPts: v(new T.Vector4()), uPt2: v(new T.Vector2()), uSun: v(new T.Vector3()), uCell: v(this.L * 2), uDt: v(0), tTree: v(null), tLog: v(null), tLogB: v(null), tHa: v(null), uMix: v(1), tGa: v(null), tSa: v(null), uMixG: v(1), uWind: v(new T.Vector4(1, 0, 1, 0)), tWind: v(null), tDebris: v(so), uMatl: v(new T.Vector4()), uStone: v(0), uReach:v(0),uHandTree:v(new T.Vector3()),tTimberPts:v(null), uShove: v(new T.Vector3()) }; this.wind = rt(256, 256, { half: true }); this.u.tWind.value = this.wind.texture;
+    const v = (value) => ({ value }); this.u = { tSoil: v(so), tSoil0: v(so), uUnpack: v(0), tA: v(null), tQ: v(null), tV: v(null), tG: v(null), tP0: v(null), tP1: v(null), tH: v(null), tS: v(null), tShore: v(st), tSrc: v(this.src.texture), tBarrier: v(null), tPump: v(null), uBarriers: v(0), uRiverBoost: v(0), dt: v(this.DT), L: v(this.L), N: v(N), uTime: v(0), uWave: v(1), uTs: v(new T.Vector4()), uSpr: v(Array.from({ length: MAX_SPRINGS }, () => new T.Vector4())), uRain: v(0), uEro: v(1), uFl: v(0), uR: v(6), uAmt: v(0), uTool: v(0), uO: v(new T.Vector3()), uD: v(new T.Vector3()), uSurf: v(0), uNear: v(0), uPts: v(new T.Vector4()), uPt2: v(new T.Vector2()), uSun: v(new T.Vector3()), uCell: v(this.L * 2), uDt: v(0), tTree: v(null), tLog: v(null), tLogB: v(null), tHa: v(null), uMix: v(1), tGa: v(null), tSa: v(null), uMixG: v(1), uWind: v(new T.Vector4(1, 0, 1, 0)), tWind: v(null), tDebris: v(so), uMatl: v(new T.Vector4()), uStone: v(0), uReach:v(0),uHandTree:v(new T.Vector3()),uCrackPaths:v(new Float32Array(32)),uProbeIce:v(0),tTimberPts:v(null), uShove: v(new T.Vector3()) }; this.wind = rt(256, 256, { half: true }); this.u.tWind.value = this.wind.texture;
     this.m = {}; for (const [k, f] of Object.entries({ FLUX, WATER, PUMP, EROSION, BRUSH, PICK, PROBE, TIMBER_PROBE, HEIGHTS, SURFACE, LIGHT, COPY, SRC, WETMAP, WIND, LOG, ROCK, COPY1, SOIL0, PAINT, STIR })) this.m[k] = this.P.mat(HEAD + f, this.u);
     const tex = (d) => { const t = new T.DataTexture(d, N, N, T.RGBAFormat, T.FloatType); t.needsUpdate = true; return t; }, zero = tex(new Float32Array(N * N * 4));
     this.A = tex(saved?.data || island.data); this.G = tex(saved?.veg || island.veg); this.Vt = zero; this.init = [this.A, this.G, zero]; this.shoreTex = st;
@@ -404,8 +413,13 @@ export class Sim {
   }
   // Асинхронное чтение: не тормозит кадр, ответ приходит через 1-2 кадра
   readProbe(px, pz, cx, cz, tx, tz,tree=null) {
-    if (this.busy) return; this.busy = true; this.u.uHandTree.value.set(tree?.x||0,tree?.z||0,tree?1:0); this.u.uPts.value.set(px, pz, cx, cz); this.u.uPt2.value.set(tx, tz); this.u.tP1.value = this.p[1].texture; this.run('PROBE', this.probe); const gen = this.gen;
-    this.r.readRenderTargetPixelsAsync(this.probe, 0, 0, 11, 1, this.buf).then(() => { this.vals.set(this.buf); this.ready = gen === this.gen; this.busy = false; this.onPick?.(this.vals); }, () => { this.busy = false; }); }
+    if (this.busy) return; this.busy = true;
+    const pulse=this.winter?.probe(this.u.uCrackPaths.value);
+    this.u.uProbeIce.value=pulse?1:0;
+    this.u.uHandTree.value.set(tree?.x||0,tree?.z||0,tree?1:0); this.u.uPts.value.set(px, pz, cx, cz); this.u.uPt2.value.set(tx, tz); this.u.tP1.value = this.p[1].texture; this.run('PROBE', this.probe); const gen = this.gen;
+    this.r.readRenderTargetPixelsAsync(this.probe, 0, 0, pulse?51:11, 1, this.buf).then(() => {
+      if(pulse&&gen===this.gen)pulse.samples=this.buf.slice(44);
+      this.vals.set(this.buf.subarray(0,44)); this.ready = gen === this.gen; this.busy = false; this.onPick?.(this.vals); }, () => { this.busy = false; }); }
   // Точка опроса резко сменилась: старый ответ, который ещё в пути, не годится
   stale() { this.gen++; this.ready = false; }
   readWet() { if (this.wbusy) return; this.wbusy = true; const w = this.wetN; this.run('WETMAP', this.wetRT); this.r.readRenderTargetPixelsAsync(this.wetRT, 0, 0, w, w, this.wetBuf).then(() => { for (let i = 0; i < w * w; i++) this.wetMap[i] = this.wetBuf[i * 4] ? 1 : 0; this.wbusy = false; }, () => { this.wbusy = false; }); }

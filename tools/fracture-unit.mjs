@@ -1,17 +1,18 @@
 import assert from 'node:assert/strict';
-import {fractureCells,fractureMap,pattern,rim,MAX_VERTICES} from '../js/ice.js';
+import {fractureCells,paintFracture,COLS,ROWS,TILE,pattern,rim,MAX_VERTICES} from '../js/ice.js';
 import {Winter} from '../js/winter.js';
 
-const atlas=fractureMap(),seen=new Set();
+const atlas=new Uint8Array(COLS*ROWS*TILE*TILE*4),seen=new Set();
 let tested=0;
-for(let seed=0;seed<100;seed++){
-  const s={x:seed+.125,z:7.312,r:1.35,damage:1};
-  const {k,c,b}=pattern(s);
-  if(seen.has(k))continue;
-  seen.add(k);
+for(let seed=0;seed<32;seed++){
+  const s={x:seed+.125,z:7.312,r:1.35,damage:1,seed:(Math.imul(seed,927103)+4257)>>>0};
+  const {c,b}=pattern(s);
+  paintFracture(atlas,seed,s);
   const w=new Winter();
   w.shatter(s,4,.12,0,0);
   const cells=fractureCells(s);
+  assert.equal(cells.length,18);
+  seen.add(JSON.stringify(cells[0].points));
   assert.equal(cells.length,w.pieces.length);
   const edges=new Map(),segments=[];
   const turn=([x,y],[u,v],[a,b])=>(u-x)*(b-y)-(v-y)*(a-x);
@@ -34,9 +35,11 @@ for(let seed=0;seed<100;seed++){
       const px=p.x+p.r*(dx*Math.cos(p.yaw)-dz*Math.sin(p.yaw));
       const pz=p.z+p.r*(dx*Math.sin(p.yaw)+dz*Math.cos(p.yaw));
       assert(Math.hypot(px-s.x-s.r*(x*c-y*b),pz-s.z-s.r*(x*b+y*c))<1e-10);
-      const tx=Math.floor(256+512*(k%2)+50*(x+X));
-      const ty=Math.floor(256+512*(k>>1)+50*(y+Y));
-      assert(atlas[4*(ty*1024+tx)]>90);
+      const tx=Math.floor(128+TILE*(seed%COLS)+25*(x+X));
+      const ty=Math.floor(128+TILE*Math.floor(seed/COLS)+25*(y+Y));
+      // Bilinear footprint of the half-resolution line at the shared edge.
+      const at=ty*TILE*COLS+tx;
+      assert(Math.max(...[0,1,-1,TILE*COLS,-TILE*COLS].map(d=>atlas[4*(at+d)]))>50);
       const A=points[j],B=points[(j+1)%points.length];
       for(const [C,D] of segments){
         if(A===C||A===D||B===C||B===D)continue;
@@ -66,5 +69,5 @@ for(let seed=0;seed<100;seed++){
   for(let j=0;j<3;j++)w.shatter({...s,x:s.x+5*(j+1)},4,.12,0,0);
   assert(w.pieces.reduce((n,p)=>n+18*p.shape.length-12,0)<=MAX_VERTICES);
 }
-assert.equal(seen.size,4);
-console.log('OK: all four networks,',tested,'directed edges, triangulation, area and mass.');
+assert.equal(seen.size,32);
+console.log('OK: 32 distinct networks,',tested,'directed edges, triangulation, area and mass.');

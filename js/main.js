@@ -33,7 +33,7 @@ $('season').onchange=e=>{
     const url=new URL(location.href);url.searchParams.delete('season');
     history.replaceState(history.state,'',url);
   }
-  if(sim){sim.winter.active=winterMode;sim.winter.reset();sim.winter.pieces=[];}
+  if(sim){sim.winter.active=winterMode;sim.winter.reset();sim.winter.pieces=[];sim.winter.pulses=[];sim.winter.pending=[];}
   seasonUI();
 };
 const nextFrame = () => new Promise((r) => requestAnimationFrame(r));
@@ -139,6 +139,17 @@ function tick(dt, elapsed=dt) {
   manualTick(dt);
   if (S.down && S.tool >= 1 && S.tool <= 3) { sim.brush(S.tool, S.size, dt * power(), S.fresh, S.tool === 2 ? MATS[S.mat] : null); S.fresh = false; if (S.tap && (S.tapT -= dt) <= 0) use(false); }
   const physicsDt = sim.advance(elapsed * S.speed);
+  if(sim.tsu||sim.flood>0){
+    sim.winter.pulses.length=sim.winter.pending.length=0;
+  }else if(sim.winter.active){
+    sim.winter.stress(physicsDt,(event,site)=>{
+      sim.edited=true;
+      const d=Math.hypot(view.cam.position.x-site.x,view.cam.position.z-site.z);
+      const gain=1/(1+d*.06);
+      sound.hit(event,gain);
+      if(event==='shatter'){sound.hit('splash',gain,.12);if(S.walk&&d<6)kick(.025*gain);}
+    });
+  }
   sim.winter.update(physicsDt);
   sim.updateTimber(elapsed, physicsDt, S.walk ? shoulder() : null, getWalls()); held(dt);
   view.foot = S.walk;
@@ -187,10 +198,14 @@ function moveWalk(dt) {
     if(event){
       sim.edited=true;site=w.site(me.x,me.z);
       if(event!=='strain')sound.hit(event);
+      if(event==='iceCrack')sound.hit('iceGroan',.8);
       if(event==='shatter'){sound.hit('splash',1,.16);kick(.045);}
     }
   }
   const frozen=h>0&&!(site?.damage>=1),depth=frozen||wood?0:water,swim=clamp((depth-.5)/.9,0,1);
+  const onIce=frozen&&me.y<=level+.05&&me.y>=level-.32&&me.vy<=0;
+  const sag=w.bend(dt,me.x,me.z,onIce?h:0,
+    (sim.carried?1.65:1)*(running&&l>.02?1.45:1)*(1+(site?.damage||0)),impact);
   const packed=drift>.03&&w.packed(me.x,me.z);
   const info=$('winterInfo'),label=h?(frozen?'Лёд '+Math.round(100*h)+' см'+(site?' · трещины':''):'Полынья'):
     drift>.03?'Снег '+Math.round(drift*100)+' см':'';
@@ -203,7 +218,7 @@ function moveWalk(dt) {
   me.x=clamp(me.x+w.dx*dt,-LIM,LIM);me.z=clamp(me.z+w.dz*dt,-LIM,LIM);
   if (depth < 1 && a[22] < 0.4) blockTrees(ground); if (depth < 1.5) blockRocks(); if (!sim.carried || sim.timber.length > 1) blockLogs(); blockWalls(from);collideParts(sim.parts,from,me); // поваленное дерево не мешает
   if (!sim.ready) return;
-  const foot = frozen?level:Math.max(floorAt(sim.parts,me,ground), ground + depth - 1.35,ground+drift*.63);
+  const foot = frozen?level-sag:Math.max(floorAt(sim.parts,me,ground), ground + depth - 1.35,ground+drift*.63);
   if(me.y===0)me.y=foot;
   if(me.y<=foot+.05&&me.vy<=0&&depth<1.1){
     w.travel+=l>.02?Math.hypot(me.x-from.x,me.z-from.z):0;

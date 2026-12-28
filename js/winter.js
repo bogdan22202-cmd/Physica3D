@@ -11,6 +11,11 @@ export function ice(x,z,y,d,speed){
 }
 export const WINTER_GLSL=`
 uniform float uWinter,uFreeze;
+uniform vec4 uFlex;
+float bow(vec2 p){
+  vec2 d=p-uFlex.xy;
+  return uFlex.z*exp(-dot(d,d)*.53);
+}
 float snowDepth(vec2 p,float y,float d){
   return (.51+.24*sin(.23*p.x+.14*p.y)+.17*cos(.38*p.y-.1*p.x))*smoothstep(0.,1.,y)*(1.-smoothstep(0.,.05,d));
 }
@@ -31,11 +36,11 @@ export class Winter {
   constructor(data){
     this.tracks=data?.tracks?.slice(-180)||[];
     this.sites=data?.sites?.slice(-32)||[];
-    this.pieces=[];
+    this.pieces=[];this.pulses=[];this.pending=[];
     this.revision=0;
     this.reset();
   }
-  reset(){this.dx=this.dz=this.travel=0;this.side=1;}
+  reset(){this.flex={x:0,z:0,v:0,depth:0};this.dx=this.dz=this.travel=0;this.side=1;}
   save(){return {tracks:this.tracks.slice(),sites:this.sites.map(s=>({...s}))};}
   stamp(x,z,yaw){
     this.side*=-1;
@@ -54,6 +59,91 @@ export class Winter {
     }
     return nearest;
   }
+  addSite(x,z){
+    // Persist the seed so a saved fracture reconstructs exactly.
+    const s={x,z,r:1.35,damage:0,seed:Math.floor(Math.random()*4294967296)};
+    if(this.sites.length>=32)this.sites.shift();
+    this.sites.push(s);
+    return s;
+  }
+  // Damped local plate response. Motion follows the player clock, not river speed.
+  bend(dt,x,z,h,load,impact=0){
+    const f=this.flex;
+    if(h>0){
+      f.x=x;f.z=z;
+      if(impact>0)f.v+=Math.min(.83,impact*.15);
+    }
+    const target=h>0?Math.min(.135,.018*(.13/h)**2*load):0;
+    const n=Math.ceil(dt*120);
+    for(let i=0;i<n;i++){
+      f.v+=((target-f.depth)*185-13*f.v)*dt/n;
+      f.depth=Math.max(-.025,Math.min(.16,f.depth+f.v*dt/n));
+    }
+    return f.depth;
+  }
+  // Probe the actual surface along potential crack paths before transmitting
+  // a pulse. Existing weak patches are candidates even off the radial grid.
+  emit(s,y,h,energy=1,hops=0){
+    if(hops>=2||energy<.25)return;
+    const targets=this.sites.filter(q=>q!==s&&q.damage<1&&Math.hypot(q.x-s.x,q.z-s.z)<3.9)
+      .sort((a,b)=>b.damage-a.damage).slice(0,8);
+    const {c,b}=pattern(s);
+    for(let i=targets.length;i<8;i++){
+      const a=Math.atan2(b,c)+i*Math.PI/4;
+      targets.push({x:s.x+2.72*Math.cos(a),z:s.z+2.72*Math.sin(a)});
+    }
+    this.pulses.push({s,y,h,energy,hops,targets,age:0});
+  }
+  probe(points){
+    const p=this.pulses.find(q=>!q.samples);
+    if(p)p.targets.forEach((q,i)=>points.set([p.s.x,p.s.z,q.x,q.z],4*i));
+    return p;
+  }
+  transmit(p,notify){
+    let best=null;
+    for(let i=0;i<8;i++){
+      const q=p.targets[i],distance=Math.hypot(q.x-p.s.x,q.z-p.s.z);
+      if(q.damage!==undefined&&!this.sites.includes(q))continue;
+      if(q.damage===undefined&&this.sites.some(s=>s!==p.s&&Math.hypot(s.x-q.x,s.z-q.z)<2.35))continue;
+      if(q.damage>=1||this.pending.some(e=>e.site===q))continue;
+      let valid=true,y,h,vx,vz;
+      for(let j=0;j<5;j++){
+        const offset=(i*5+j)*4;
+        const bed=p.samples[offset],d=p.samples[offset+1];
+        vx=p.samples[offset+2];vz=p.samples[offset+3];y=bed+d;
+        h=ice(p.s.x+(q.x-p.s.x)*(j+1)/5,p.s.z+(q.z-p.s.z)*(j+1)/5,y,d,Math.hypot(vx,vz));
+        if(!h||h>.165||Math.abs(y-p.y)>.25){valid=false;break;}
+      }
+      if(!valid)continue;
+      const damage=(q.damage||0)+p.energy*(.083/h)**2*Math.min(1,2.72/distance);
+      if(damage>.32&&(!best||damage>best.damage))best={q,damage,y,h,vx,vz};
+    }
+    if(!best)return;
+    const {q,damage,y,h,vx,vz}=best;
+    const site=q.damage===undefined?this.addSite(q.x,q.z):q;
+    site.damage=Math.max(site.damage,Math.min(.89,damage));
+    notify('iceCrack',site);
+    if(damage>=1)this.pending.push({site,y,h,vx,vz,delay:.32,energy:p.energy*.69,hops:p.hops+1});
+  }
+  stress(dt,notify){
+    if(dt<=0||(!this.pending.length&&!this.pulses.length))return;
+    for(const e of [...this.pending]){
+      e.delay-=dt;
+      if(e.delay>0)continue;
+      this.pending.splice(this.pending.indexOf(e),1);
+      if(e.site.damage>=1||!this.sites.includes(e.site))continue;
+      e.site.damage=1;
+      this.shatter(e.site,e.y,e.h,e.vx,e.vz);
+      this.emit(e.site,e.y,e.h,e.energy,e.hops);
+      notify('shatter',e.site);
+    }
+    for(const p of [...this.pulses]){
+      p.age+=dt;
+      if(p.age<.23||!p.samples)continue;
+      this.pulses.splice(this.pulses.indexOf(p),1);
+      if(this.sites.includes(p.s))this.transmit(p,notify);
+    }
+  }
   // Load follows the walker clock. River time acceleration must not amplify a footfall.
   load(x,z,y,h,vx,vz,dt,running,carrying,impact,axe=false){
     let s=this.site(x,z);
@@ -61,27 +151,26 @@ export class Winter {
     const stress=(.115/h)**2*(running?1.45:1)*(carrying?1.65:1);
     const delta=axe ? .064/h : Math.max(0,stress-1)*dt*.84+Math.max(0,stress*impact-1)*.33;
     if(!delta)return '';
-    if(!s){
-      s={x,z,r:1.35,damage:0};
-      if(this.sites.length>=32)this.sites.shift();
-      this.sites.push(s);
-    }
+    if(!s)s=this.addSite(x,z);
     const prev=s.damage;
     s.damage=Math.min(1,prev+delta);
     if(s.damage>=1){
       this.shatter(s,y,h,vx,vz);
+      this.emit(s,y,h);
       return 'shatter';
     }
     return prev===0||prev<.55&&s.damage>=.55?'iceCrack':'strain';
   }
   shatter(s,y,h,vx,vz){
     const {c,b}=pattern(s);
-    for(const cell of fractureCells(s)){
+    const cells=fractureCells(s);
+    const coreRadius=Math.max(.37,Math.min(...cells.map(c=>Math.hypot(c.x,c.z)))+.001);
+    for(const cell of cells){
       const x=s.r*(cell.x*c-cell.z*b),z=s.r*(cell.x*b+cell.z*c);
       const d=Math.hypot(x,z),area=cell.area*s.r*s.r;
       const r=Math.sqrt(area/Math.PI)*.81;
       const shape=cell.points.map(([u,v])=>[(u-cell.x)*s.r/r,(v-cell.z)*s.r/r]);
-      const mass=area*h*917,core=d<.37*s.r;
+      const mass=area*h*917,core=d<coreRadius*s.r;
       const impulse=Math.min(2.2,4.8/Math.sqrt(mass));
       const angle=Math.atan2(z,x),spin=Math.sin(17*angle+mass);
       // The centre is pushed down; outer slabs lever up along the cut.
