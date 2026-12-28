@@ -13,7 +13,8 @@ for(let seed=0;seed<100;seed++){
   w.shatter(s,4,.12,0,0);
   const cells=fractureCells(s);
   assert.equal(cells.length,w.pieces.length);
-  const edges=new Map();
+  const edges=new Map(),segments=[];
+  const turn=([x,y],[u,v],[a,b])=>(u-x)*(b-y)-(v-y)*(a-x);
   let sum=0,totalMass=0;
   for(const [i,cell] of cells.entries()){
     const p=w.pieces[i],points=cell.points;
@@ -36,6 +37,12 @@ for(let seed=0;seed<100;seed++){
       const tx=Math.floor(256+512*(k%2)+50*(x+X));
       const ty=Math.floor(256+512*(k>>1)+50*(y+Y));
       assert(atlas[4*(ty*1024+tx)]>90);
+      const A=points[j],B=points[(j+1)%points.length];
+      for(const [C,D] of segments){
+        if(A===C||A===D||B===C||B===D)continue;
+        assert(!(turn(A,B,C)*turn(A,B,D)<0&&turn(C,D,A)*turn(C,D,B)<0),'crossed cuts');
+      }
+      segments.push([A,B]);
       const key=[x,y,X,Y].join(),reverse=[X,Y,x,y].join();
       assert(!edges.has(key));
       if(!edges.delete(reverse))edges.set(key,[x,y,X,Y]);
