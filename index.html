@@ -14,6 +14,7 @@
 </head>
 <body>
 <canvas id="c"></canvas>
+<output id="winterInfo" hidden style="position:absolute;left:50%;top:59%;transform:translateX(-50%);color:white;background:#10283bc9;padding:5px 12px;border-radius:12px;pointer-events:none;white-space:nowrap"></output>
 <div id="cross" hidden></div>
 <div id="stick" hidden><i></i></div>
 <button id="act" hidden aria-label="Применить инструмент"></button>
@@ -39,6 +40,7 @@
 
 <div id="menu" hidden>
   <p id="fps"></p>
+  <label class="row">Сезон<select id="season"><option value="winter">Зима</option><option value="summer">Лето</option></select></label>
   <label class="row">Погода
     <select id="sky"><option value="auto">Меняется сама</option><option value="calm">Штиль</option><option value="clear">Ясно</option><option value="windy">Ветрено</option><option value="rain">Дождь</option><option value="storm">Шторм</option></select>
   </label>

@@ -11,8 +11,19 @@ export class Sound {
     this.sea = chain('lowpass', 620, 0.3, 0.8); this.river = chain('bandpass', 1300, 0.5, 1.15); this.wind = chain('bandpass', 330, 0.8, 0.55); this.howl = chain('bandpass', 620, 9, 0.9); this.leaves = chain('highpass', 2600, 0.4, 1); this.dig = chain('lowpass', 420, 1.2, 0.7); this.fall = chain('lowpass', 170, 0.9, 0.42); this.pour = chain('bandpass', 1900, 0.9, 1.3);
   }
   // Отдельный удар: шум с быстрым затуханием и низкий тон
-  hit(kind, k = 1) {
-    if (!this.c || !this.on || k <= 0) return; const [f, q, len, vol, tone, tv] = { chop: [1500, 1.2, 0.09, 0.9, 190, 0.5], crack: [900, 0.8, 0.5, 1, 90, 0.4], thud: [160, 0.7, 0.7, 1.6, 48, 0.9], push: [260, 0.8, 0.16, 0.6, 90, 0.25], stone: [700, 2, 0.14, 0.7, 120, 0.3], dig: [520, 0.7, 0.22, 0.8, 0, 0], build: [1900, 2, 0.07, 0.7, 260, 0.45], miss: [420, 0.6, 0.18, 0.18, 0, 0] }[kind], c = this.c, t = c.currentTime, s = c.createBufferSource(), b = c.createBiquadFilter(), g = c.createGain();
+  step(kind,level){
+    this.hit(kind,level);
+    if(['snow','gravel','splash','ice'].includes(kind))this.hit(kind,level*.44,.055+Math.random()*.04);
+  }
+  hit(kind, k = 1, delay = 0) {
+    if (!this.c || !this.on || k <= 0) return; const [f, q, len, vol, tone, tv] = {
+      snow:[1820,.62,.24,.72,88,.09], ice:[3100,3,.12,.58,530,.095],
+      wood:[430,1.8,.19,.86,156,.26], rock:[1300,1.3,.11,.69,240,.14],
+      grass:[2600,.52,.19,.39,92,.09], earth:[345,.86,.14,.61,84,.14],
+      gravel:[2300,1.3,.17,.77,145,.08], sand:[940,.7,.23,.48,74,.08],
+      splash:[1170,.44,.32,.83,310,.09], iceCrack:[3600,2,.34,1.25,810,.24],
+      shatter:[2150,.6,.64,1.65,122,.56],
+      chop: [1500, 1.2, 0.09, 0.9, 190, 0.5], crack: [900, 0.8, 0.5, 1, 90, 0.4], thud: [160, 0.7, 0.7, 1.6, 48, 0.9], push: [260, 0.8, 0.16, 0.6, 90, 0.25], stone: [700, 2, 0.14, 0.7, 120, 0.3], dig: [520, 0.7, 0.22, 0.8, 0, 0], build: [1900, 2, 0.07, 0.7, 260, 0.45], miss: [420, 0.6, 0.18, 0.18, 0, 0] }[kind], c = this.c, t = c.currentTime + delay, s = c.createBufferSource(), b = c.createBiquadFilter(), g = c.createGain();
     s.buffer = this.buf; s.playbackRate.value = 0.9 + Math.random() * 0.25; b.type = 'bandpass'; b.frequency.value = f; b.Q.value = q; g.gain.setValueAtTime(vol * k, t); g.gain.exponentialRampToValueAtTime(0.001, t + len); s.connect(b).connect(g).connect(this.out); s.start(t, Math.random() * 3, len + 0.05);
     if (tone) { const o = c.createOscillator(), h = c.createGain(); o.frequency.setValueAtTime(tone * (0.95 + Math.random() * 0.1), t); o.frequency.exponentialRampToValueAtTime(tone * 0.55, t + len * 1.4); h.gain.setValueAtTime(tv * k, t); h.gain.exponentialRampToValueAtTime(0.001, t + len * 1.5); o.connect(h).connect(this.out); o.start(t); o.stop(t + len * 1.6); }
   }

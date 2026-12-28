@@ -1,3 +1,4 @@
+import { WinterView } from './winter-view.js';
 // Сборка кадра: тени, земля и растения, затем вода поверх готовой картинки, затем обработка
 import * as T from '../lib/three.min.js';
 import { WORLD } from './island.js';
@@ -77,6 +78,7 @@ export class View {
     this.grass = []; const gr = (n, b, S_, inner, grow, wide) => { if (!n) return; const m = mat(X.GRASS_V, X.GRASS_F, DS); m.uniforms = { ...this.u, uS: v(S_), uGr: v(new T.Vector4(inner, grow, wide, 0)) }; const g = this.add(this.scene, new T.Mesh(G.grass(n, b), m), 3); g.S = S_; this.cells(g); this.grass.push(g); };
     if (tier > 1) { gr(q.grass[0], q.grass[1], 26, 0.01, 1, 1); gr(q.grass[2], q.grass[3], 84, 10, 1.25, 2.3); } else { gr(q.grass[0], q.grass[1], 20, 0.01, 1, 1.05); gr(q.grass[2], q.grass[3], 52, 8, 1.2, 2.4); }
     const bl = { transparent: true, depthWrite: false, blending: T.CustomBlending, blendSrc: T.OneFactor, blendDst: T.OneMinusSrcAlphaFactor, blendEquation: T.AddEquation, ...DS };
+    this.winter=new WinterView(this,mat);
     this.rain = this.add(this.wet, new T.Mesh(G.points(tier ? 3200 : 1200, [-1, 0, 0, 1, 0, 0, 1, 1, 0, -1, 0, 0, 1, 1, 0, -1, 1, 0]), mat(X.RAIN_V, X.RAIN_F, bl)), 5);
     this.add(this.scene, new T.Mesh(G.points(16, [0, 0, 0.32, -0.62, 0, 0.12, 0, 0, -0.14, 0, 0, 0.32, 0, 0, -0.14, 0.62, 0, 0.12, -0.62, 0, 0.12, -1.35, 0, -0.16, -0.5, 0, -0.10, 0.62, 0, 0.12, 0.5, 0, -0.10, 1.35, 0, -0.16, 0, 0.05, 0.5, 0.09, 0, -0.1, -0.09, 0, -0.1, 0, 0, -0.1, 0.12, 0, -0.45, -0.12, 0, -0.45]), mat(X.GULL_V, X.GULL_F, DS)), 4);
     const lg = G.log(); lg.instanceCount = LOGS * LOGS; this.logs = this.add(this.scene, new T.Mesh(lg, mat(X.LOG_V, X.TREE_F, { ...DS, alphaToCoverage: q.msaa > 0 })), 1); this.spray = this.add(this.wet, new T.Mesh(G.points(tier > 1 ? 900 : 420, [-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, -1, 0, 1, 1, 0, -1, 1, 0]), mat(X.SPRAY_V, X.SPRAY_F, bl)), 4);
@@ -197,6 +199,7 @@ export class View {
   }
   render(sim, dt, physicsDt = dt) {
     const u = this.u, c = this.cam, q = this.q, r = this.r, W_ = this.weather; this.sim = sim; if(this.manualSeen!==sim.manualVersion){this.manualSeen=sim.manualVersion;this.updateTreeShade(sim);this.seen.p.x=1e9;this.n=0;} u.uClock.value += dt; u.uFlowClock.value += physicsDt; u.uWind.value.copy(W_.vec); u.uGO.value.copy(W_.offset); this.sky.off.copy(W_.offset); u.uCam.value.copy(c.position); const rainy = u.uRainy.value; sim.tsuShown(u.uTs.value);
+    this.winter.update(sim.winter,u,c.position,!sim.tsu&&!(sim.flood>0));
     const w = sim.tsu, near = sim.flood > 0 && (!w || w.pos > w.hit - 260 * sim.floodH); u.uFlood.value += ((near ? 1 : 0) - u.uFlood.value) * Math.min(1, dt * 0.4); u.uFin.value += ((near ? 4000 : q.fin) - u.uFin.value) * Math.min(1, dt * (near ? 0.8 : 0.3)); // пока вода на суше, рисуем её объёмной везде
     u.tHa.value = sim.hh[0].texture; u.tH.value = sim.hh[1].texture; u.uMix.value = sim.mix; [u.s0a.value, u.s1a.value, u.s2a.value] = sim.ss[0].textures; [u.s0.value, u.s1.value, u.s2.value] = sim.ss[1].textures; u.tP1.value = sim.p[1].texture; { const p = sim.Gp && sim.Gp !== sim.G ? sim.Gp : sim.G; u.tG.value = sim.G; u.tGa.value = p; u.uMixG.value = sim.treeMix; } u.tSoil.value = sim.soil; u.tSoil0.value = sim.soil0; u.tL0.value = sim.light.texture;
     if (this.dirty || this.relit || Math.abs(rainy - (this.lr ?? -1)) > 0.02) { this.relit = false; this.exp = this.sky.light(this.real, rainy, this.night); this.lr = rainy; const w = Math.max(0, 1 - Math.abs(this.real.y) * 3); this.warm.set(1 + 0.05 * w, 1, 1 - 0.04 * w); if (this.dirty) { this.sky.fill(); sim.relight(SUN); sim.blow(W_.vec); this.P.run(this.mLit, this.lit); } this.dirty = false; }
@@ -217,7 +220,7 @@ export class View {
     this.sortView(f); if (moved) this.stones(); if (n % q.every === 0) this.shadows(f.clone().multiplyScalar(Math.min(reach, hgt < 6 ? 30 : reach)).add(c.position), far);
     if (this.farOk && this.half > 300) u.uShP2.value.w = 0; else if (n % 12 === 1 || !u.uShP2.value.w) this.shadows(f.clone().setY(0).multiplyScalar(260).add(c.position).setY(ground), 0, true), this.farOk = true; // первый раз рисуем всегда: пустую карту теней видеокарта не принимает и бросает весь кадр
     this.tiles(sim, false); this.tiles(sim, true);
-    const low = hgt < 30 && !this.noGrass; this.grass.forEach((g) => { g.visible = low; if (low) this.trimGrass(g); }); this.rain.visible = rainy > 0.03;
+    const low = hgt < 30 && !this.noGrass && !u.uWinter.value; this.grass.forEach((g) => { g.visible = low; if (low) this.trimGrass(g); }); this.rain.visible = rainy > 0.03;
     const W = r.domElement.width, H = r.domElement.height, po = this.post; po.size(W, H); u.uRes.value.set(W, H, 1 / W, 1 / H); u.tScene.value = u.tDepth.value = null;
     r.setRenderTarget(po.a); r.setClearColor(0, 1); r.clear(true, true, false); r.render(this.scene, c);
     po.copy(c); u.tScene.value = po.a.texture; u.tDepth.value = po.a.depthTexture; r.setRenderTarget(po.b); r.render(this.wet, c);
@@ -227,7 +230,7 @@ export class View {
   // Программы видеокарты собираются заранее и параллельно, пока процессор строит остров
   compile() { const mats = [...Object.values(this.post.m), this.sky.m, this.mLit, ...Object.values(this.ocean.m)]; for (const s of [this.scene, this.wet, this.shade]) this.r.compile(s, this.cam); this.P.compile(mats); }
   dispose() {
-    for (const s of [this.scene, this.wet, this.shade]) s.traverse((o) => { o.geometry?.dispose(); o.material?.dispose(); }); const u = this.u; for (const t of [u.tNoise, u.tWaves, u.tTrees, u.t3]) t.value?.dispose(); for (const t of [this.sh, this.shFar]) { t.depthTexture.dispose(); t.dispose(); }
+    for (const s of [this.scene, this.wet, this.shade]) s.traverse((o) => { o.geometry?.dispose(); o.material?.dispose(); }); const u = this.u; for (const t of [u.tTrail, u.tNoise, u.tWaves, u.tTrees, u.t3]) t.value?.dispose(); for (const t of [this.sh, this.shFar]) { t.depthTexture.dispose(); t.dispose(); }
     this.timberMaterial?.dispose();this.post.free(); for (const m of [...Object.values(this.post.m), this.sky.m, this.mLit]) m.dispose(); for (const t of [this.lit, this.mats, ...this.sky.rt]) t.dispose(); this.ocean.dispose();
   }
   degrade() { // слабое устройство: убираем самое дорогое на ходу

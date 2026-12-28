@@ -126,6 +126,17 @@ void main(){ float t=.3,pt=0.; o=vec4(0); for(int i=0;i<480;i++){ vec3 p=uO+uD*t
 const TIMBER_PROBE = `out vec4 o; uniform sampler2D tTimberPts; void main(){vec4 p=texelFetch(tTimberPts,ivec2(int(gl_FragCoord.x),0),0);vec2 q=(p.xy/${W}+.5)*float(N)-.5;vec4 a=bl(tA,q),v=bl(tV,q);o=vec4(a.xy,v.xy);}`;
 const PROBE = `out vec4 o; uniform vec4 uPts; uniform vec2 uPt2; uniform sampler2D tP1,tWind; uniform vec3 uHandTree;
 void main(){ int i=int(gl_FragCoord.x); vec2 p=i<2?uPts.xy:i==2?uPts.zw:uPt2; if(i==4){ o=texelFetch(tP1,ivec2(0),0); return; } vec2 q=(p/${W}+.5)*float(N)-.5;
+  if(i==10){
+    vec2 qHit=(texelFetch(tP1,ivec2(0),0).xz/${W}+.5)*float(N)-.5;
+    o=vec4(bl(tA,qHit).y,bl(tV,qHit).xy,0.);
+    return;
+  }
+  if(i>=8){
+    vec2 uv=uPts.xy/${W}+.5;
+    ivec2 cell=ivec2(uv*float(N));
+    o=i==8?vec4(ground(uv).rgb,rd(tA,cell).w):rd(tG,cell);
+    return;
+  }
   if(i==1){ o=bl(tV,q); return; } if(i==6){ if(uHandTree.z>.5){ivec2 tc=ivec2((uHandTree.xy/${W}+.5)*float(N));o=vec4(uHandTree.xy,rd(tA,tc).x,rd(tG,tc).z);return;} o=vec4(ground(texelFetch(tP1,ivec2(0),0).xz/${W}+.5).rgb,rd(tA,ivec2((texelFetch(tP1,ivec2(0),0).xz/${W}+.5)*float(N))).w); return; }
   if(i==7){ o=vec4(0); for(int j=0;j<90;j++){ float a=float(j)*2.4, r=4.+float(j)*2.2; float w=rd(tG,ivec2(((uPt2+r*vec2(cos(a),sin(a)))/${W}+.5)*float(N))).w; o.x+=step(.2,w)/(1.+r*.02); } return; } // оползень рядом
   if(i==5){ o=vec4(0); for(int j=0;j<24;j++){ float a=float(j)*2.4, r=3.+float(j)*2.2; ivec2 z=ivec2(((uPt2+r*vec2(cos(a),sin(a)))/${W}+.5)*float(N)); vec4 A=rd(tA,z), V=rd(tV,z); float w=1./(1.+r*.08); if(A.x>.3) o.x+=w*min(A.y,1.)*min(length(V.xy),6.)*(1.+V.z); else o.y+=w*(.35+V.z+min(length(V.xy),2.)*.4); } o.z=rd(tG,ivec2((uPts.xy/${W}+.5)*float(N))).z; o.w=texture(tWind,uPts.zw/${W}+.5).z; return; }
@@ -194,7 +205,7 @@ export class Sim {
     const mixed = { n: 2, types: [T.FloatType, T.HalfFloatType] };
     this.q = [rt(N, N, { fmt: T.RGFormat }), rt(N, N, { fmt: T.RGFormat })]; this.av = [rt(N, N, mixed), rt(N, N, mixed)]; this.ag = [rt(N, N, mixed), rt(N, N, mixed)];
     this.hh = [rt(N, N), rt(N, N)]; this.ss = [rt(N, N, { n: 3, half: true }), rt(N, N, { n: 3, half: true })]; this.light = rt(N / 2, N / 2, { half: true }); this.src = rt(N, N, { half: true });
-    this.p = [rt(1, 1), rt(1, 1)]; this.probe = rt(8, 1); this.buf = new Float32Array(32); this.vals = new Float32Array(32); this.mk = () => rt(N, N, mixed);
+    this.p = [rt(1, 1), rt(1, 1)]; this.probe = rt(11, 1); this.buf = new Float32Array(44); this.vals = new Float32Array(44); this.mk = () => rt(N, N, mixed);
     const w = N / 16; this.wetN = w; this.wetRT = new T.WebGLRenderTarget(w, w, { depthBuffer: false, minFilter: T.NearestFilter, magFilter: T.NearestFilter }); this.wetBuf = new Uint8Array(w * w * 4); this.wetMap = new Uint8Array(w * w).fill(1);
     this.painted = !!saved?.soil; this.stir = 0; this.roll = 0; const sz = Math.sqrt(island.soil.length / 4), so = this.soil0 = new T.DataTexture(island.soil, sz, sz, T.RGBAFormat, T.UnsignedByteType); so.minFilter = so.magFilter = T.LinearFilter; so.needsUpdate = true; const mkSoil = () => new T.WebGLRenderTarget(SOIL, SOIL, { type: T.HalfFloatType, depthBuffer: false, minFilter: T.LinearFilter, magFilter: T.LinearFilter }); this.mkSoil = mkSoil; this.so = [mkSoil(), mkSoil()];
     const S = island.shore, st = new T.DataTexture(S.data, S.n, S.n, T.RGBAFormat, T.HalfFloatType); st.minFilter = st.magFilter = T.LinearFilter; st.needsUpdate = true;
@@ -389,12 +400,12 @@ export class Sim {
     const N = this.N, find = (t) => { for (const p of [...this.av, ...this.ag]) { const i = p.textures.indexOf(t); if (i >= 0) return [p, i]; } }, a = find(this.A), g = find(this.G); if (!a) return null;
     const data = new Float32Array(N * N * 4), half = g && new Uint16Array(N * N * 4), read = (t, buf) => this.r.readRenderTargetPixelsAsync(t[0], 0, 0, N, N, buf, undefined, t[1]); const soil = this.painted ? new Uint16Array(SOIL * SOIL * 4) : null; await Promise.all([read(a, data), g && read(g, half), soil && this.r.readRenderTargetPixelsAsync(this.so[0], 0, 0, SOIL, SOIL, soil)]); if (this.r.getContext().isContextLost()) return null; // видеокарта сбросилась: в буфере мусор
     const cover = new Uint8Array(N * N * 2), un = (h) => { const e = h >> 10; return 255 * Math.min(1, e ? (1 + (h & 1023) / 1024) * 2 ** (e - 15) : 0); }, G = this.init[1].image.data; // cover: трава и поваленные деревья
-    for (let i = 0; i < N * N; i++) { cover[i * 2] = half ? un(half[i * 4]) : G[i * 4] * 255; cover[i * 2 + 1] = half ? un(half[i * 4 + 2]) : G[i * 4 + 2] * 255; } return { N, world: WORLD, data, cover, manual, hydro, springs, ...(soil && { soil: Uint8Array.from(soil, (h, i) => { const e = h >> 10, f = e ? (1 + (h & 1023) / 1024) * 2 ** (e - 15) : 0; return Math.min(255, (i & 3) === 3 ? Math.sqrt(f / PACK) * 255 + 0.5 : f * 255 + 0.5); }), layer: 1 }), ...(this.rockPos && { rocks: this.rockPos.slice(0, this.nRocks * 4) }) };
+    for (let i = 0; i < N * N; i++) { cover[i * 2] = half ? un(half[i * 4]) : G[i * 4] * 255; cover[i * 2 + 1] = half ? un(half[i * 4 + 2]) : G[i * 4 + 2] * 255; } return { winter:this.winter?.save(), N, world: WORLD, data, cover, manual, hydro, springs, ...(soil && { soil: Uint8Array.from(soil, (h, i) => { const e = h >> 10, f = e ? (1 + (h & 1023) / 1024) * 2 ** (e - 15) : 0; return Math.min(255, (i & 3) === 3 ? Math.sqrt(f / PACK) * 255 + 0.5 : f * 255 + 0.5); }), layer: 1 }), ...(this.rockPos && { rocks: this.rockPos.slice(0, this.nRocks * 4) }) };
   }
   // Асинхронное чтение: не тормозит кадр, ответ приходит через 1-2 кадра
   readProbe(px, pz, cx, cz, tx, tz,tree=null) {
     if (this.busy) return; this.busy = true; this.u.uHandTree.value.set(tree?.x||0,tree?.z||0,tree?1:0); this.u.uPts.value.set(px, pz, cx, cz); this.u.uPt2.value.set(tx, tz); this.u.tP1.value = this.p[1].texture; this.run('PROBE', this.probe); const gen = this.gen;
-    this.r.readRenderTargetPixelsAsync(this.probe, 0, 0, 8, 1, this.buf).then(() => { this.vals.set(this.buf); this.ready = gen === this.gen; this.busy = false; this.onPick?.(this.vals); }, () => { this.busy = false; }); }
+    this.r.readRenderTargetPixelsAsync(this.probe, 0, 0, 11, 1, this.buf).then(() => { this.vals.set(this.buf); this.ready = gen === this.gen; this.busy = false; this.onPick?.(this.vals); }, () => { this.busy = false; }); }
   // Точка опроса резко сменилась: старый ответ, который ещё в пути, не годится
   stale() { this.gen++; this.ready = false; }
   readWet() { if (this.wbusy) return; this.wbusy = true; const w = this.wetN; this.run('WETMAP', this.wetRT); this.r.readRenderTargetPixelsAsync(this.wetRT, 0, 0, w, w, this.wetBuf).then(() => { for (let i = 0; i < w * w; i++) this.wetMap[i] = this.wetBuf[i * 4] ? 1 : 0; this.wbusy = false; }, () => { this.wbusy = false; }); }
