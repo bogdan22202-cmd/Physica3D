@@ -1,5 +1,6 @@
 import { WINTER_GLSL } from './winter.js';
 import { ICE_GLSL, CUT_GLSL } from './ice-look.js';
+import { SNOW_GLSL } from './snow-look.js';
 // Шейдеры сцены. Всё считается в линейном HDR, цвет в вид для экрана переводит post.js
 import { WORLD, SEA_DEPTH } from './island.js';
 import { SCALES } from './ocean.js';
@@ -149,11 +150,11 @@ void main(){ vA=0.; vU=position.xy; gl_Position=vec4(2.,2.,2.,1.); float S=uPuff
   vec3 P=vec3(p.x,max(H.x,H.y),p.y); vec2 d=vW>.5?v/max(sp,.1):-g/max(length(g),.1); float D=distance(P,uCam); P.xz+=d*t*(vW>.5?9.:14.); float bg=sqrt(uFlH); P.y+=vW>.5?(t*15.-t*t*15.)*bg+.5:1.+t*6.; float R=vW>.5?(2.+7.*t)*bg*(.6+.8*aG.w):(3.+9.*t)*(.7+.6*aG.w); vA=a*smoothstep(0.,.15,t)*smoothstep(1.,.4,t)*(vW>.5?.42:.34)*smoothstep(3.,14.,D)*smoothstep(S*.95,S*.6,D); vec4 q=viewMatrix*vec4(P,1.); q.xy+=position.xy*R; gl_Position=projectionMatrix*q; }`;
 export const PUFF_F = `${PREC} in vec2 vU; in float vA,vW; out vec4 o; uniform vec3 uSunC,uAmbT,uSun; uniform sampler2D tNoise; void main(){ float r=length(vU); if(r>1.||vA<=0.) discard; float a=vA*(1.-r*r)*(.3+1.2*texture(tNoise,vU*.16+vA*.5).r); vec3 c=mix(vec3(.42,.31,.21),vec3(1.),vW); o=vec4((uSunC*max(uSun.y,.1)*.34+uAmbT*.8)*c*a,a); }`;
 export const LAND_F = `${COMMON}${ICE_GLSL}${SHADOW}${ROOM_GLSL}${CELLS}
-in vec3 vP; in float vD; layout(location=0) out vec4 o; in vec4 vSurface,vFlow; uniform sampler2D tTrail; uniform vec2 uTrailCenter; uniform float uMix,uFlowClock; uniform sampler2D s0a,s0,tLight,tTrees,tP1,tH,tSoil,tSoil0; uniform sampler2DArray tMat; uniform float uR,uFin; uniform int uTool,N,uTier;
+in vec3 vP; in float vD; layout(location=0) out vec4 o; in vec4 vSurface,vFlow; uniform float uMix,uFlowClock; uniform sampler2D s0a,s0,tLight,tTrees,tP1,tH,tSoil,tSoil0; uniform sampler2DArray tMat; uniform float uR,uFin; uniform int uTool,N,uTier;
 float soilAt(vec2 uv){ vec2 q=uv*float(N)-.5; ivec2 i=ivec2(floor(q)); vec2 f=q-vec2(i); ivec2 m=ivec2(N-1),X=ivec2(1,0),Y=ivec2(0,1); return mix(mix(texelFetch(tH,clamp(i,ivec2(0),m),0).w,texelFetch(tH,clamp(i+X,ivec2(0),m),0).w,f.x),mix(texelFetch(tH,clamp(i+Y,ivec2(0),m),0).w,texelFetch(tH,clamp(i+X+Y,ivec2(0),m),0).w,f.x),f.y); }
 // два масштаба прячут повтор узора; выборки идут только для слоёв, которые здесь видны
 vec4 mt(vec2 u, float l, float far, vec2 dx, vec2 dy){ if(uTier<1) return textureGrad(tMat,vec3(u,l),dx,dy); const mat2 M=mat2(.76,.65,-.65,.76); vec4 b=textureGrad(tMat,vec3(M*u*.23+.31,l),M*dx*.23,M*dy*.23); if(far>.98) return b; vec4 a=textureGrad(tMat,vec3(u,l),dx,dy); return vec4(mix(a.xy,b.xy,.25+.75*far),mix(a.z,b.z,.3+.7*far),mix(a.w,b.w,.5+.5*far)); }
-#define di0(u) texture(tMat,vec3(u,3.))
+${SNOW_GLSL}#define di0(u) texture(tMat,vec3(u,3.))
 void main(){ vec3 gx=dFdx(vP),gy=dFdy(vP); vec2 uv=vP.xz/${W}+.5; float dist=length(vP-uCam); vec3 V=(uCam-vP)/dist; vec4 li=texture(tLight,uv);
   if(vD>26.){ o=vec4(fog(vec3(.42,.35,.24)*(uSunC*max(uSun.y,0.)*li.x+uAmbT),vP),1.); return; }
   vec4 a=mix(texture(s0a,uv),texture(s0,uv),uMix), b=vSurface, g=vFlow; vec3 gn=normalize(vec3(-a.x,1.,-a.y));
@@ -161,7 +162,8 @@ void main(){ vec3 gx=dFdx(vP),gy=dFdy(vP); vec2 uv=vP.xz/${W}+.5; float dist=len
   vec4 so=texture(tSoil0,uv), sp_=texture(tSoil,uv); so.rgb=mix(so.rgb,sp_.rgb,smoothstep(.02,.15,sp_.a)); float jt=(n2.r-.5)*.55+(n1.g-.5)*.35; bool lime=so.a+jt*.8<.5, clay=so.r+jt>.5, grav=so.b+jt*1.2>.68; // границы грунтов рваные, поэтому хватает одной выборки на слой
   float ws=max(smoothstep(3.8,1.3,vP.y+n1.r*2.2-1.1+n2.r*.8-.4)*smoothstep(.02,.30,so.g+jt*.2+smoothstep(-1.,-6.,vP.y)),smoothstep(.40,.62,so.g+jt*.8)), wr=smoothstep(.58,.92,slope+(n2.r-.5)*.4+smoothstep(70.,150.,vP.y)*.25); wr=max(wr*(1.-smoothstep(.1,.4,sp_.a)),smoothstep(.45,.03,soilAt(uv)+jt*.5)*.95); /* насыпанный слой прячет скалу под собой */
   float edge=vD+(n2.r-.5)*.34+(n1.g-.5)*.2, wg=smoothstep(.22,.62,g.z+(n2.g-.5)*.45)*smoothstep(-.10,-.42,edge)*(1.-smoothstep(.72,1.02,slope+(n2.r-.5)*.3)), ub=smoothstep(.04,.25,b.y)*smoothstep(.6,1.6,vP.y);
-  float e_=uTier>1?.012:.09; vec4 rk=vec4(.5,.5,0.,.5),sd=rk,gr=rk,di=rk; vec3 rn=gn, cr=vec3(0.),cs=vec3(0.),cd=vec3(0.),cg=vec3(0.);
+  float e_=uTier>1?.012:.09; if(uWinter>.5&&snowDepth(vP.xz,b.x,b.y)>.3&&gn.y>.93) e_=2.; // под глубоким снегом грунт не виден, его выборки не нужны
+  vec4 rk=vec4(.5,.5,0.,.5),sd=rk,gr=rk,di=rk; vec3 rn=gn, cr=vec3(0.),cs=vec3(0.),cd=vec3(0.),cg=vec3(0.);
   if(wr>e_){ vec3 bw=pow(abs(gn),vec3(6.)); bw=max(bw/(bw.x+bw.y+bw.z)-(uTier>1?.12:.2),0.); bw/=bw.x+bw.y+bw.z; vec3 rp=vP*.115,rx_=gx*.115,ry_=gy*.115; vec4 rx=vec4(.5),rz=vec4(.5),ry=vec4(.5); if(bw.x>0.) rx=mt(rp.zy,lime?9.:0.,far,rx_.zy,ry_.zy); if(bw.z>0.) rz=mt(rp.xy,lime?9.:0.,far,rx_.xy,ry_.xy); if(bw.y>0.) ry=mt(rp.xz,0.,far,rx_.xz,ry_.xz); rk=rx*bw.x+rz*bw.z+ry*bw.y;
     rn=normalize(gn+1.15*vec3((ry.x*2.-1.)*bw.y+(rz.x*2.-1.)*bw.z,(rx.y*2.-1.)*bw.x+(rz.y*2.-1.)*bw.z,(ry.y*2.-1.)*bw.y+(rx.x*2.-1.)*bw.x));
     float strat=.5+.5*sin(vP.y*.75+n2.r*5.+rk.z*2.2); cr=lime?mix(vec3(.150,.118,.086),vec3(.500,.435,.335),clamp(rk.z*.85+rk.w*.42-.16+strat*.10,0.,1.)):mix(vec3(.050,.048,.050),vec3(.235,.222,.210),clamp(rk.z*.8+rk.w*.35-.12+strat*.12,0.,1.)); cr=mix(cr,cr*vec3(1.16,.96,.76),smoothstep(.45,.75,n2.g)*.55); float ra=so.a+jt*.25; if(ra>.2&&ra<.5) cr=mix(cr,mix(vec3(.17,.066,.036),vec3(.50,.245,.135),clamp(rk.z*.7+rk.w*.4+strat*.35-.15,0.,1.)),smoothstep(.20,.26,ra)); else if(ra>=.5&&ra<.8) cr=mix(cr,mix(vec3(.022,.023,.027),vec3(.118,.118,.128),clamp(rk.z*.9+rk.w*.25-.1,0.,1.)),smoothstep(.8,.74,ra));
@@ -204,18 +206,7 @@ void main(){ vec3 gx=dFdx(vP),gy=dFdy(vP); vec2 uv=vP.xz/${W}+.5; float dist=len
   float rv=smoothstep(.02,.10,b.y)*smoothstep(.6,1.,vP.y+b.y)*smoothstep(.72,.95,dist/uFin); if(rv>0.){ vec2 rp=texture(tWaves,vP.xz*.09-g.xy*uFlowClock*.02).xy*2.-1.; vec3 wn=normalize(vec3(-a.z-rp.x*.10,1.,-a.w-rp.y*.10)), R=reflect(-V,wn); R.y=abs(R.y); float F=.03+.97*pow(1.-clamp(dot(wn,V),0.,1.),5.); vec3 tb=mix(vec3(.014,.145,.142),vec3(.215,.140,.076),mud(g.w)*.92);
     vec3 wc=mix(c*exp(-vec3(.5,.14,.12)*b.y*2.5),tb*(uSunC*.6*sh+uAmbT),.55+.35*smoothstep(.1,1.2,b.y)); wc=mix(wc,sky(normalize(R)),F); float fc=smoothstep(.12,.95,b.z); if(fc>.01){ vec2 fv=g.xy*min(1.,3./max(length(g.xy),.01))*2.4, fq=vP.xz*.075; float p1=fract(uFlowClock/2.4), p2=fract(uFlowClock/2.4+.5); vec2 fx=gx.xz*.075, fy=gy.xz*.075; float ft=mix(textureGrad(tMat,vec3(fq-fv*(p1-.5)*.075,5.),fx,fy).z,textureGrad(tMat,vec3(fq-fv*(p2-.5)*.075+.37,5.),fx,fy).z,abs(p1*2.-1.)); /* пена издалека: узор, а не белое пятно */ fc=mix(smoothstep(1.-fc,1.35-fc*.75,ft+.22),fc*.55,smoothstep(250.,1400.,dist)); wc=mix(wc,(uSunC*.55*sh+uAmbT)*.62*mix(vec3(1.),vec3(.78,.62,.46),mud(g.w)*.8),fc*(.5+.6*ft)); } c=mix(c,wc,rv); }
   if(uWinter>.5){
-    float snow=snowDepth(vP.xz,b.x,b.y);
-    float frost=smoothstep(.008,.09,snow)*smoothstep(.42,.77,gn.y)*(house>1.5?0.:1.);
-    vec2 tc=(vP.xz-uTrailCenter)/32.+.5;
-    float track=0.,rim=0.;
-    if(all(lessThan(abs(tc-.5),vec2(.499)))){
-      track=textureLod(tTrail,tc,0.).r;
-      rim=textureLod(tTrail,tc+uSun.xz*.002,0.).r-track;
-    }
-    float grain=texture(tNoise,vP.xz*.047).x;
-    vec3 snowLight=uSunC*sh*max(dot(normalize(gn+.19*n),uSun),0.)+amb(gn)*ao+fireLit(vP,gn);
-    vec3 white=mix(vec3(.84,.92,1.),vec3(.27,.45,.65),track);
-    c=mix(c,white*snowLight*(.78+.21*grain+.17*rim),frost);
+    c=snowCover(c,snowDepth(vP.xz,b.x,b.y)*(house>1.5?0.:1.),hx,can,dist,gn,V,gx,gy,li.x,sh,ao);
     if(uFreeze>.5&&rv>0.&&iceDepth(vP.xz,b.x+b.y,b.y,length(g.xy))>0.)
       c=mix(c,iceLight(iceSkin(vP.xz,vec2(0.),iceDepth(vP.xz,b.x+b.y,b.y,length(g.xy)),max(.05,dist*.0015),0.,1),V,sh,vec3(0.),0.),rv);
   }
@@ -393,7 +384,7 @@ void main(){ float dist=length(vP-uCam); vec3 V=(uCam-vP)/dist, n=normalize(vN+v
   float ao=1., tr=0.;
   if(vE.z<.5){ vec4 b=texture(tMat,vec3(vE.x,vY*.35,4.)); al*=.45+.95*b.z; vec3 t=normalize(vec3(n.z,0.,-n.x)); n=normalize(n+t*(b.x*2.-1.)*.9+vec3(0.,(b.y*2.-1.)*.6,0.)); ao=.5+.5*smoothstep(-.2,1.4,vY); }
   else { al*=.50+.95*q; tr=vE.z<1.5?.45:vE.z<2.5?.9:vE.z<3.5?.85:.25; ao=vE.z<1.5?.55+.6*vE.x:vE.z<2.5?.95:vE.z<3.5?.50+.65*smoothstep(.0,1.1,length(vN)):.7+.45*vE.x; }
-  if(uWinter>.5&&vE.z>.5)al=mix(al,vec3(.87,.94,1.),smoothstep(.15,.78,n.y+.33*q));
+  if(uWinter>.5&&vE.z>.5)al=mix(al,vec3(.60,.70,.82)*(.72+.45*q),smoothstep(.30,.95,n.y+.45*q)*.92);
   float li=texture(tLight,vP.xz/${W}+.5).x; if(li>.01) li*=treeShadow(vP,n*.6,2.5); float nl=dot(n,uSun), dif=vE.z<.5?max(nl,0.):max(nl*.68+.32,0.); float back=pow(max(dot(-V,uSun),0.),3.)*tr;
   vec3 c=al*(uSunC*dif*li+(amb(n)+uSunC*vec3(.050,.060,.022))*ao*1.25+fireLit(vP,n)); c+=al*vec3(1.25,1.15,.45)*uSunC*back*li*.9;
   if(vE.z>.5){ vec3 H_=normalize(V+uSun); c+=uSunC*li*pow(max(dot(n,H_),0.),18.)*.035+sky(vec3(0.,1.,0.))*pow(1.-clamp(dot(n,V),0.,1.),4.)*.03*ao; } else c*=1.;
@@ -411,7 +402,8 @@ export const ROCK_F = `${COMMON}${SHADOW} in vec3 vP,vN,vO; in float vK; flat in
 void main(){ float dist=length(vP-uCam); vec3 V=(uCam-vP)/dist, n=normalize(vN), w=pow(abs(n),vec3(4.)); w/=w.x+w.y+w.z; vec3 q=vO*.33; vec4 x=texture(tMat,vec3(q.zy,0.)),y=texture(tMat,vec3(q.xz,0.)),z=texture(tMat,vec3(q.xy,0.)); vec4 r=x*w.x+y*w.y+z*w.z;
   n=normalize(n+vec3((y.x*2.-1.)*w.y+(z.x*2.-1.)*w.z,(x.y*2.-1.)*w.x+(z.y*2.-1.)*w.z,(y.y*2.-1.)*w.y+(x.x*2.-1.)*w.x)*.9); vec2 uv=vP.xz/${W}+.5; vec4 b=texture(s1,uv); float wet=clamp(smoothstep(.35,-.1,vP.y-b.x-b.y)*step(.01,b.y)+uRainy*.6,0.,1.);
   float k_=clamp(r.z*.85+r.w*.3-.1,0.,1.), bd=.5+.5*sin(vO.y*(vM<2.5?5.:8.)+r.w*3.+vO.x*.6); int ty=int(vM+.5);
-  vec3 c=ty==0?mix(vec3(.075,.071,.066),vec3(.30,.278,.248),k_):ty==1?mix(vec3(.020,.021,.025),vec3(.110,.112,.124),k_):ty==2?mix(vec3(.19,.155,.115),vec3(.56,.49,.385),clamp(k_*.8+bd*.25,0.,1.)):ty==3?mix(vec3(.15,.055,.030),vec3(.50,.235,.125),clamp(k_*.65+bd*.4,0.,1.)):mix(vec3(.30,.29,.29),vec3(.78,.76,.74),clamp(k_*1.1,0.,1.)); float moss=smoothstep(.45,.85,n.y+(r.w-.5)*.7)*smoothstep(2.,5.,vP.y); c=mix(c,vec3(.065,.095,.024)*(.6+.8*r.z),moss*.8); c*=mix(1.,.42,wet);
+  vec3 c=ty==0?mix(vec3(.075,.071,.066),vec3(.30,.278,.248),k_):ty==1?mix(vec3(.020,.021,.025),vec3(.110,.112,.124),k_):ty==2?mix(vec3(.19,.155,.115),vec3(.56,.49,.385),clamp(k_*.8+bd*.25,0.,1.)):ty==3?mix(vec3(.15,.055,.030),vec3(.50,.235,.125),clamp(k_*.65+bd*.4,0.,1.)):mix(vec3(.30,.29,.29),vec3(.78,.76,.74),clamp(k_*1.1,0.,1.)); float moss=smoothstep(.45,.85,n.y+(r.w-.5)*.7)*smoothstep(2.,5.,vP.y)*(1.-uWinter); c=mix(c,vec3(.065,.095,.024)*(.6+.8*r.z),moss*.8); c*=mix(1.,.42,wet);
+  float cap=uWinter*smoothstep(.45,.72,normalize(vN).y+(r.z-.5)*.45)*smoothstep(.2,1.,vP.y)*(1.-wet)*step(b.y,.05); if(cap>.01){ vec4 sw=texture(tMat,vec3(vP.xz*.45,10.)); c=mix(c,mix(vec3(.46,.56,.70),vec3(.72,.79,.87),sw.z),cap); n=normalize(mix(n,normalize(vN+vec3(sw.x*2.-1.,0.,sw.y*2.-1.)*.6),cap)); }
   vec4 l=texture(tLight,uv); float li=l.x; if(li>.01) li*=treeShadow(vP,n*.5,2.2); float nl=max(dot(n,uSun),0.); vec3 H_=normalize(V+uSun); float ao=(.45+.55*smoothstep(-.2,.5,vK))*(.5+.6*r.z)*l.y;
   c=c*(uSunC*nl*li+amb(n)*ao)+uSunC*li*nl*wet*pow(max(dot(n,H_),0.),50.)*.35; o=vec4(fog(c,vP),1.); }`;
 export const EMPTY_F = `${PREC} out vec4 o; void main(){ o=vec4(1.); }`;

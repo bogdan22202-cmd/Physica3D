@@ -6,8 +6,9 @@ export function snow(x,z,y,d){
   return (.51+.24*Math.sin(.23*x+.14*z)+.17*Math.cos(.38*z-.1*x))*smooth(0,1,y)*(1-smooth(0,.05,d));
 }
 export function ice(x,z,y,d,speed){
+  // Дно ниже уровня моря это море: прибой поднимает воду выше 0.4 м, но солёная волна не замерзает.
   if(y<.4 || d<.08)return 0;
-  const h=(.15+.073*Math.sin(.3*x)+.05*Math.cos(.42*z))*(1-smooth(.25,1.65,speed));
+  const h=(.15+.073*Math.sin(.3*x)+.05*Math.cos(.42*z))*(1-smooth(.4,2.6,speed))*smooth(.05,.6,y-d);
   return h<.025?0:h;
 }
 export const WINTER_GLSL=`
@@ -22,7 +23,7 @@ float snowDepth(vec2 p,float y,float d){
 }
 float iceDepth(vec2 p,float y,float d,float speed){
   if(y<.4||d<.08)return 0.;
-  float h=(.15+.073*sin(.3*p.x)+.05*cos(.42*p.y))*(1.-smoothstep(.25,1.65,speed));
+  float h=(.15+.073*sin(.3*p.x)+.05*cos(.42*p.y))*(1.-smoothstep(.4,2.6,speed))*smoothstep(.05,.6,y-d);
   return h<.025?0.:h;
 }`;
 export function material(a,wood){

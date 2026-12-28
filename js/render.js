@@ -24,7 +24,7 @@ export const SUN = new T.Vector3(-0.52, 0.5, 0.42).normalize(); // откуда 
 function chunks(L) { const m = new Map(); for (const t of L) { const k = Math.floor(t.x / 168) * 4096 + Math.floor(t.z / 168); m.has(k) ? m.get(k).push(t) : m.set(k, [t]); } return [...m.values()].map((l) => { let x = 0, z = 0, h = 0, r = 0; for (const t of l) { x += t.x; z += t.z; h += t.h; } x /= l.length; z /= l.length; h /= l.length; for (const t of l) r = Math.max(r, Math.hypot(t.x - x, t.h - h, t.z - z)); return { x, z, h, r: r + 10, L: l }; }); }
 const wave01 = (a, b, x) => { x = Math.min(1, Math.max(0, (x - a) / (b - a))); return x * x * (3 - 2 * x); };
 // Уровни графики: 0 простая, 1 красивая (телефон), 2 высокая (ПК), 3 максимальная
-const T0 = { sh2: 768, skyRate: 30, mat: 512, sky: [512, 192, 24, 18], shadow: 1024, taps: 4, every: 6, msaa: 0, ao: false, bloom: true, rays: false, fxaa: false, ssr: 0, near: 32, mid: 110, grass: [1600, 5, 0, 0], n3: 32, fft: 64, PL: 32, P: 16, K: 2.05, fine: 1, fin: 130, dpr: 1 };
+const T0 = { sh2: 768, skyRate: 30, mat: 512, sky: [512, 192, 24, 18], shadow: 1024, taps: 4, every: 6, msaa: 0, ao: false, bloom: true, rays: false, fxaa: false, ssr: 0, near: 32, mid: 110, grass: [1600, 5, 0, 0], n3: 32, fft: 64, PL: 32, P: 16, K: 2.05, fine: 1, fin: 130, dpr: 1.25 };
 export const TIERS = [T0,
   { ...T0, sky: [768, 256, 36, 24], shadow: 1280, taps: 5, every: 4, rays: true, fxaa: true, sh2: 1024, ssr: 9, near: 42, mid: 160, grass: [3000, 6, 1800, 5], n3: 48, fft: 128, fine: 2, dpr: 1.35 },
   { ...T0, mat: 1024, skyRate: 60, sky: [1280, 400, 60, 30], shadow: 2048, sh2: 1536, taps: 7, every: 3, rays: true, fxaa: true, ssr: 14, near: 70, mid: 240, grass: [8000, 7, 6000, 5], n3: 64, fft: 128, P: 32, K: 2.05, fine: 4, fin: 230, dpr: 1.25 },
@@ -248,7 +248,7 @@ export class View {
     }
   }
   dispose() {
-    for (const s of [this.scene, this.wet, this.shade]) s.traverse((o) => { o.geometry?.dispose(); o.material?.dispose(); }); const u = this.u; for (const t of [this.winter.near, this.winter.far, u.tTrail, u.tNoise, u.tWaves, u.tTrees, u.t3]) t.value?.dispose(); for (const t of [this.sh, this.shFar]) { t.depthTexture.dispose(); t.dispose(); }
+    for (const s of [this.scene, this.wet, this.shade]) s.traverse((o) => { o.geometry?.dispose(); o.material?.dispose(); }); const u = this.u; for (const t of [this.winter.map, u.tTrail, u.tNoise, u.tWaves, u.tTrees, u.t3]) t.value?.dispose(); for (const t of [this.sh, this.shFar]) { t.depthTexture.dispose(); t.dispose(); }
     this.timberMaterial?.dispose();this.post.free(); for (const m of [...Object.values(this.post.m), this.sky.m, this.mLit]) m.dispose(); for (const t of [this.lit, this.mats, ...this.sky.rt]) t.dispose(); this.ocean.dispose();
   }
   degrade() { // слабое устройство: убираем самое дорогое на ходу

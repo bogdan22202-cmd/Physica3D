@@ -4,10 +4,14 @@ import { bottom } from './house.js';
 import { MAX_STONES, middle } from './stones.js';
 import { MAX_CELLS } from './weather.js';
 const M = 64; // маска 64 на 64 м вокруг камеры
-// a: 0 улица, 1 комната, 2 комната под крышей. r пол, g верх стен, b уровень воды внутри
-export const ROOM_GLSL = `uniform sampler2D tRoom; uniform vec3 uRoomC; vec4 roomAt(vec2 p){ if(uRoomC.z<.5) return vec4(0.); ivec2 c=ivec2(floor(p-uRoomC.xy)); if(c.x<0||c.y<0||c.x>=${M}||c.y>=${M}) return vec4(0.); return texelFetch(tRoom,c,0); }
+const ROOMS = 12; // ближайшие дома. Маска лежит в числах, а не в текстуре: у шейдеров земли и воды все 16 мест под текстуры заняты
+// a: 0 улица, 1 комната, 2 комната под крышей. r пол, g верх стен
+export const ROOM_GLSL = `uniform highp uvec4 uRoomBits[${M * M / 128}]; uniform vec4 uRoomA[${ROOMS}],uRoomB[${ROOMS}]; uniform vec3 uRoomC;
+vec4 roomAt(vec2 p){ int n=int(uRoomC.z+.5); if(n<1) return vec4(0.); highp ivec2 c=ivec2(floor(p-uRoomC.xy)); if(c.x<0||c.y<0||c.x>=${M}||c.y>=${M}) return vec4(0.); highp int k=c.y*${M}+c.x; if(((uRoomBits[k>>7][(k>>5)&3]>>uint(k&31))&1u)==0u) return vec4(0.);
+  for(int i=0;i<${ROOMS};i++){ if(i>=n) break; vec4 A=uRoomA[i]; if(p.x>A.x&&p.y>A.y&&p.x<A.z&&p.y<A.w) return uRoomB[i]; } return vec4(0.); }
 `;
-export const roomUniforms = () => { const t = new T.DataTexture(new Float32Array(M * M * 4), M, M, T.RGBAFormat, T.FloatType); t.needsUpdate = true; return { tRoom: { value: t }, uRoomC: { value: new T.Vector3() } }; };
+const fours = () => ({ value: Array.from({ length: ROOMS }, () => new T.Vector4()) });
+export const roomUniforms = () => ({ uRoomBits: { value: new Uint32Array(M * M / 32) }, uRoomA: fours(), uRoomB: fours(), uRoomC: { value: new T.Vector3() } });
 const POOL_V = `in vec3 position; uniform mat4 viewMatrix,projectionMatrix; out vec3 vP; void main(){ vP=position; gl_Position=projectionMatrix*viewMatrix*vec4(position,1.); }`;
 const POOL_F = (COMMON) => `${COMMON} in vec3 vP; out vec4 o; uniform sampler2D tScene,tDepth; uniform vec4 uRes; uniform float uZN; uniform mat4 viewMatrix; float zl(float d){ return 80000.*uZN/(40000.+uZN-(d*2.-1.)*(40000.-uZN)); }
 void main(){ vec3 V=uCam-vP; float dist=length(V); V/=dist; vec2 q=vP.xz; float t=uClock; vec2 s=(texture(tWaves,q*.31+t*vec2(.021,.013)).xy+texture(tWaves,q*.77-t*vec2(.017,.031)).xy-1.)*.16; vec3 n=normalize(vec3(-s.x,1.,-s.y)); if(V.y<0.) n=-n;
@@ -40,11 +44,11 @@ export class HouseView {
   }
   update(sim, cam, dt) {
     this.ghost(this.view.ghost, sim.lifted);
-    const u = this.view.u, w = this.view.weather, near = sim.rooms.filter((r) => Math.hypot(r.x - cam.x, r.z - cam.z) < 44); w.put(u.uCells.value); u.uRainFall.value = Math.min(1, w.wet * 1.4); this.curtain.visible = w.cells.length > 0 && !this.view.sub;
+    const u = this.view.u, w = this.view.weather, near = sim.rooms.length ? sim.rooms.filter((r) => Math.hypot(r.x - cam.x, r.z - cam.z) < 44).sort((a, b) => Math.hypot(a.x - cam.x, a.z - cam.z) - Math.hypot(b.x - cam.x, b.z - cam.z)).slice(0, ROOMS) : []; w.put(u.uCells.value); u.uRainFall.value = Math.min(1, w.wet * 1.4); this.curtain.visible = w.cells.length > 0 && !this.view.sub;
     if (sim.stones.length || this.had) { const key = sim.stonesVersion; if (key !== this.stonesKey || sim.stones.some((b) => b.state !== 'rest') || this.simWas !== sim) { this.stonesKey = key; this.stones(sim.stones); } this.had = sim.stones.length > 0; } this.simWas = sim;
     const X = Math.round(cam.x / 8) * 8 - M / 2, Z = Math.round(cam.z / 8) * 8 - M / 2, sig = near.length ? `${X},${Z}|` + near.map((r) => `${r.x},${r.z},${r.area},${r.roof},${r.breach},${bottom(r).toFixed(2)},${(r.level ?? -99).toFixed(3)}`).join('|') : ''; if (sig === this.sig) return; this.sig = sig;
-    u.uRoomC.value.set(X, Z, near.length ? 1 : 0); this.pool.visible = false; if (!near.length) return; const t = u.tRoom.value, A = t.image.data; A.fill(0); const P = [];
-    for (const r of near) { const y = r.level, low = bottom(r); for (const [x, z] of r.list) { const i = x - X, j = z - Z; if (i >= 0 && j >= 0 && i < M && j < M) { const k = (j * M + i) * 4; if (!A[k + 3] || A[k] > low) { A[k] = low; A[k + 1] = r.top; A[k + 2] = y ?? low; A[k + 3] = r.roof ? 2 : 1; } } if (y !== null && y > low + 0.015) P.push(x, y, z, x, y, z + 1, x + 1, y, z + 1, x, y, z, x + 1, y, z + 1, x + 1, y, z); } }
-    t.needsUpdate = true; if (P.length) { this.pool.geometry.dispose(); const g = this.pool.geometry = new T.BufferGeometry(); g.setAttribute('position', new T.BufferAttribute(new Float32Array(P), 3)); this.pool.visible = true; }
+    u.uRoomC.value.set(X, Z, near.length); this.pool.visible = false; if (!near.length) return; const A = u.uRoomBits.value; A.fill(0); const P = [];
+    for (let q = 0; q < near.length; q++) { const r = near[q], y = r.level, low = bottom(r), xs = r.list.map((c) => c[0]), zs = r.list.map((c) => c[1]); u.uRoomA.value[q].set(Math.min(...xs), Math.min(...zs), Math.max(...xs) + 1, Math.max(...zs) + 1); u.uRoomB.value[q].set(low, r.top, y ?? low, r.roof ? 2 : 1); for (const [x, z] of r.list) { const i = x - X, j = z - Z; if (i >= 0 && j >= 0 && i < M && j < M) { const k = j * M + i; A[k >> 5] |= 1 << (k & 31); } if (y !== null && y > low + 0.015) P.push(x, y, z, x, y, z + 1, x + 1, y, z + 1, x, y, z, x + 1, y, z + 1, x + 1, y, z); } }
+    if (P.length) { this.pool.geometry.dispose(); const g = this.pool.geometry = new T.BufferGeometry(); g.setAttribute('position', new T.BufferAttribute(new Float32Array(P), 3)); this.pool.visible = true; }
   }
 }
