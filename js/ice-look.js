@@ -31,6 +31,18 @@ float iceBubbles(vec2 p,vec2 shift,float px,int layers){
   }
   return sum*fade;
 }
+// Граница между соседними ячейками: расстояние до середины отрезка между двумя ближайшими точками.
+float iceWeb(vec2 p,float px){
+  vec2 c=floor(p),f=p-c,a=vec2(9.),b=a,ia=a,ib=a;float da=99.,db=99.;
+  for(int y=-1;y<=1;y++)for(int x=-1;x<=1;x++){
+    vec2 g=vec2(x,y),id=c+g;vec3 r=fract(vec3(id.xyx)*vec3(.1031,.1030,.0973));r+=dot(r,r.yzx+33.33);
+    vec2 q=g+fract((r.xx+r.yz)*r.zy)-f;float d=dot(q,q);
+    if(d<da){db=da;b=a;ib=ia;da=d;a=q;ia=id;}else if(d<db){db=d;b=q;ib=id;}
+  }
+  float e=dot(.5*(a+b),normalize(b-a)),keep=fract(sin(dot(ia+ib,vec2(12.9898,78.233)))*43758.5453);
+  float w=max(px*.7,.0022);
+  return (1.-smoothstep(w*.5,w*1.5,e))*min(1.,.006/w+.35)*step(.42,keep)*(.4+.6*keep);
+}
 Ice iceSkin(vec2 p,vec2 shift,float h,float px,float soak,int layers){
   float thick=smoothstep(.025,.235,h);
   float big=texture(tNoise,p*.006).r,mid=texture(tNoise,p*.025).r,fine=texture(tNoise,p*.13).r;
@@ -48,15 +60,26 @@ Ice iceSkin(vec2 p,vec2 shift,float h,float px,float soak,int layers){
   al=mix(al,vec3(.38,.68,.76),s.x*.62);
   al=mix(al,vec3(.62,.78,.83),iceBubbles(p,shift,px,layers)*.78);
   al=mix(al,vec3(.72,.88,.93),s.y*.85);
+  // Царапины от позёмки и изморозь: вблизи гладкий лёд не должен быть одноцветным.
+  float near_=1.-smoothstep(.006,.04,px);
+  if(near_>0.){
+    // Паутина старых трещин: ломаные линии кусками, часть граней пропущена.
+    float hair=layers>1?iceWeb(p*.62+(fine-.5)*.16,px*.62)*smoothstep(.44,.58,textureLod(tNoise,p*.043+.6,0.).r):0.;
+    float rime=texture(tNoise,p*2.3).r*.5+texture(tNoise,p*.61+.2).g*.5;
+    al*=1.+(rime-.5)*.55*near_;
+    al=mix(al,vec3(.52,.72,.78),hair*.50*near_);
+  }
   // Позёмка: снег лежит полосами вдоль ветра, у края тонкий и рваный.
   vec2 w=mat2(.90,.44,-.44,.90)*p;
   float drift=texture(tNoise,w*vec2(.013,.034)).r*.60+texture(tNoise,w*vec2(.050,.11)+.3).g*.27+texture(tNoise,w*vec2(.31,.62)).r*.13;
-  float snow=smoothstep(.495,.535,drift+(fine-.5)*.07+(grit-.5)*.05),dust=smoothstep(.43,.51,drift)*.13*fine;
+  float snow=smoothstep(.480,.520,drift+(fine-.5)*.07+(grit-.5)*.05+(texture(tNoise,p*3.3).g-.5)*.05*(1.-smoothstep(.008,.05,px))),dust=smoothstep(.43,.51,drift)*.13*fine;
   snow=max(snow*(.72+.25*fine+.28*grit),dust);
   vec2 ridge=texture(tWaves,w*vec2(.045,.16)).xy-.5;
   // Вода, выплеснутая из пролома, превращает снег в тёмную кашу.
   snow*=1.-.80*soak;al*=1.-.30*soak;
-  al=mix(al,mix(vec3(.74,.84,.93),vec3(.90,.95,1.),drift),clamp(snow,0.,1.));
+  // Зерно и наст: снег на льду не гладкая белая краска, а плотная корка с тенью в ямках.
+  float crust=texture(tNoise,w*vec2(.55,1.25)).g,grain=mix(texture(tNoise,p*3.1).r,.5,smoothstep(.006,.05,px));
+  al=mix(al,mix(vec3(.44,.56,.70),vec3(.70,.78,.86),clamp(drift*.5+crust*.45+(grain-.5)*.55+.10,0.,1.)),clamp(snow*(.80+.35*crust),0.,1.));
   vec2 slope=(texture(tWaves,p*.034).xy-.5)*.055+(texture(tWaves,p*.31).xy-.5)*.030*(1.-smoothstep(.01,.06,px));
   return Ice(al,mix(slope,ridge*.55,clamp(snow,0.,1.)),clamp(snow,0.,1.));
 }
@@ -71,10 +94,12 @@ vec3 iceLight(Ice s,vec3 V,float li,vec3 mirror,float hit){
 }
 `;
 
-// Карта трещин: сторона ближней карты в метрах, её точки, дальняя карта, ширина полосы вокруг линии.
-export const CUTS={span:24,size:1024,far:120,reach:.15};
+// Карта трещин: сторона ближней карты в метрах, её точки, дальняя карта (сторона и точки), ширина полосы вокруг линии.
+// Обе карты лежат в одной текстуре, дальняя над ближней: телефоны дают шейдеру только 16 текстур, а вода занимает их все.
+export const CUTS={span:24,size:1024,far:120,farSize:512,reach:.15};
+const TALL=CUTS.size+CUTS.farSize;
 export const CUT_GLSL=`
-uniform sampler2D tCuts,tCutsFar;uniform vec3 uCuts;
+uniform sampler2D tCuts;uniform vec3 uCuts;
 struct Cut{ float d; vec2 n; float code; };
 bool cutsNear(vec2 p){ vec2 q=abs(p-uCuts.xy); return max(q.x,q.y)<${(CUTS.span*.49).toFixed(2)}; }
 // Точное расстояние до ближайшей трещины: точка карты знает направление линии и отступ до неё.
@@ -84,7 +109,12 @@ Cut cutAt(vec2 p){
   float a=(t.r-.5)*6.2831853;vec2 n=vec2(cos(a),sin(a));
   return Cut((t.g-.5)*${(2*CUTS.reach).toFixed(3)}+dot(q-(vec2(i)+.5),n)*uCuts.z/${CUTS.size.toFixed(1)},n,t.b);
 }
-float hollow(vec2 p){ return cutsNear(p)?texture(tCuts,(p-uCuts.xy)/uCuts.z+.5).a:texture(tCutsFar,(p-uCuts.xy)/${CUTS.far.toFixed(1)}+.5).a; }
+float hollow(vec2 p){
+  vec2 q=p-uCuts.xy;
+  if(cutsNear(p))return textureLod(tCuts,(q/uCuts.z+.5)*vec2(1.,${(CUTS.size/TALL).toFixed(6)}),0.).a;
+  q=clamp(q/${CUTS.far.toFixed(1)}+.5,${(1/CUTS.farSize).toFixed(6)},${(1-1/CUTS.farSize).toFixed(6)})*${CUTS.farSize.toFixed(1)};
+  return textureLod(tCuts,vec2(q.x/${CUTS.size.toFixed(1)},(q.y+${CUTS.size.toFixed(1)})/${TALL.toFixed(1)}),0.).a;
+}
 // x: сама линия, y: плоскость излома в толще, z: побелевший лёд вокруг.
 vec3 iceCracks(vec2 p,vec2 shift,float px,int steps,bool rims){
   if(!cutsNear(p))return vec3(0.);

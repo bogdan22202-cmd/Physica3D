@@ -1,6 +1,7 @@
 import {MAX_CHIPS} from './winter.js';
 import {COMMON} from './shaders.js';
 import {ICE_GLSL,CUT_GLSL,CUTS} from './ice-look.js';
+import {TRAIL,bootprint} from './snow-look.js';
 import {WORLD} from './island.js';
 import * as T from '../lib/three.min.js';
 
@@ -75,16 +76,16 @@ export class WinterView{
   constructor(view,mat){
     const u=view.u;
     this.progress=new WeakMap();
-    this.data=new Uint8Array(512*512*4);
-    const trail=new T.DataTexture(this.data,512,512,T.RGBAFormat,T.UnsignedByteType);
+    this.data=new Uint8Array(TRAIL.size**2).fill(TRAIL.flat);
+    const trail=new T.DataTexture(this.data,TRAIL.size,TRAIL.size,T.RedFormat,T.UnsignedByteType);
     trail.minFilter=trail.magFilter=T.LinearFilter;trail.needsUpdate=true;
     u.tTrail={value:trail};u.uTrailCenter={value:new T.Vector2()};
     u.uWinter={value:0};u.uFreeze={value:0};
     u.uFlex={value:new T.Vector4()};u.uTier??={value:view.tier??2};
     // Ближняя карта хранит линии, дальняя только полыньи.
-    const map=n=>new T.WebGLRenderTarget(n,n,{minFilter:T.LinearFilter,magFilter:T.LinearFilter,depthBuffer:true});
-    this.r=view.r;this.near=map(CUTS.size);this.far=map(512);this.center={x:1e9,z:1e9};this.seenIce=-1;
-    u.tCuts={value:this.near.texture};u.tCutsFar={value:this.far.texture};u.uCuts={value:new T.Vector3(1e9,1e9,1)};
+    this.r=view.r;this.map=new T.WebGLRenderTarget(CUTS.size,CUTS.size+CUTS.farSize,{minFilter:T.LinearFilter,magFilter:T.LinearFilter,depthBuffer:true});this.map.scissorTest=true;
+    this.center={x:1e9,z:1e9};this.seenIce=-1;
+    u.tCuts={value:this.map.texture};u.uCuts={value:new T.Vector3(1e9,1e9,1)};
     u.uHits={value:Array.from({length:4},()=>new T.Vector4(0,0,99,0))};
     this.own={uView:{value:new T.Vector3()},uNow:{value:0}};
     const raw=(v,f,o)=>new T.RawShaderMaterial({glslVersion:T.GLSL3,vertexShader:v,fragmentShader:f,uniforms:this.own,side:T.DoubleSide,...o});
@@ -101,18 +102,6 @@ export class WinterView{
     this.mesh=view.add(view.wet,new T.Mesh(g,mat(SHARD_V,SHARD_F,{side:T.DoubleSide})),3);
     this.mesh.visible=false;
   }
-  imprint(t,center){
-    const x=(t.x-center.x)*16+256,z=(t.z-center.y)*16+256;
-    const c=Math.cos(t.yaw),s=Math.sin(t.yaw);
-    for(let i=Math.max(0,Math.floor(x)-5);i<Math.min(512,x+5);i++){
-      for(let j=Math.max(0,Math.floor(z)-5);j<Math.min(512,z+5);j++){
-        const a=i+.5-x,b=j+.5-z,u=c*a-s*b,v=s*a+c*b;
-        const d=Math.min(Math.hypot(u,(v+1.2)*.67),Math.hypot(u*1.22,v-1.75));
-        const k=(j*512+i)*4;
-        this.data[k]=Math.max(this.data[k],Math.min(255,255*(1.78-d)));
-      }
-    }
-  }
   update(w,u,cam,freeze,dt=1/60){
     u.uWinter.value=Number(!!w?.active);u.uFreeze.value=freeze?u.uWinter.value:0;
     this.mesh.visible=!!(u.uFreeze.value&&(w.pieces.length||w.chips.length));
@@ -120,10 +109,13 @@ export class WinterView{
     const f=w.flex;
     u.uFlex.value.set(f.x,f.z,f.depth,f.v);
     const center=u.uTrailCenter.value;
-    if(this.state!==w||this.rev!==w.revision||Math.abs(cam.x-center.x)>6||Math.abs(cam.z-center.y)>6){
-      if(this.state!==w||Math.abs(cam.x-center.x)>6||Math.abs(cam.z-center.y)>6)center.set(cam.x,cam.z);
+    const moved=this.state!==w||Math.abs(cam.x-center.x)>6||Math.abs(cam.z-center.y)>6;
+    if(moved||this.rev!==w.revision){
+      // Новый след дорисовываем к прежним, всю карту собираем заново только на новом месте.
+      const fresh=moved||w.revision-this.rev>w.tracks.length||w.revision<this.rev?w.tracks:w.tracks.slice(this.rev-w.revision);
+      if(moved){center.set(cam.x,cam.z);this.data.fill(TRAIL.flat);}
       this.state=w;this.rev=w.revision;
-      this.data.fill(0);for(const t of w.tracks)this.imprint(t,center);
+      for(const t of fresh)bootprint(this.data,t,center);
       u.tTrail.value.needsUpdate=true;
     }
     for(let i=0;i<4;i++){const h=w.hits[i];h?u.uHits.value[i].set(h.x,h.z,h.age,h.r):u.uHits.value[i].set(0,0,99,0);}
@@ -160,9 +152,9 @@ export class WinterView{
     this.dirty=w.clock<this.until; // пока трещина бежит, карта обновляется каждый кадр
     this.own.uNow.value=w.clock;const r=this.r,line=this.lines.visible;
     if(!r)return;
-    for(const [t,size] of [[this.near,CUTS.span],[this.far,CUTS.far]]){
-      this.own.uView.value.set(c.x,c.z,size);this.lines.visible=line&&t===this.near;
-      r.setRenderTarget(t);r.setClearColor(0,0);r.clear(true,true,false);r.render(this.drawing,this.flat);
+    for(const [y,n,size] of [[0,CUTS.size,CUTS.span],[CUTS.size,CUTS.farSize,CUTS.far]]){
+      this.own.uView.value.set(c.x,c.z,size);this.lines.visible=line&&!y;
+      const t=this.map;t.viewport.set(0,y,n,n);t.scissor.set(0,y,n,n);r.setRenderTarget(t);r.setClearColor(0,0);r.clear(true,true,false);r.render(this.drawing,this.flat);
     }
     this.lines.visible=line;r.setRenderTarget(null);
   }

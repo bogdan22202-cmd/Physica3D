@@ -40,7 +40,11 @@ $('season').onchange=e=>{
 const nextFrame = () => new Promise((r) => requestAnimationFrame(r));
 
 let N = +(params.get('n') || store.get('n3') || 1024); if (![256, 384, 512, 768, 1024, 1536].includes(N)) N = 1024;
-let tier = +(params.get('g') ?? store.get('g2') ?? (touch ? 1 : 2)); if (![0, 1, 2, 3].includes(tier)) tier = 1;
+// Графика: `g4` это выбор человека, игра его не меняет. Если видеокарта не справилась, `gmax` держит предел, но только до следующей версии (BUILD)
+const BUILD = 2;
+if (store.get('g4') === null) { const was = store.get('g2'); if (was !== null) store.set('g4', was === '0' ? 3 : was); } // прежняя версия сама опускала графику до нуля из-за ошибки в шейдере воды
+const choice = +(store.get('g4') ?? (touch ? 1 : 2)), cap = () => { const [b, t] = (store.get('gmax') || '').split(':'); return +b === BUILD ? +t : 3; }, lower = (t) => store.set('gmax', BUILD + ':' + t);
+let tier = params.has('g') ? +params.get('g') : Math.min(choice, cap()); if (![0, 1, 2, 3].includes(tier)) tier = 1;
 let renderer, view, sim, island, hour = +(params.get('hour') || store.get('hour') || 9.5), clock = !params.has('hour') && store.get('clock') !== '0';
 // Режим игры: у креатива и выживания свои острова. life есть только в выживании
 let mode = ['creative', 'survival'].includes(params.get('mode')) ? params.get('mode') : params.has('seed') ? 'creative' : store.get('mode') || '', life = null;
@@ -60,10 +64,10 @@ function boot() {
   renderer.autoClear = false; renderer.outputColorSpace = T.LinearSRGBColorSpace; renderer.toneMapping = T.NoToneMapping;
   // телефон может отобрать видеокарту у свёрнутой игры: возвращаемся сами, остров берётся из сохранения
   canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); S.ready = false; fail('Видеокарта сбросила игру. Сейчас запущу её заново.'); const t = Date.now(), often = t - +(store.get('lost') || 0) < 60000; store.set('lost', t);
-    if (often) return tier > 0 && !params.has('g') && store.set('g2', tier - 1), fail('Видеокарта сбросила игру. Обнови страницу: качество графики я снизил.'); // второй сброс подряд: игре не хватает памяти
+    if (often) return tier > 0 && !params.has('g') && lower(tier - 1), fail('Видеокарта сбросила игру. Обнови страницу: качество графики я снизил.'); // второй сброс подряд: игре не хватает памяти
     const again = () => { if (document.hidden) document.addEventListener('visibilitychange', again, { once: true }); else setTimeout(() => location.reload(), 600); }; again(); });
   // если видеокарта не осилила шейдеры, один раз опускаемся на уровень ниже
-  renderer.debug.onShaderError = (g, p, vs, fs) => { console.error('Шейдер не собрался', g.getProgramInfoLog(p), g.getShaderInfoLog(vs), g.getShaderInfoLog(fs)); if (tier > 0 && !params.has('g')) { store.set('g2', tier - 1); location.reload(); } else if (!broken) { broken = true; fail('Видеокарта не смогла собрать картинку. Обнови браузер или открой игру на другом устройстве.'); } }; let broken = false;
+  renderer.debug.onShaderError = (g, p, vs, fs) => { console.error('Шейдер не собрался', g.getProgramInfoLog(p), g.getShaderInfoLog(vs), g.getShaderInfoLog(fs)); if (tier > 0 && !params.has('g')) { lower(tier - 1); location.reload(); } else if (!broken) { broken = true; fail('Видеокарта не смогла собрать картинку. Обнови браузер или открой игру на другом устройстве.'); } }; let broken = false;
   view = new View(renderer, tier); const mode = params.get('weather') || (params.has('seed') ? 'clear' : store.get('weather') || 'auto'); view.weather.set(KINDS[mode] ? mode : 'auto'); $('sky').value = view.weather.mode; view.setHour(hour); hourUI(); resize(); return true;
 }
 // Увеличь GEN, если поменялась генерация: нетронутые острова тогда создаются заново, а не берутся из сохранения
@@ -101,17 +105,18 @@ async function newIsland(seed, saved) {
 }
 
 /* ---------- кадр ---------- */
-let last = 0, ema = 16, slow = 0, scale = clamp(+(store.get('sc') || 1) || 1, 0.6, 1), scaleT = 0;
-function resize() { const w = innerWidth, h = innerHeight, base = Math.min(devicePixelRatio || 1, TIERS[tier].dpr); renderer.setDrawingBufferSize(w, h, base * scale); view.post.u.uSharp.value = (1 - scale) * 1.3; /* мельче картинка, сильнее резкость: мыла нет */ view.cam.aspect = w / h; view.cam.fov = w < h ? 68 : 58; view.cam.updateProjectionMatrix(); }
+let last = 0, ema = 16, slow = 0, scale = clamp(+(store.get('sc2') || 1) || 1, 0.6, 1), scaleT = 0;
+const dots = () => Math.min(devicePixelRatio || 1, TIERS[tier].dpr); // точек картинки на точку экрана при полной чёткости
+function resize() { const w = innerWidth, h = innerHeight, base = dots(); scale = Math.max(scale, floor()); renderer.setDrawingBufferSize(w, h, base * scale); view.post.u.uSharp.value = (1 - scale) * 1.3; /* мельче картинка, сильнее резкость: мыла нет */ view.cam.aspect = w / h; view.cam.fov = w < h ? 68 : 58; view.cam.updateProjectionMatrix(); }
 let bad = 1, badT = -1e9, goal = 16.7, cuts = [], rest = 25000, degT = 0;
-const floor = () => view.spent ? 0.6 : 0.8; // сперва снимаем незаметные эффекты, чёткость ниже 80% только когда снимать больше нечего
+const floor = () => Math.min(1, view.spent ? Math.max(0.6, 1 / dots()) : Math.max(0.8, 1.15 / dots())); // мельче экранной точки картинку не делаем, иначе мыло. Сперва снимаем незаметные эффекты, чёткость ниже 80% только когда снимать больше нечего
 function adapt(ms, now) { // цель 60 кадров: при просадке снижаем разрешение картинки, потом осторожно возвращаем
   slow = ms < 100 ? 0 : slow + 1; if (!slow || slow > 3) ema += (ms - ema) * 0.06; /* одиночный рывок не в счёт */ if (now - scaleT < 1000) return; let s = scale;
   if (ema > goal * 1.12) {
     cuts.push(ema); const n = cuts.length;
     // три раза облегчили картинку, а кадров не прибавилось: телефон сам держит 30 (экономия заряда), портить картинку незачем
     if (n >= 4 && ema > 30 && ema < 36 && Math.abs(cuts[n - 4] - ema) < 1.2) { goal = 33.4; s = Math.max(scale, 0.9); cuts = []; }
-    else { if (n === 1) rest = now - badT < rest * 2 ? Math.min(rest * 2, 300000) : 25000; /* не вышло вернуть чёткость: следующую попытку откладываем */ bad = scale; badT = now; s = Math.max(floor(), scale * clamp(Math.sqrt(goal * 0.98 / ema), 0.78, 0.95)); if (scale <= 0.82 && n > 3) view.degrade(); }
+    else { if (n === 1) rest = now - badT < rest * 2 ? Math.min(rest * 2, 300000) : 25000; /* не вышло вернуть чёткость: следующую попытку откладываем */ bad = scale; badT = now; s = Math.max(floor(), scale * clamp(Math.sqrt(goal * 0.98 / ema), 0.78, 0.95)); if (scale <= floor() + 0.02 && n > 3) view.degrade(); }
   } else { cuts = []; if (goal > 20 && ema < 25) goal = 16.7;
     if (scale < 0.78 && now - degT > 8000 && now - badT > 3000 && view.degrade()) { degT = now; rest = 25000; badT = Math.min(badT, now - 15000); } // кадров хватает, но картинка мельче нужного: меняем дорогой эффект на чёткость
     if (ema < goal * 1.04 && now - badT > 6000) { s = Math.min(1, scale * 1.06); if (s > bad * 0.97 && now - badT < rest) s = scale; } }
@@ -532,7 +537,7 @@ addEventListener('keydown', (e) => {
   if (e.code === 'BracketLeft') setSize(S.size - 1.5); if (e.code === 'BracketRight') setSize(S.size + 1.5);
 });
 addEventListener('keyup', (e) => { keys.delete(e.code); }); document.addEventListener('pointerlockchange',()=>{if(document.pointerLockElement!==canvas){use(false);keys.clear();}}); addEventListener('resize', () => view && resize());
-document.addEventListener('visibilitychange', () => { S.paused = document.hidden; if (document.hidden) { ptr.clear(); joy = null; me.mx = me.my = 0; use(false); if (sim) sim.edited ||= sim.changed; saveLife(); doSave(); store.set('sc', scale.toFixed(2)); } sound.pause(document.hidden); last = performance.now(); });
+document.addEventListener('visibilitychange', () => { S.paused = document.hidden; if (document.hidden) { ptr.clear(); joy = null; me.mx = me.my = 0; use(false); if (sim) sim.edited ||= sim.changed; saveLife(); doSave(); store.set('sc2', scale.toFixed(2)); } sound.pause(document.hidden); last = performance.now(); });
 function turn(dx, dy) { orb.yaw -= dx * 0.005; orb.pitch = clamp(orb.pitch + dy * 0.004, 0.06, 1.5); }
 function look(dx, dy) { me.yaw -= dx; me.pitch = clamp(me.pitch - dy, -1.5, 1.5); }
 function use(on) { if (!on) S.handDown = S.handSnapshot = false; if (handActive()) { S.down = false; if (S.ready) press(on); return; } if (on && S.tool === 4) { placeSpring(); return; } if(on && S.tool>=5 && S.tool<=7){if(S.ready&&!S.hydroTap)S.hydroTap={tool:S.tool,px:S.px,py:S.py,wait:3};return;} sound.start(); if (on && !S.down && isUse()) { S.fresh = true; sim.snapshot(); showUndo(); } S.down = on && isUse(); S.tap = false; }
@@ -635,7 +640,7 @@ $('undo').addEventListener('click', () => { if (S.ready && sim.restore()) { S.do
 function showUndo() { $('undo').disabled = !sim.undo.length; }
 const sndUI = () => { $('snd').textContent = sound.on ? 'Выключить звук' : 'Включить звук'; };
 $('snd').addEventListener('click', () => { sound.toggle(); store.set('snd', sound.on ? 1 : 0); sndUI(); }); sndUI();
-$('gfx').value = tier; $('gfx').addEventListener('change', (e) => { store.set('g2', e.target.value); busy('Меняю графику', () => { // остров и вода остаются на месте, меняется только рисование
+$('gfx').value = tier; $('gfx').addEventListener('change', (e) => { store.set('g4', e.target.value); store.set('gmax', ''); busy('Меняю графику', () => { // остров и вода остаются на месте, меняется только рисование
   tier = +e.target.value; const old = view; view = new View(renderer, tier); view.weather = old.weather; view.cam.position.copy(old.cam.position); view.cam.rotation.copy(old.cam.rotation); view.waves = old.waves; old.dispose(); view.setHour(hour); view.setIsland(sim, island); scale = 1; cuts = []; bad = 1; badT = -1e9; rest = 25000; goal = 16.7; ema = 16; resize(); tick(0.001); }); });
 async function busy(text, work) { if (!S.ready) return; S.ready = false; $('msg').textContent = text; $('bar').firstElementChild.style.width = '50%'; $('load').classList.remove('off'); await nextFrame(); await nextFrame(); try { await work(); renderer.getContext().finish(); last = performance.now(); scaleT = last + 1500; S.ready = true; $('load').classList.add('off'); } catch (e) { console.error(e); fail('Не получилось: ' + e.message); } }
 $('hour').addEventListener('input', (e) => { hour = +e.target.value; view.setHour(hour); hourUI(); }); $('hour').addEventListener('change', () => store.set('hour', hour));

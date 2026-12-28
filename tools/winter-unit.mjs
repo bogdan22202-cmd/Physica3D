@@ -8,7 +8,8 @@ assert.equal(snow(1,1,0,0),0);
 assert.equal(snow(1,1,5,.1),0);
 assert(snow(6,0,5,0)>.8);
 assert.equal(ice(0,0,0,3,0),0);
-assert.equal(ice(0,0,4,1,2),0);
+assert.equal(ice(0,0,4,1,3),0);
+assert.equal(ice(0,0,1.2,1.5,0),0); // прибой у берега: дно ниже моря
 assert(ice(0,0,4,1,0)>ice(0,0,4,1,1));
 
 function fracture(fps,h,run=false,carry=false,impact=0){
