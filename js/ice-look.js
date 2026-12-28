@@ -70,3 +70,42 @@ vec3 iceLight(Ice s,vec3 V,float li,vec3 mirror,float hit){
   return c+uSunC*li*(1.-s.snow)*(pow(nh,900.)*2.6+pow(nh,70.)*.075);
 }
 `;
+
+// Карта трещин: сторона ближней карты в метрах, её точки, дальняя карта, ширина полосы вокруг линии.
+export const CUTS={span:24,size:1024,far:120,reach:.15};
+export const CUT_GLSL=`
+uniform sampler2D tCuts,tCutsFar;uniform vec3 uCuts;
+struct Cut{ float d; vec2 n; float code; };
+bool cutsNear(vec2 p){ vec2 q=abs(p-uCuts.xy); return max(q.x,q.y)<${(CUTS.span*.49).toFixed(2)}; }
+// Точное расстояние до ближайшей трещины: точка карты знает направление линии и отступ до неё.
+Cut cutAt(vec2 p){
+  vec2 q=((p-uCuts.xy)/uCuts.z+.5)*${CUTS.size.toFixed(1)};ivec2 i=ivec2(floor(q));vec4 t=texelFetch(tCuts,i,0);
+  if(t.b<.01)return Cut(9.,vec2(1.,0.),0.);
+  float a=(t.r-.5)*6.2831853;vec2 n=vec2(cos(a),sin(a));
+  return Cut((t.g-.5)*${(2*CUTS.reach).toFixed(3)}+dot(q-(vec2(i)+.5),n)*uCuts.z/${CUTS.size.toFixed(1)},n,t.b);
+}
+float hollow(vec2 p){ return cutsNear(p)?texture(tCuts,(p-uCuts.xy)/uCuts.z+.5).a:texture(tCutsFar,(p-uCuts.xy)/${CUTS.far.toFixed(1)}+.5).a; }
+// x: сама линия, y: плоскость излома в толще, z: побелевший лёд вокруг.
+vec3 iceCracks(vec2 p,vec2 shift,float px,int steps,bool rims){
+  if(!cutsNear(p))return vec3(0.);
+  Cut c=cutAt(p);vec3 r=vec3(0.);
+  if(c.code>.01&&(c.code<.6||rims)){
+    float deep=clamp(c.code/.48,0.,1.),w=.0016+.0042*deep*(.5+textureLod(tNoise,p*.43,0.).r),e=max(px*.75,.0012);
+    r.x=(1.-smoothstep(w*.6,w*.6+e*1.25,abs(c.d)))*min(1.,(w*2.+.002)/e)*(.45+.55*deep);
+    r.z=(1.-smoothstep(0.,.06+.07*deep,abs(c.d)))*deep;
+  }
+  for(int k=0;k<steps;k++){
+    Cut s=cutAt(p+shift*(.12+.36*float(k)));
+    if(s.code<.01||s.code>.6)continue;
+    // Та же линия, но расстояние до неё считаем от точки на поверхности и от точки под ней.
+    float deep=clamp(s.code/.48,0.,1.),here=s.d-dot(shift,s.n)*(.12+.36*float(k)),lean=(textureLod(tNoise,p*.19+s.n*.1,0.).r-.5)*.05;
+    float below=here+dot(shift,s.n)*deep+lean;
+    if(here*below<0.){
+      float t=clamp(here/(here-below),0.,1.),v=dot(p,vec2(-s.n.y,s.n.x));
+      float grain=.35+1.1*textureLod(tNoise,vec2(v*1.3,t*.18+dot(s.n,vec2(3.1,1.7))),0.).r;
+      r.y=max(r.y,(1.-t)*(1.-.4*t)*grain*(1.-smoothstep(.02,.07,px)));
+    }
+  }
+  return r;
+}
+`;

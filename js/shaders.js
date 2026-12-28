@@ -1,5 +1,5 @@
 import { WINTER_GLSL } from './winter.js';
-import { ICE_GLSL } from './ice-look.js';
+import { ICE_GLSL, CUT_GLSL } from './ice-look.js';
 // Шейдеры сцены. Всё считается в линейном HDR, цвет в вид для экрана переводит post.js
 import { WORLD, SEA_DEPTH } from './island.js';
 import { SCALES } from './ocean.js';
@@ -222,8 +222,8 @@ void main(){ vec3 gx=dFdx(vP),gy=dFdy(vP); vec2 uv=vP.xz/${W}+.5; float dist=len
   o=vec4(c,1.); }`;
 
 /* ---------- вода ---------- */
-export const WATER_F = `${COMMON}${ICE_GLSL}${SHADOW}
-uniform sampler2D tFracture; uniform vec4 uBreaks[32],uPattern[32]; uniform float uAge[32]; uniform int uBreakCount;
+export const WATER_F = `${COMMON}${ICE_GLSL}${CUT_GLSL}${SHADOW}
+uniform vec4 uHits[4];
 in vec3 vP,vAt; in vec2 vQ; in float vD,vH,vT; out vec4 o; in vec2 vBedFoam; in vec3 vRipple; uniform float uFlowClock; uniform sampler2D s0,s0a,s2a,s2,tLight,tScene,tDepth; uniform sampler2DArray tMat,tSlope; uniform mat4 viewMatrix,projectionMatrix; uniform vec4 uRes; uniform float uFin,uMix,uFlood,uFlH,uFn; uniform int uSSR,uTier; ${LS}${TSU}
 // вблизи точки карты волн крупнее пикселя: гладкая выборка, иначе на воде видны прямоугольники
 vec4 slopeAt(vec2 u, int k, float near){ vec4 a=texture(tSlope,vec3(u,float(k))); a.w=max(a.w-dot(a.xy,a.xy),0.)*(1.-near); if(near<.01) return a;
@@ -313,64 +313,38 @@ void main(){ if(vD<.004) discard; float dist=length(vP-uCam); vec3 V=(uCam-vP)/d
     if(h>0.){
       // Взгляд проходит сквозь лёд: трещины и пузыри внутри смещаются с толщиной и углом.
       vec2 shift=iceShift(V,h);
-      float crack=0.,sheet=0.,bruise=0.,solid=1.,wall=0.,lip=0.,soak=0.,open=0.;
-      vec2 ring=vec2(0.);
-      int layers=uTier>1?3:uTier>0?2:1,steps=uTier>1?8:4;
-      float crisp=clamp(px*6.,.05,.40),dither=ign(gl_FragCoord.xy);
-      for(int j=0;j<32;j++){
-        if(j>=uBreakCount)break;
-        vec4 site=uBreaks[j];
-        vec2 delta=(vQ-site.xy)/site.z;
-        float r2=dot(delta,delta);
-        if(r2>6.35)continue;
-        vec4 pat=uPattern[j];
-        mat2 rot=mat2(50./2048.,0.,0.,50./1024.)*mat2(pat.x,-pat.y,pat.y,pat.x);
-        vec2 tc=pat.zw+rot*delta;
-        vec4 cut=textureLod(tFracture,tc,0.);
-        vec2 rear=rot*shift/site.z;
-        float r=sqrt(r2);
-        float growth=1.-smoothstep(.31+2.*site.w,.57+2.*site.w,r);
-        if(site.w>=1.){
-          float age=uAge[j],edge=(cut.a*255.-128.)*site.z/300.;
-          soak=max(soak,(1.-smoothstep(1.05,1.62+.5*fract(pat.x*7.),r+.5*(texture(tNoise,vQ*.21).r-.5)))*smoothstep(0.,.7,age));
-          if(edge<0.){
-            solid=0.;
-            float back=(textureLod(tFracture,tc+rear*.9,0.).a*255.-128.)*site.z/300.;
-            wall=step(0.,back)*clamp(back/max(back-edge,.0001),0.,1.);
-            lip=1.-smoothstep(.002,.010,-edge);
-            open=1.;
-            // Круги от удара гаснут, остаётся лёгкое колыхание.
-            float swell=.34*exp(-age*.75)+.030;
-            ring=delta/max(r,.05)*sin(r*15.-age*8.)*swell+(rp(vQ*.33+uClock*.05)+rp(vQ*.71-uClock*.07))*.045;
-            break;
-          }
-          lip=max(lip,1.-smoothstep(.002,.012,edge));
-        }
-        // G хранит расстояние до трещины: порог даёт тонкую линию при любом приближении.
-        float vein=cut.g;
-        if(uTier>0&&vein>.35){
-          vec2 e=vec2(.6/2048.,.6/1024.);
-          vein=.25*(textureLod(tFracture,tc+e,0.).g+textureLod(tFracture,tc-e,0.).g+textureLod(tFracture,tc+vec2(e.x,-e.y),0.).g+textureLod(tFracture,tc+vec2(-e.x,e.y),0.).g)+.05;
-        }
-        crack=max(crack,growth*smoothstep(.735-crisp,.735+crisp,vein));
-        bruise=max(bruise,growth*cut.g);
-        for(int k=1;k<=steps;k++){
-          float t=(float(k)-dither)/float(steps);
-          vec4 inner=textureLod(tFracture,tc+rear*t,0.);
-          sheet=max(sheet,growth*smoothstep(.50,.76,inner.g)*(1.-t)*(1.-.55*t));
-        }
+      int layers=uTier>1?3:uTier>0?2:1;
+      bool close=cutsNear(vQ);
+      Cut rim=Cut(9.,vec2(1.,0.),0.);
+      float gap=hollow(vQ);
+      if(close)rim=cutAt(vQ);
+      // Кромку даёт точная линия, а дальше от неё карта полыней.
+      bool edge=rim.code>.6&&abs(rim.d)<.032;
+      bool hole=edge?rim.d>0.:gap>.5;
+      float soak=0.;vec2 ring=vec2(0.);
+      for(int j=0;j<4;j++){
+        vec4 hit=uHits[j];
+        if(hit.z>40.)continue;
+        vec2 delta=vQ-hit.xy;float r=length(delta);
+        soak=max(soak,(1.-smoothstep(hit.w*.7,hit.w*1.35,r+.7*(texture(tNoise,vQ*.21).r-.5)))*smoothstep(0.,.7,hit.z));
+        // Круги от удара гаснут, остаётся лёгкое колыхание.
+        ring+=delta/max(r,.05)*sin(r*11.-hit.z*7.)*.30*exp(-hit.z*.8)*(1.-smoothstep(hit.w,hit.w+2.,r));
       }
-      if(solid>.5){
+      if(!hole){
         Ice skin=iceSkin(vQ,shift,h,px,soak,layers);
-        sheet*=.30+1.05*texture(tNoise,vQ*.45).r*texture(tNoise,vQ*1.7).g*2.;
-        skin.al=mix(skin.al,vec3(.25,.52,.60),min(sheet,1.)*.50*(1.-.72*skin.snow));
-        skin.al*=1.-.26*bruise*(1.-crack);
-        skin.al=mix(skin.al,mix(vec3(.80,.94,1.),vec3(.16,.34,.44),skin.snow),crack*(.45+.80*texture(tNoise,vQ*.37).r));
+        vec3 crack=iceCracks(vQ,shift,px,uTier>0?3:1,false);
+        skin.al=mix(skin.al,vec3(.25,.52,.60),min(crack.y,1.)*.62*(1.-.72*skin.snow));
+        skin.al=mix(skin.al,vec3(.34,.56,.63),crack.z*.14*(1.-skin.snow));
+        skin.al=mix(skin.al,mix(vec3(.80,.94,1.),vec3(.16,.34,.44),skin.snow),crack.x*.88);
+        float lip=edge?1.-smoothstep(.003,.014,-rim.d):0.;
         skin.al=mix(skin.al,vec3(.84,.95,1.),lip*.8);
         skin.slope-=1.06*(vQ-uFlex.xy)*bow(vQ);
         c=iceLight(skin,V,li,rc,uSSR>0?.65:0.);
       }else{
-        // Под льдом темно: свет доходит только через сам пролом.
+        // Под льдом темно: свет доходит только через сам пролом. Стенку льда ищем вдоль взгляда вниз.
+        float wall=0.,lip=edge?1.-smoothstep(.002,.009,rim.d):0.;
+        if(close)for(int k=1;k<=5;k++){float t=float(k)/5.;if(hollow(vQ+shift*t)<.5){wall=1.-(t-.2);break;}}
+        ring+=(rp(vQ*.33+uClock*.05)+rp(vQ*.71-uClock*.07))*.045;
         vec3 wn=normalize(vec3(-ring.x,1.,-ring.y)),Rw=reflect(-V,wn);Rw.y=max(abs(Rw.y),.01);
         float Fw=.02+.98*pow(1.-clamp(dot(wn,V),0.,1.),5.);
         c=mix(vec3(.0015,.012,.019)*Ls+body*.07,sky(Rw),Fw);

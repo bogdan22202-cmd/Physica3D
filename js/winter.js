@@ -1,4 +1,5 @@
-import {rim,pattern,fractureCells,MAX_FLOES} from './ice.js';
+import {timberPoints} from './timber.js';
+import {Sheet,strikeIce,rng,inside,measure,triangulate} from './fracture.js';
 // Metres, seconds. Keep the surface functions in sync with WINTER_GLSL.
 const smooth=(a,b,x)=>{const t=Math.max(0,Math.min(1,(x-a)/(b-a)));return t*t*(3-2*t);};
 export function snow(x,z,y,d){
@@ -32,17 +33,41 @@ export function material(a,wood){
   if(a[34]>.34)return 'gravel';
   return a[33]>.4?'sand':'earth';
 }
-export const MAX_CHIPS=90;
+export const MAX_CHIPS=140,MAX_FLOES=110;
+const ICE=917,WATER=1000,RAYS=8,RINGS=5;
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+// Обычный размер куска: толстый лёд ломается крупнее (длина изгиба растёт как h в степени 3/4).
+export const pieceSize=h=>clamp(2.3*(h/.11)**.75,.9,4.2);
+// Сила удара тела о пластину на воде и прочность льда. len: длина касания, она размазывает нагрузку.
+export function hitPower(mass,v,h,len=0,r=.12){
+  const D=5e9*h**3/(12*(1-.09)),k=8*Math.sqrt(WATER*9.81*D),ell=(D/(WATER*9.81))**.25;
+  const force=v*Math.sqrt(k*mass)+mass*9.81,strength=1.25e6*h*h*(1+.9*r/Math.sqrt(h))*(1+1.1*len/ell);
+  return force/strength;
+}
 export class Winter {
-  constructor(data){
+  constructor(data,seed=Math.floor(Math.random()*4294967296)){
+    this.rand=rng(seed);
     this.tracks=data?.tracks?.slice(-180)||[];
-    this.sites=data?.sites?.slice(-32)||[];
-    this.pieces=[];this.chips=[];this.pulses=[];this.pending=[];
-    this.revision=0;
+    this.sheet=Sheet.from(data?.ice?.sheet);
+    this.holes=(data?.ice?.holes||[]).map(p=>this.hole(p));
+    this.wounds=data?.ice?.wounds?.slice(-64)||[];
+    this.pieces=(data?.ice?.floes||[]).map(f=>this.floe(Sheet.from(f.g),f)).filter(Boolean);
+    this.chips=[];this.queue=[];this.due=[];this.hits=[];
+    this.clock=0;this.revision=0;this.iceRev=1;
+    // Сохранения прежнего льда помнят только круглые проломы: на их месте ломаем заново.
+    for(const s of data?.sites||[])if(s.damage>=1){
+      this.fracture({x:s.x,z:s.z,y:0,h:.1,vx:0,vz:0,power:1.4,size:1.4,dir:this.rand()*6.28});
+      this.clock+=9;this.settle();this.pieces=[];this.chips=[];this.hits=[];
+    }
     this.reset();
   }
   reset(){this.flex={x:0,z:0,v:0,depth:0};this.dx=this.dz=this.travel=0;this.side=1;}
-  save(){return {tracks:this.tracks.slice(),sites:this.sites.map(s=>({...s}))};}
+  save(){
+    const n=v=>+v.toFixed(3);
+    return {tracks:this.tracks.slice(),ice:{sheet:this.sheet.data(),holes:this.holes.map(h=>h.poly.map(p=>p.map(n))),
+      wounds:this.wounds.map(w=>({...w})),floes:this.pieces.map(p=>({g:p.g.data(),x:n(p.x),z:n(p.z),y:n(p.y),level:n(p.level),h:n(p.h),yaw:n(p.yaw),
+        x0:n(p.x0),z0:n(p.z0),yaw0:n(p.yaw0),vx:n(p.vx),vz:n(p.vz)}))}};
+  }
   stamp(x,z,yaw){
     this.side*=-1;
     this.tracks.push({x:x+.115*this.side*Math.cos(yaw),z:z-.115*this.side*Math.sin(yaw),yaw});
@@ -50,24 +75,33 @@ export class Winter {
     this.revision++;
   }
   packed(x,z){return this.tracks.some(t=>(x-t.x)**2+(z-t.z)**2<.105);}
-  site(x,z){
-    let nearest=null,best=Infinity;
-    for(const s of this.sites){
-      const dx=x-s.x,dz=z-s.z,d=Math.hypot(dx,dz);
-      if(s.damage>=1){
-        if(d<1.3*s.r&&d<rim(s,dx,dz))return s;
-      }else if(d<best&&d<s.r&&d<rim(s,dx,dz)){nearest=s;best=d;}
-    }
-    return nearest;
+  hole(poly){
+    let x0=Infinity,z0=Infinity,x1=-Infinity,z1=-Infinity;
+    for(const [x,z] of poly){x0=Math.min(x0,x);x1=Math.max(x1,x);z0=Math.min(z0,z);z1=Math.max(z1,z);}
+    const m=measure(poly);
+    return {poly,x0,z0,x1,z1,area:m.area,faces:triangulate(poly.map(([x,z])=>[x-x0,z-z0]))};
   }
-  addSite(x,z){
-    // Persist the seed so a saved fracture reconstructs exactly.
-    const s={x,z,r:1.35,damage:0,seed:Math.floor(Math.random()*4294967296)};
-    if(this.sites.length>=32)this.sites.shift();
-    this.sites.push(s);
-    return s;
+  // Открытая вода на месте отколотого куска (льдина может плавать сверху).
+  open(x,z){return this.holes.some(h=>x>h.x0&&x<h.x1&&z>h.z0&&z<h.z1&&inside(h.poly,x,z));}
+  // Под ногами вода, если под большей частью ступней льда уже нет.
+  sunk(x,z,test=(a,b)=>this.open(a,b)){let n=0;for(let i=0;i<8;i++)if(test(x+.2*Math.cos(i*.785+.2),z+.2*Math.sin(i*.785+.2)))n++;return n>=4;}
+  local(p,x,z){const dx=x-p.x,dz=z-p.z,c=Math.cos(p.yaw),s=Math.sin(p.yaw);return [dx*c+dz*s,dz*c-dx*s];}
+  floeAt(x,z){return this.pieces.find(p=>Math.hypot(x-p.x,z-p.z)<p.r&&inside(p.shape,...this.local(p,x,z)));}
+  // Сколько килограммов льдина держит на плаву.
+  carries(p){return (WATER-ICE)*p.area*p.h;}
+  cracked(x,z){return !!this.sheet.closest(x,z,.8);}
+  floe(g,o){
+    // Контур: область, у которой снаружи вода.
+    const {faces}=g.faces(),f=faces.sort((a,b)=>b.area-a.area)[0];
+    if(!f)return null;
+    const shape=f.poly,area=f.area,r=Math.max(...shape.map(([x,z])=>Math.hypot(x,z)));
+    // Момент инерции пластины через треугольники вокруг центра.
+    let I=0;for(let i=0;i<shape.length;i++){const [a,b]=shape[i],[c,d]=shape[(i+1)%shape.length];I+=(a*d-b*c)*(a*a+b*b+a*c+b*d+c*c+d*d)/12;}
+    return {g,shape,area,r,faces:triangulate(shape),mass:area*o.h*ICE,k2:Math.max(I/area,.004),dx:0,dz:0,vy:0,spin:0,
+      tx:0,tz:0,wx:0,wz:0,rx:(this.rand()-.5)*.034/Math.max(r*r,.16),rz:(this.rand()-.5)*.034/Math.max(r*r,.16),phase:this.rand()*6.28,
+      still:0,hurt:0,vx:0,vz:0,...o};
   }
-  // Damped local plate response. Motion follows the player clock, not river speed.
+  // Локальный прогиб под весом. Время идёт по часам пешехода, а не реки.
   bend(dt,x,z,h,load,impact=0){
     const f=this.flex;
     if(h>0){
@@ -82,157 +116,333 @@ export class Winter {
     }
     return f.depth;
   }
-  // Probe the actual surface along potential crack paths before transmitting
-  // a pulse. Existing weak patches are candidates even off the radial grid.
-  emit(s,y,h,energy=1,hops=0){
-    if(hops>=2||energy<.25)return;
-    const targets=this.sites.filter(q=>q!==s&&q.damage<1&&Math.hypot(q.x-s.x,q.z-s.z)<3.9)
-      .sort((a,b)=>b.damage-a.damage).slice(0,8);
-    const {c,b}=pattern(s);
-    for(let i=targets.length;i<8;i++){
-      const a=Math.atan2(b,c)+i*Math.PI/4;
-      targets.push({x:s.x+2.72*Math.cos(a),z:s.z+2.72*Math.sin(a)});
+  wound(x,z,r=.45){
+    let w=null,best=r;
+    for(const q of this.wounds){const d=Math.hypot(x-q.x,z-q.z);if(d<best){best=d;w=q;}}
+    if(!w){
+      w={x,z,damage:0};this.wounds.push(w);if(this.wounds.length>64)this.wounds.shift();
     }
-    this.pulses.push({s,y,h,energy,hops,targets,age:0});
+    return w;
   }
-  probe(points){
-    const p=this.pulses.find(q=>!q.samples);
-    if(p)p.targets.forEach((q,i)=>points.set([p.s.x,p.s.z,q.x,q.z],4*i));
-    return p;
-  }
-  transmit(p,notify){
-    let best=null;
-    for(let i=0;i<8;i++){
-      const q=p.targets[i],distance=Math.hypot(q.x-p.s.x,q.z-p.s.z);
-      if(q.damage!==undefined&&!this.sites.includes(q))continue;
-      if(q.damage===undefined&&this.sites.some(s=>s!==p.s&&Math.hypot(s.x-q.x,s.z-q.z)<2.35))continue;
-      if(q.damage>=1||this.pending.some(e=>e.site===q))continue;
-      let valid=true,y,h,vx,vz;
-      for(let j=0;j<5;j++){
-        const offset=(i*5+j)*4;
-        const bed=p.samples[offset],d=p.samples[offset+1];
-        vx=p.samples[offset+2];vz=p.samples[offset+3];y=bed+d;
-        h=ice(p.s.x+(q.x-p.s.x)*(j+1)/5,p.s.z+(q.z-p.s.z)*(j+1)/5,y,d,Math.hypot(vx,vz));
-        if(!h||h>.165||Math.abs(y-p.y)>.25){valid=false;break;}
-      }
-      if(!valid)continue;
-      const damage=(q.damage||0)+p.energy*(.083/h)**2*Math.min(1,2.72/distance);
-      if(damage>.32&&(!best||damage>best.damage))best={q,damage,y,h,vx,vz};
-    }
-    if(!best)return;
-    const {q,damage,y,h,vx,vz}=best;
-    const site=q.damage===undefined?this.addSite(q.x,q.z):q;
-    site.damage=Math.max(site.damage,Math.min(.89,damage));
-    notify('iceCrack',site);
-    if(damage>=1)this.pending.push({site,y,h,vx,vz,delay:.32,energy:p.energy*.69,hops:p.hops+1});
-  }
-  stress(dt,notify){
-    if(dt<=0||(!this.pending.length&&!this.pulses.length))return;
-    for(const e of [...this.pending]){
-      e.delay-=dt;
-      if(e.delay>0)continue;
-      this.pending.splice(this.pending.indexOf(e),1);
-      if(e.site.damage>=1||!this.sites.includes(e.site))continue;
-      e.site.damage=1;
-      this.shatter(e.site,e.y,e.h,e.vx,e.vz);
-      this.emit(e.site,e.y,e.h,e.energy,e.hops);
-      notify('shatter',e.site);
-    }
-    for(const p of [...this.pulses]){
-      p.age+=dt;
-      if(p.age<.23||!p.samples)continue;
-      this.pulses.splice(this.pulses.indexOf(p),1);
-      if(this.sites.includes(p.s))this.transmit(p,notify);
-    }
-  }
-  // Load follows the walker clock. River time acceleration must not amplify a footfall.
-  load(x,z,y,h,vx,vz,dt,running,carrying,impact,axe=false){
-    let s=this.site(x,z);
-    if(s?.damage>=1)return '';
+  // Человек или топор. dir: куда смотрит лезвие. Возвращает, что слышно сразу.
+  load(x,z,y,h,vx,vz,dt,running,carrying,impact,axe=false,dir){
+    if(axe?this.open(x,z):this.sunk(x,z))return '';
     const stress=(.115/h)**2*(running?1.45:1)*(carrying?1.65:1);
     const delta=axe ? .064/h : Math.max(0,stress-1)*dt*.84+Math.max(0,stress*impact-1)*.33;
     if(!delta)return '';
-    if(!s)s=this.addSite(x,z);
-    const prev=s.damage;
-    s.damage=Math.min(1,prev+delta);
-    if(s.damage>=1){
-      this.shatter(s,y,h,vx,vz);
-      this.emit(s,y,h);
-      return 'shatter';
+    const w=this.wound(x,z,axe?.30:.6),prev=w.damage;
+    if(prev>=1&&!axe){ // трещины уже идут; если человек остался на уцелевшем краю, ломаем дальше
+      w.wait=(w.wait||0)+dt;
+      if(w.wait>.9){w.wait=0;w.damage=.8;}
+      return 'strain';
     }
-    return prev===0||prev<.55&&s.damage>=.55?'iceCrack':'strain';
+    w.damage=Math.min(1,prev+delta);
+    const hit={x,z,y,h,vx,vz,size:pieceSize(h),dir,len:axe?.24:0};
+    if(axe){
+      // Лезвие режет вдоль взгляда и углубляет трещины вокруг: удары по линии вырубают кусок этой формы.
+      this.strike({...hit,power:w.damage>=1?1.05+.25*this.rand():.42+.35*w.damage,size:hit.size*(w.damage>=1?.95:.78),deepen:delta*1.05,axe:true});
+      return w.damage>=1?'shatter':'iceCrack';
+    }
+    if(w.damage>=1){this.strike({...hit,power:1.15+.25*stress*(1+impact*.3),deepen:1});return 'shatter';}
+    if(prev===0||prev<.55&&w.damage>=.55){
+      this.strike({...hit,power:prev===0?.25:.6,size:hit.size*.8,deepen:.2});
+      return 'iceCrack';
+    }
+    return 'strain';
   }
-  shatter(s,y,h,vx,vz){
-    const {c,b}=pattern(s);
-    const cells=fractureCells(s);
-    const coreRadius=Math.max(.37,Math.min(...cells.map(c=>Math.hypot(c.x,c.z)))+.001);
-    for(const cell of cells){
-      const x=s.r*(cell.x*c-cell.z*b),z=s.r*(cell.x*b+cell.z*c);
-      const d=Math.hypot(x,z),area=cell.area*s.r*s.r;
-      const r=Math.sqrt(area/Math.PI)*.81;
-      const shape=cell.points.map(([u,v])=>[(u-cell.x)*s.r/r,(v-cell.z)*s.r/r]);
-      const mass=area*h*917,core=d<coreRadius*s.r;
-      const impulse=Math.min(2.2,4.8/Math.sqrt(mass));
-      const angle=Math.atan2(z,x),spin=Math.sin(17*angle+mass);
-      // The centre is pushed down; outer slabs lever up along the cut.
-      this.pieces.push({s,x:s.x+x,z:s.z+z,y,level:y,r,h,shape,faces:cell.faces,mass,
-        dx:x/d*impulse*.42,dz:z/d*impulse*.42,vy:impulse*(core?-1.85:.64+.52*spin),vx,vz,
-        x0:s.x+x,z0:s.z+z,yaw0:Math.atan2(b,c),rest:.085*spin*Math.min(1,.45/r),phase:9*angle,age:0,
-        yaw:Math.atan2(b,c),tilt:0,spin:spin*impulse*1.55,roll:impulse*(core?4:-3),
-        delay:.055+.073*d/s.r,life:75+8*spin});
-    }
-    this.crumble(s,y,h,vx,vz);
-    this.pieces=this.pieces.slice(-MAX_FLOES);
+  // Упавшее тело: a, b концы касания, масса, скорость вниз, толщина предмета.
+  drop({ax,az,bx,bz,mass,v,r=.15},y,h,vx=0,vz=0){
+    const x=(ax+bx)/2,z=(az+bz)/2,len=Math.hypot(bx-ax,bz-az),power=hitPower(mass,v,h,len,r);
+    if(power<.22)return 0;
+    const p=this.open(x,z)?this.floeAt(x,z):null;
+    if(p){this.chop(p,x,z,Math.atan2(bz-az,bx-ax),len,power);return power;}
+    this.strike({x,z,y,h,vx,vz,dir:Math.atan2(bz-az,bx-ax),len:Math.max(0,len-.1),power:Math.min(power,3.2),size:pieceSize(h),deepen:Math.min(1,power*.8)});
+    return power;
   }
-  // Мелкая крошка вдоль разломов: вылетает с брызгами и потом плавает в щелях.
-  crumble(s,y,h,vx,vz){
-    const hash=i=>{const v=Math.sin(i*127.1+s.x*3.7+s.z*9.2)*43758.5453;return v-Math.floor(v);};
-    for(let i=0;i<30;i++){
-      const a=hash(i)*2*Math.PI,d=s.r*(.10+.72*Math.sqrt(hash(i+50))),r=.022+.055*hash(i+100)**2;
-      const n=3+Math.floor(3*hash(i+150)),turn=hash(i+200)*6.28;
-      const shape=Array.from({length:n},(_,j)=>{const t=2*Math.PI*(j+.6*hash(i*7+j+300))/n;return [Math.cos(t),Math.sin(t)];});
-      const x=s.x+d*Math.cos(a),z=s.z+d*Math.sin(a),out=.35+1.1*hash(i+250);
-      this.chips.push({s,chip:true,x,z,x0:x,z0:z,yaw0:turn,y:y+.03,level:y,r,h:Math.min(h,.4*r+.012),shape,
-        faces:Array.from({length:n-2},(_,j)=>[0,j+1,j+2]),mass:.02,dx:out*Math.cos(a),dz:out*Math.sin(a),
-        vy:1.1+2.3*hash(i+350),vx,vz,yaw:turn,tilt:0,spin:9*(hash(i+400)-.5),roll:14*(hash(i+450)-.5),
-        rest:.25*(hash(i+500)-.5),phase:turn*3,age:0,delay:.05+.10*hash(i+550),life:45+25*hash(i+600)});
+  // Для брёвен целый лёд это твёрдая земля на уровне воды, а в полынье вода стоячая: лёд вокруг не даёт уплыть.
+  ground(b,samples){
+    const P=timberPoints(b),lake=samples.map((q,i)=>{const p=P[i],y=q.g+q.d;return {q,p,y,h:ice(p.x,p.z,y,q.d,Math.hypot(q.vx,q.vz))};});
+    if(!lake.some(l=>l.h))return samples;
+    // Лежачее дерево широкое и ветвистое: на битом льду оно остаётся наверху, чуть просев.
+    if(b.state==='fallen'||b.state==='fall')return lake.map(l=>l.h?{g:l.y-(this.open(l.p.x,l.p.z)?.12:0),d:0,vx:0,vz:0}:l.q);
+    const wet=l=>!l.h||this.open(l.p.x,l.p.z),afloat=wet(lake[0]);
+    // Среди битого льда бревно лежит на обломках и сидит выше, чем в чистой воде.
+    const lift=afloat&&lake.some(l=>this.floeAt(l.p.x,l.p.z))?b.radius*.8:0;
+    return lake.map(l=>afloat?{...l.q,g:l.q.g+lift,vx:l.h?l.q.vx*.1:l.q.vx,vz:l.h?l.q.vz*.1:l.q.vz}:wet(l)?l.q:{g:l.y,d:0,vx:0,vz:0});
+  }
+  // Бревно или дерево упало. Важны место, поворот, наклон, вес и скорость.
+  landed(b,samples,v){
+    const P=timberPoints(b),tree=b.state==='fallen';
+    const L=samples.map((q,i)=>({...P[i],y:q.g+q.d,h:ice(P[i].x,P[i].z,q.g+q.d,q.d,Math.hypot(q.vx,q.vz)),q}));
+    const on=L.filter(p=>p.h);if(!on.length)return;
+    // Дерево бьёт серединой и верхушкой, бревно всей длиной, а стоящее почти торчком одним концом.
+    let [a,z]=tree?[L[1],L[2]]:[L[1],L[2]];
+    if(!a.h)a=L[0].h?L[0]:z;if(!z.h)z=L[0].h?L[0]:a;
+    const steep=!tree&&Math.abs(b.pitch||0)>.5;if(steep)a=z=b.pitch>0?a:z;
+    const mid=on[0],mass=Math.PI*b.radius**2*b.length*620*(tree?.75:1);
+    const h=on.reduce((m,p)=>Math.min(m,p.h),1),k=this.queue.length;
+    this.drop({ax:a.x,az:a.z,bx:z.x,bz:z.z,mass,v,r:b.radius},mid.y,h,mid.q.vx,mid.q.vz);
+    for(const p of this.queue.slice(k))p.body=true;
+  }
+  strike(hit){this.queue.push({...hit,span:clamp(1.3*hit.size*(.6+.6*hit.power)+(hit.len||0)*.5,1.2,7.5),age:0});}
+  // Перед разломом видеокарта сообщает, где вокруг вообще есть лёд: восемь лучей по пять точек.
+  probe(points){
+    const p=this.queue.find(q=>!q.samples&&!q.asked);
+    if(p){p.asked=true;for(let i=0;i<RAYS;i++){const a=i*Math.PI/4;points.set([p.x,p.z,p.x+p.span*Math.cos(a),p.z+p.span*Math.sin(a)],4*i);}}
+    return p;
+  }
+  reach(p){
+    if(!p.samples)return null;
+    const R=[];
+    for(let i=0;i<RAYS;i++){
+      let r=0;
+      for(let j=0;j<RINGS;j++){
+        const k=(i*RINGS+j)*4,a=i*Math.PI/4,q=p.span*(j+1)/RINGS,bed=p.samples[k],d=p.samples[k+1];
+        if(!ice(p.x+q*Math.cos(a),p.z+q*Math.sin(a),bed+d,d,Math.hypot(p.samples[k+2],p.samples[k+3]))||Math.abs(bed+d-p.y)>.3)break;
+        r=q;
+      }
+      R.push(r===0?p.span/RINGS*.5:r>=p.span-.01?Infinity:r+p.span/RINGS*.4);
     }
-    this.chips=this.chips.slice(-MAX_CHIPS);
+    return (x,z)=>{
+      const dx=x-p.x,dz=z-p.z,f=((Math.atan2(dz,dx)/(Math.PI/4))+RAYS)%RAYS,i=Math.floor(f),u=f-i;
+      let a=R[i],b=R[(i+1)%RAYS];if(a===Infinity&&b===Infinity)return true;
+      a=Math.min(a,p.span);b=Math.min(b,p.span);
+      return Math.hypot(dx,dz)<a*(1-u)+b*u;
+    };
+  }
+  fracture(p){
+    const g=this.sheet,valid=this.reach(p)||(()=>true),t=this.clock,open=(x,z)=>this.open(x,z);
+    if(open(p.x,p.z)){
+      // Место уже наполовину в воде: бьём по ближайшему уцелевшему краю.
+      let n=0,x=0,z=0;for(let i=0;i<8;i++){const a=p.x+.2*Math.cos(i*.785+.2),b=p.z+.2*Math.sin(i*.785+.2);if(!open(a,b)){n++;x=a;z=b;}}
+      if(!n||p.axe)return;
+      p={...p,x,z};
+    }
+    if(p.deepen)g.deepen(p.x,p.z,p.axe?.72:.55+.5*Math.min(p.power,2)*p.size,p.deepen);
+    const r=strikeIce(g,p,{rand:this.rand,t,valid,open});
+    if(r.through){
+      r.hinge(Math.min(.96,.48+.32*p.power),1);
+      if(p.power>1.5)r.hinge(.16*p.power,1.9);
+      // Под самим ударом лёд обязан провалиться: недостающие клинья доламываются.
+      for(let i=0;i<5;i++){
+        const F=g.faces().faces.filter(f=>f.open||f.area>.04);
+        if(this.sunk(p.x,p.z,(a,b)=>F.some(f=>inside(f.poly,a,b))))break;
+        r.hinge(1,.6+.3*i);
+      }
+    }
+    let last=t;for(const e of g.edges)if(e.t>last)last=e.t;
+    for(const k of [.10,.22,.40])this.due.push({t:Math.min(last+.02,t+k),hit:p});
+    this.due.push({t:last+.02,hit:p});
+    this.iceRev++;
+  }
+  // Проверить, какие куски уже полностью отрезаны, и отпустить их.
+  settle(hit,notify){
+    const g=this.sheet,now=this.clock;let freed=0,area=0,cx=0,cz=0;
+    let list;
+    for(let guard=0;;guard++){
+      const {faces,live}=g.faces(now);list=faces.filter(f=>!f.open&&f.area<60);
+      // Внутри может остаться отдельный кусок трещин: соединяем его с краем, иначе получится кольцо.
+      let joined=false;
+      if(guard<8)for(const f of list){
+        const own=new Set(f.loop.map(h=>h.n)),R=Math.max(...f.poly.map(([x,z])=>Math.hypot(x-f.x,z-f.z)));let lost=null;
+        for(const e of live)if(Math.hypot(e.a.x-f.x,e.a.z-f.z)<R&&!own.has(e.a)&&inside(f.poly,e.a.x,e.a.z)){lost=e.a;break;}
+        if(!lost)continue;
+        let to=null,best=Infinity;for(const n of own){const d=Math.hypot(n.x-lost.x,n.z-lost.z);if(d<best){best=d;to=n;}}
+        const c=g.grow(lost,Math.atan2(to.z-lost.z,to.x-lost.x),20,{rand:this.rand,t:now-9,attract:0,wild:.5,target:to});
+        if(c.path.length>1){joined=true;break;}
+      }
+      if(!joined)break;
+    }
+    for(const f of list){
+      const h=hit?.h??.1,y=hit?.y??0,sub=g.take(f);
+      this.holes.push(this.hole(f.poly));this.iceRev++;
+      freed++;area+=f.area;cx+=f.x*f.area;cz+=f.z*f.area;
+      if(f.area<.04){this.crumble(f.x,f.z,y,h,hit,3);continue;}
+      const p=this.floe(sub,{h,x:f.x,z:f.z,y,level:y,yaw:0,x0:f.x,z0:f.z,yaw0:0,vx:hit?.vx||0,vz:hit?.vz||0});
+      if(p){this.kick(p,hit);this.pieces.push(p);}
+    }
+    if(freed){
+      cx/=area;cz/=area;
+      this.hits.push({x:hit?.x??cx,z:hit?.z??cz,age:0,k:Math.min(1,.35+.3*(hit?.power||1)),r:Math.sqrt(area/Math.PI)+.4});
+      if(this.hits.length>4)this.hits.shift();
+      if(hit){this.crumble(hit.x,hit.z,hit.y,hit.h,hit,Math.round(8+10*Math.min(2,hit.power)));notify?.('shatter',{x:hit.x,z:hit.z,y:hit.y});}
+      this.trim();
+    }
+    return freed;
+  }
+  trim(){
+    while(this.pieces.length>MAX_FLOES){let k=0;this.pieces.forEach((p,i)=>{if(p.area<this.pieces[k].area)k=i;});this.pieces.splice(k,1);}
+  }
+  // Толчок: ближний к удару край уходит вниз, дальний поднимается. Тяжёлая льдина отзывается слабее.
+  kick(p,hit){
+    if(!hit)return;
+    const dx=p.x-hit.x,dz=p.z-hit.z,d=Math.hypot(dx,dz)||.01,j=Math.min(1.1,6.5*hit.power/Math.sqrt(p.mass+12))*Math.exp(-d*.45);
+    const under=inside(p.shape,...this.local(p,hit.x,hit.z));
+    p.vy+=under?-j*.10:j*.03;
+    const w=j*Math.min(1.6,.42/(p.r*p.r));
+    p.wx-=dx/d*w;p.wz-=dz/d*w;
+    p.dx+=dx/d*j*.06;p.dz+=dz/d*j*.06;p.spin+=(this.rand()-.5)*j*.25/p.r;p.still=0;
+  }
+  // Удар по самой льдине: трещины растут в её собственных координатах от края до края.
+  chop(p,x,z,dir,len,power,notify){
+    const [lx,lz]=this.local(p,x,z),rand=this.rand,o={valid:(a,b)=>true,open:(a,b)=>!inside(p.shape,a,b),rand};
+    p.hurt+=power;p.still=0;
+    const through=p.hurt>=1||power>=1,hit={x:lx,z:lz,dir:dir===undefined?rand()*6.28:dir-p.yaw,len:len||0,size:Math.max(.5,p.r*1.7),power:through?Math.max(1,power):Math.max(.35,power)};
+    if(through)p.g.deepen(lx,lz,p.r*2,1);else p.g.deepen(lx,lz,.7,power);
+    const r=strikeIce(p.g,hit,o);
+    this.kick(p,{x,z,power:Math.min(power,2)*.8});this.iceRev++;
+    this.crumble(x,z,p.level,p.h,{...hit,x,z},6);
+    if(!through)return 'iceCrack';
+    // Раскол обязан дойти до краёв: дотягиваем главные трещины.
+    for(const a of r.arms.slice(0,3))if(!a.joined)p.g.grow(a.end,a.a,p.r*3,{rand,attract:0,wild:.6});
+    if(len>1||power>1.4)r.hinge(.5,.6);
+    const parts=p.g.faces().faces.filter(f=>!f.open);
+    if(parts.length<2){p.hurt=.6;return 'iceCrack';}
+    const c=Math.cos(p.yaw),s=Math.sin(p.yaw),C=Math.cos(p.yaw0),S=Math.sin(p.yaw0),made=[];
+    for(const f of parts){
+      const g=p.g.take(f),X=p.x+f.x*c-f.z*s,Z=p.z+f.x*s+f.z*c;
+      if(f.area<.04){this.crumble(X,Z,p.level,p.h,null,3);continue;}
+      const q=this.floe(g,{h:p.h,x:X,z:Z,y:p.y-(p.tx*(X-p.x)+p.tz*(Z-p.z)),level:p.level,yaw:p.yaw,yaw0:p.yaw0,
+        x0:p.x0+f.x*C-f.z*S,z0:p.z0+f.x*S+f.z*C,vx:p.vx,vz:p.vz,dx:p.dx,dz:p.dz,spin:p.spin,tx:p.tx,tz:p.tz});
+      if(q){this.kick(q,{x,z,power:Math.max(.6,Math.min(power,2))});made.push(q);}
+    }
+    this.pieces.splice(this.pieces.indexOf(p),1,...made);this.trim();
+    this.hits.push({x,z,age:0,k:.45,r:p.r});if(this.hits.length>4)this.hits.shift();
+    notify?.('shatter',{x,z,y:p.level});
+    return 'shatter';
+  }
+  // Мелкая крошка из места удара: часть падает в воду, часть остаётся лежать на льду.
+  crumble(x,z,y,h,hit,n){
+    const R=this.rand;
+    for(let i=0;i<n;i++){
+      const a=R()*6.283,d=.04+.22*R()+(hit?.len||0)*(R()-.5),r=.018+.055*R()**2,k=3+Math.floor(3*R()),out=.15+1.2*R();
+      const shape=Array.from({length:k},(_,j)=>{const t=2*Math.PI*(j+.6*R())/k;return [r*Math.cos(t),r*Math.sin(t)];});
+      const X=x+(hit?.len?Math.cos(hit.dir||0)*d:d*Math.cos(a)),Z=z+(hit?.len?Math.sin(hit.dir||0)*d:d*Math.sin(a));
+      this.chips.push({chip:true,x:X,z:Z,x0:X,z0:Z,yaw0:0,y:y+.03,level:y,r,h:Math.min(h,.4*r+.010),shape,
+        faces:Array.from({length:k-2},(_,j)=>[0,j+1,j+2]),dx:out*Math.cos(a),dz:out*Math.sin(a),vy:.8+2.1*R(),
+        yaw:R()*6.28,spin:8*(R()-.5),tx:.3*(R()-.5),tz:.3*(R()-.5),life:30+30*R()});
+    }
+    if(this.chips.length>MAX_CHIPS)this.chips.splice(0,this.chips.length-MAX_CHIPS);
+  }
+  // Очередь ударов и отколы. Часы те же, что у льдин.
+  stress(dt,notify){
+    if(dt<=0)return;
+    this.clock+=dt;
+    for(const p of [...this.queue]){
+      p.age+=dt;
+      if(!p.samples&&p.age<.35)continue;
+      this.queue.splice(this.queue.indexOf(p),1);
+      this.fracture(p);notify('crack',p);
+    }
+    const ready=this.due.filter(d=>d.t<=this.clock);
+    if(ready.length){
+      this.due=this.due.filter(d=>d.t>this.clock);
+      this.settle(ready.at(-1).hit,notify);
+    }
+  }
+  // Далёкие старые трещины замерзают, когда их слишком много.
+  prune(x,z){
+    if(this.sheet.edges.size<9000&&this.holes.length<700)return;
+    const g=this.sheet,seen=new Set(),keep=[];
+    for(const n of [...g.nodes]){
+      if(seen.has(n))continue;
+      const comp=[n],edges=new Set();seen.add(n);let d=Infinity,b=[1e9,1e9,-1e9,-1e9];
+      for(let i=0;i<comp.length;i++){
+        const v=comp[i];d=Math.min(d,Math.hypot(v.x-x,v.z-z));b=[Math.min(b[0],v.x),Math.min(b[1],v.z),Math.max(b[2],v.x),Math.max(b[3],v.z)];
+        for(const e of v.e){edges.add(e);const m=e.a===v?e.b:e.a;if(!seen.has(m)){seen.add(m);comp.push(m);}}
+      }
+      if(d>45)for(const e of edges)g.drop(e);else keep.push(b);
+    }
+    g.hair=g.hair.filter(h=>Math.hypot(h[0]-x,h[1]-z)<45);
+    this.holes=this.holes.filter(h=>Math.hypot((h.x0+h.x1)/2-x,(h.z0+h.z1)/2-z)<45||keep.some(b=>h.x1>=b[0]&&h.x0<=b[2]&&h.z1>=b[1]&&h.z0<=b[3]));
+    this.pieces=this.pieces.filter(p=>this.open(p.x,p.z));
+    this.iceRev++;
   }
   update(dt){
-    if(dt<=0||(!this.pieces.length&&!this.chips.length))return;
-    const n=Math.ceil(dt*60),t=dt/n;
-    for(let k=0;k<n;k++){for(const list of [this.pieces,this.chips])for(const [i,p] of list.entries()){
-      if(p.delay>0){p.delay-=t;continue;}
-      // Вода в проломе ещё плещется после удара, потом едва дышит.
-      p.age+=t;
-      const slosh=Math.exp(-p.age*.55)+.10,wave=Math.sin(p.age*5.2-p.phase);
-      const surface=p.level+.09*p.h+.022*slosh*wave;
-      const submerged=p.y<surface;
-      const wet=p.y<surface+p.h;
-      p.roll+=(-(p.tilt-(p.rest+.10*slosh*Math.cos(p.age*4.3+p.phase)))*(wet?32:5)-p.roll*(wet?4:.4))*t;
-      p.tilt+=p.roll*t;
-      p.vy+=t*(submerged?82*(surface-p.y)-5.6*p.vy:-9.81);
-      if(wet){
-        p.dx+=(p.vx-p.dx)*2*t;p.dz+=(p.vz-p.dz)*2*t;
-        p.spin*=1-2*t;
+    if(dt<=0)return;
+    for(const h of this.hits)h.age+=dt;
+    if(!this.pieces.length&&!this.chips.length)return;
+    dt=Math.min(dt,.25);
+    const n=Math.min(12,Math.ceil(dt*60)),t=dt/n;
+    for(let k=0;k<n;k++){
+      for(const p of this.pieces){
+        if(p.still>1.2)continue;
+        // Качка: вместе с льдиной ходит вода под ней, поэтому широкая качается медленно.
+        const rise=.083*p.h,heave=9.81/(.917*p.h+.55*Math.min(p.r,1.6)),w=Math.sqrt(heave),slosh=this.slosh(p.x,p.z);
+        const goal=p.level+rise+.016*slosh*Math.sin(this.clock*w*.8+p.phase);
+        p.vy+=t*(heave*(goal-p.y)-.75*w*p.vy);
+        p.y+=t*p.vy;
+        const lean=slosh*.03/Math.max(.25,p.r*p.r);
+        p.wx+=t*(1.5*heave*(p.rx+lean*Math.cos(this.clock*w*.7+p.phase)-p.tx)-.8*w*p.wx);
+        p.wz+=t*(1.5*heave*(p.rz+lean*Math.sin(this.clock*w*.63+p.phase)-p.tz)-.8*w*p.wz);
+        p.tx=clamp(p.tx+t*p.wx,-.75,.75);p.tz=clamp(p.tz+t*p.wz,-.75,.75);
+        // Течение тянет только трением о низ: чем толще льдина, тем дольше она разгоняется.
+        const ux=p.vx*.4-p.dx,uz=p.vz*.4-p.dz,pull=Math.min(1,t*(.035*Math.hypot(ux,uz)+.006+.05*p.h/p.r*Math.hypot(ux,uz))/(.917*p.h));
+        p.dx+=ux*pull;p.dz+=uz*pull;
+        p.spin*=1-t*.35;
+        p.x+=t*p.dx;p.z+=t*p.dz;p.yaw+=t*p.spin;
+        const calm=Math.hypot(p.dx,p.dz)<.004&&Math.abs(p.spin)<.004&&Math.abs(p.vy)<.004&&Math.hypot(p.wx,p.wz)<.006&&slosh<.12;
+        p.still=calm?p.still+t:0;
       }
-      p.y+=t*p.vy;p.x+=t*p.dx;p.z+=t*p.dz;p.yaw+=p.spin*t;p.life-=t;
-      if(!p.chip)for(let j=0;j<i;j++){
-        const q=list[j],x=q.x-p.x,z=q.z-p.z,d=Math.hypot(x,z);
-        if(q.delay>0||!d||d>=p.r+q.r||Math.abs(p.y-q.y)>(p.h+q.h)*.5)continue;
-        const f=q.mass/(p.mass+q.mass),k=(p.r+q.r-d)/d;
-        p.x-=x*k*f;p.z-=z*k*f;q.x+=x*k*(1-f);q.z+=z*k*(1-f);
-        const impulse=Math.max(0,(p.dx-q.dx)*x+(p.dz-q.dz)*z)*1.24/(d*d);
-        p.dx-=impulse*x*f;p.dz-=impulse*z*f;q.dx+=impulse*x*(1-f);q.dz+=impulse*z*(1-f);
+      this.contacts();
+      for(const p of this.chips){
+        p.life-=t;
+        if(p.rest)continue;
+        const wet=this.open(p.x,p.z),top=p.level+(wet?.004:.012);
+        if(p.y<=top&&p.vy<0){
+          if(wet){p.y=top;p.vy=0;p.dx*=1-Math.min(1,3*t);p.dz*=1-Math.min(1,3*t);p.spin*=1-Math.min(1,3*t);if(Math.hypot(p.dx,p.dz)<.01)p.rest=true;}
+          else if(p.vy<-1){p.vy*=-.25;p.dx*=.6;p.dz*=.6;p.y=top;}
+          else{p.y=top;p.vy=0;const f=Math.max(0,1-t*2.2);p.dx*=f;p.dz*=f;p.spin*=f;if(Math.hypot(p.dx,p.dz)<.02){p.rest=true;p.tx=p.tz=0;}}
+        }else p.vy-=9.81*t;
+        p.y+=t*p.vy;p.x+=t*p.dx;p.z+=t*p.dz;p.yaw+=t*p.spin;
       }
-      const x=p.x-p.s.x,z=p.z-p.s.z,d=Math.hypot(x,z),limit=rim(p.s,x,z)-p.r;
-      if(d>limit){
-        const impulse=1.4*Math.max(0,p.dx*x+p.dz*z)/(d*d);
-        p.dx-=x*impulse;p.dz-=z*impulse;p.x=p.s.x+x*limit/d;p.z=p.s.z+z*limit/d;
-      }
-    }}
-    this.pieces=this.pieces.filter(p=>p.life>0);
+    }
     this.chips=this.chips.filter(p=>p.life>0);
+  }
+  slosh(x,z){let s=.05;for(const h of this.hits)s=Math.max(s,h.k*Math.exp(-h.age*.6)*Math.max(0,1.6-Math.hypot(x-h.x,z-h.z)/(h.r+1)));return s;}
+  shove(p,nx,nz,depth,rx,rz,share){
+    // Раздвинуть перекрытие и погасить встречную скорость в точке касания.
+    const arm=rx*nz-rz*nx,inv=1+arm*arm/p.k2,step=Math.min(depth,.05)*share*.5/inv;
+    p.x+=nx*step;p.z+=nz*step;p.yaw+=arm*step/p.k2;
+    const v=(p.dx-p.spin*rz)*nx+(p.dz+p.spin*rx)*nz;
+    if(v<0){const j=-1.12*v/inv*share;p.dx+=nx*j;p.dz+=nz*j;p.spin+=arm*j/p.k2;}
+  }
+  contacts(){
+    const L=this.pieces,g=this.sheet;
+    for(const p of L){
+      if(p.still>1.2)continue;
+      const c=Math.cos(p.yaw),s=Math.sin(p.yaw);p.world=p.shape.map(([x,z])=>[x*c-z*s,x*s+z*c]);
+      if(p.y>p.level+p.h||p.y<p.level-p.h)continue;
+      for(const [rx,rz] of p.world){
+        const x=p.x+rx,z=p.z+rz,q=g.closest(x,z,.22,e=>e.l===e.r);
+        if(!q)continue;
+        const {e}=q,len=Math.hypot(e.b.x-e.a.x,e.b.z-e.a.z)||1,side=e.l?1:-1;
+        const nx=-(e.b.z-e.a.z)/len*side,nz=(e.b.x-e.a.x)/len*side,d=(x-q.x)*nx+(z-q.z)*nz;
+        if(d<-.008)this.shove(p,nx,nz,-d-.008,rx,rz,1);
+      }
+    }
+    for(let i=0;i<L.length;i++)for(let j=0;j<i;j++){
+      const p=L[i],q=L[j];
+      if(p.still>1.2&&q.still>1.2||Math.hypot(p.x-q.x,p.z-q.z)>p.r+q.r||Math.abs(p.y-q.y)>(p.h+q.h)*.6)continue;
+      for(const [a,b] of [[p,q],[q,p]]){
+        if(!a.world)continue;
+        for(const [rx,rz] of a.world){
+          const x=a.x+rx,z=a.z+rz;
+          if(Math.hypot(x-b.x,z-b.z)>b.r)continue;
+          const [u,v]=this.local(b,x,z);
+          if(!inside(b.shape,u,v))continue;
+          let best=.25,nx=0,nz=0;
+          for(let k=0;k<b.shape.length;k++){
+            const [A,B]=b.shape[k],[C,D]=b.shape[(k+1)%b.shape.length],ex=C-A,ez=D-B,m=ex*ex+ez*ez||1,w=clamp(((u-A)*ex+(v-B)*ez)/m,0,1),d=Math.hypot(u-A-w*ex,v-B-w*ez);
+            if(d<best){best=d;const l=Math.sqrt(m);nx=ez/l;nz=-ex/l;}
+          }
+          if(best>=.25||best<.012)continue;
+          const c=Math.cos(b.yaw),s=Math.sin(b.yaw),X=nx*c-nz*s,Z=nx*s+nz*c,share=b.mass/(a.mass+b.mass);
+          this.shove(a,X,Z,best-.012,rx,rz,share);
+          this.shove(b,-X,-Z,best-.012,x-b.x,z-b.z,1-share);
+          if(best>.02){if(b.still>1.2&&Math.hypot(a.dx,a.dz)>.02)b.still=0;if(a.still>1.2&&Math.hypot(b.dx,b.dz)>.02)a.still=0;}
+        }
+      }
+    }
   }
 }

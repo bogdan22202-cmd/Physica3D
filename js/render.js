@@ -78,7 +78,7 @@ export class View {
     this.grass = []; const gr = (n, b, S_, inner, grow, wide) => { if (!n) return; const m = mat(X.GRASS_V, X.GRASS_F, DS); m.uniforms = { ...this.u, uS: v(S_), uGr: v(new T.Vector4(inner, grow, wide, 0)) }; const g = this.add(this.scene, new T.Mesh(G.grass(n, b), m), 3); g.S = S_; this.cells(g); this.grass.push(g); };
     if (tier > 1) { gr(q.grass[0], q.grass[1], 26, 0.01, 1, 1); gr(q.grass[2], q.grass[3], 84, 10, 1.25, 2.3); } else { gr(q.grass[0], q.grass[1], 20, 0.01, 1, 1.05); gr(q.grass[2], q.grass[3], 52, 8, 1.2, 2.4); }
     const bl = { transparent: true, depthWrite: false, blending: T.CustomBlending, blendSrc: T.OneFactor, blendDst: T.OneMinusSrcAlphaFactor, blendEquation: T.AddEquation, ...DS };
-    this.winter=new WinterView(this,mat);
+    this.r=renderer;this.winter=new WinterView(this,mat);
     this.rain = this.add(this.wet, new T.Mesh(G.points(tier ? 3200 : 1200, [-1, 0, 0, 1, 0, 0, 1, 1, 0, -1, 0, 0, 1, 1, 0, -1, 1, 0]), mat(X.RAIN_V, X.RAIN_F, bl)), 5);
     this.add(this.scene, new T.Mesh(G.points(16, [0, 0, 0.32, -0.62, 0, 0.12, 0, 0, -0.14, 0, 0, 0.32, 0, 0, -0.14, 0.62, 0, 0.12, -0.62, 0, 0.12, -1.35, 0, -0.16, -0.5, 0, -0.10, 0.62, 0, 0.12, 0.5, 0, -0.10, 1.35, 0, -0.16, 0, 0.05, 0.5, 0.09, 0, -0.1, -0.09, 0, -0.1, 0, 0, -0.1, 0.12, 0, -0.45, -0.12, 0, -0.45]), mat(X.GULL_V, X.GULL_F, DS)), 4);
     const lg = G.log(); lg.instanceCount = LOGS * LOGS; this.logs = this.add(this.scene, new T.Mesh(lg, mat(X.LOG_V, X.TREE_F, { ...DS, alphaToCoverage: q.msaa > 0 })), 1); this.spray = this.add(this.wet, new T.Mesh(G.points(tier > 1 ? 900 : 420, [-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, -1, 0, 1, 1, 0, -1, 1, 0]), mat(X.SPRAY_V, X.SPRAY_F, bl)), 4);
@@ -230,7 +230,7 @@ export class View {
   // Программы видеокарты собираются заранее и параллельно, пока процессор строит остров
   compile() { const mats = [...Object.values(this.post.m), this.sky.m, this.mLit, ...Object.values(this.ocean.m)]; for (const s of [this.scene, this.wet, this.shade]) this.r.compile(s, this.cam); this.P.compile(mats); }
   dispose() {
-    for (const s of [this.scene, this.wet, this.shade]) s.traverse((o) => { o.geometry?.dispose(); o.material?.dispose(); }); const u = this.u; for (const t of [u.tFracture, u.tTrail, u.tNoise, u.tWaves, u.tTrees, u.t3]) t.value?.dispose(); for (const t of [this.sh, this.shFar]) { t.depthTexture.dispose(); t.dispose(); }
+    for (const s of [this.scene, this.wet, this.shade]) s.traverse((o) => { o.geometry?.dispose(); o.material?.dispose(); }); const u = this.u; for (const t of [this.winter.near, this.winter.far, u.tTrail, u.tNoise, u.tWaves, u.tTrees, u.t3]) t.value?.dispose(); for (const t of [this.sh, this.shFar]) { t.depthTexture.dispose(); t.dispose(); }
     this.timberMaterial?.dispose();this.post.free(); for (const m of [...Object.values(this.post.m), this.sky.m, this.mLit]) m.dispose(); for (const t of [this.lit, this.mats, ...this.sky.rt]) t.dispose(); this.ocean.dispose();
   }
   degrade() { // слабое устройство: убираем самое дорогое на ходу

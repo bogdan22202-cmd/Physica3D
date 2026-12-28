@@ -351,7 +351,12 @@ export class Sim {
     if(dt<=0)return;
     this.strainT=(this.strainT||0)+dt;this.strain(0);
     const count=Math.ceil(dt/.035);let moved=false;
-    for(const b of this.timber){const sample=this.timberSamples.get(b.id);if(!sample)continue;const was=b.state;for(let j=0;j<count;j++)moved=stepTimber(b,dt/count,sample,walls)||moved;if(was==='fall'&&b.state==='fallen')this.onThud?.(b);}
+    for(const b of this.timber){
+      const raw=this.timberSamples.get(b.id);if(!raw)continue;
+      const cold=this.winter?.active&&!this.tsu&&!(this.flood>0),sample=cold?this.winter.ground(b,raw):raw,was=b.state;
+      for(let j=0;j<count;j++){const v=b.vy;moved=stepTimber(b,dt/count,sample,walls)||moved;if(cold&&b.state==='log'&&v<-.9&&b.vy>v*.5)this.winter.landed(b,raw,-v);}
+      if(was==='fall'&&b.state==='fallen'){this.onThud?.(b);if(cold)this.winter.landed(b,raw,Math.min(9,2.2*Math.sqrt(b.length)));}
+    }
     if(moved)this.edited=true;
   }
   syncFelled(){

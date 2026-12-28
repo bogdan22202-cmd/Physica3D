@@ -33,7 +33,7 @@ $('season').onchange=e=>{
     const url=new URL(location.href);url.searchParams.delete('season');
     history.replaceState(history.state,'',url);
   }
-  if(sim){sim.winter.active=winterMode;sim.winter.reset();sim.winter.pieces=[];sim.winter.chips=[];sim.winter.pulses=[];sim.winter.pending=[];}
+  if(sim){sim.winter.active=winterMode;sim.winter.reset();sim.winter.queue=[];sim.winter.due=[];}
   seasonUI();
 };
 const nextFrame = () => new Promise((r) => requestAnimationFrame(r));
@@ -140,17 +140,13 @@ function tick(dt, elapsed=dt) {
   if (S.down && S.tool >= 1 && S.tool <= 3) { sim.brush(S.tool, S.size, dt * power(), S.fresh, S.tool === 2 ? MATS[S.mat] : null); S.fresh = false; if (S.tap && (S.tapT -= dt) <= 0) use(false); }
   const physicsDt = sim.advance(elapsed * S.speed);
   if(sim.tsu||sim.flood>0){
-    sim.winter.pulses.length=sim.winter.pending.length=0;
+    sim.winter.queue.length=0;
   }else if(sim.winter.active){
     sim.winter.stress(physicsDt,(event,site)=>{
-      sim.edited=true;
-      const d=Math.hypot(view.cam.position.x-site.x,view.cam.position.z-site.z);
-      const gain=1/(1+d*.06);
-      sound.hit(event,gain);
-      if(event==='shatter'){iceBurst(site.x,sim.winter.pieces.at(-1)?.level??0,site.z);sound.hit('splash',gain,.12);if(S.walk&&d<6)kick(.025*gain);}
+      iceEvent(event,site);
     });
   }
-  sim.winter.update(physicsDt);
+  sim.winter.update(physicsDt);sim.winter.prune(view.cam.position.x,view.cam.position.z);
   sim.updateTimber(elapsed, physicsDt, S.walk ? shoulder() : null, getWalls()); held(dt);
   view.foot = S.walk;
   if (S.walk) sim.readProbe(me.x, me.z, me.x, me.z, me.x, me.z,handActive() ? S.handTree : null); else sim.readProbe(me.x, me.z, view.cam.position.x, view.cam.position.z, orb.x, orb.z);
@@ -192,22 +188,24 @@ function moveWalk(dt) {
   const running=keys.has('ShiftLeft');
   let f = (keys.has('KeyW') || keys.has('ArrowUp')) - (keys.has('KeyS') || keys.has('ArrowDown')) - me.my, r = (keys.has('KeyD') || keys.has('ArrowRight')) - (keys.has('KeyA') || keys.has('ArrowLeft')) + me.mx;
   const l = Math.hypot(f, r); if (l > 1) { f /= l; r /= l; }
-  let site=h?w.site(me.x,me.z):null;
-  if(h&&!(site?.damage>=1)&&me.y<=level+.05&&me.y>=level-.32&&me.vy<=0){
+  // Провалился ли лёд здесь, и держит ли человека льдина: лёд легче воды всего на 83 кг в кубометре.
+  const hollow=h>0&&w.sunk(me.x,me.z),raft=hollow?w.floeAt(me.x,me.z):null,weight=80+(sim.carried?60:0),afloat=!!raft&&w.carries(raft)>weight;
+  if(h&&!hollow&&me.y<=level+.05&&me.y>=level-.32&&me.vy<=0){
     const event=w.load(me.x,me.z,level,h,vx,vz,dt,running&&l>.02,!!sim.carried,impact);
     if(event){
-      sim.edited=true;site=w.site(me.x,me.z);
-      if(event!=='strain')sound.hit(event);
+      sim.edited=true;
+      if(event!=='strain')sound.hit('iceCrack');
       if(event==='iceCrack')sound.hit('iceGroan',.8);
-      if(event==='shatter'){iceBurst(me.x,level,me.z);sound.hit('splash',1,.16);kick(.045);}
+      if(event==='shatter')kick(.045);
     }
   }
-  const frozen=h>0&&!(site?.damage>=1),depth=frozen||wood?0:water,swim=clamp((depth-.5)/.9,0,1);
+  if(raft&&!afloat&&!raft.sunk){raft.sunk=true;w.kick(raft,{x:me.x,z:me.z,power:1.4});} // маленькая льдина уходит из-под ног
+  const frozen=h>0&&(!hollow||afloat),depth=frozen||wood?0:water,swim=clamp((depth-.5)/.9,0,1);
   const onIce=frozen&&me.y<=level+.05&&me.y>=level-.32&&me.vy<=0;
-  const sag=w.bend(dt,me.x,me.z,onIce?h:0,
-    (sim.carried?1.65:1)*(running&&l>.02?1.45:1)*(1+(site?.damage||0)),impact);
+  const sag=afloat?.083*-raft.h+weight/(1000*raft.area):w.bend(dt,me.x,me.z,onIce&&!hollow?h:0,
+    (sim.carried?1.65:1)*(running&&l>.02?1.45:1)*(w.cracked(me.x,me.z)?1.6:1),impact);
   const packed=drift>.03&&w.packed(me.x,me.z);
-  const info=$('winterInfo'),label=h?(frozen?'Лёд '+Math.round(100*h)+' см'+(site?' · трещины':''):'Полынья'):
+  const info=$('winterInfo'),label=h?(frozen?afloat?'Льдина '+Math.round(raft.mass)+' кг':'Лёд '+Math.round(100*h)+' см'+(w.cracked(me.x,me.z)?' · трещины':''):raft?'Льдина не держит':'Полынья'):
     drift>.03?'Снег '+Math.round(drift*100)+' см':'';
   info.hidden=!label;if(info.textContent!==label)info.textContent=label;
   const sp = (running ? 11 : 5.5) * (drift>.03 ? .78-drift*(packed ? .25 : .56) : 1) * (1 - swim * 0.55) * (sim.carried ? .7 : 1), s = Math.sin(me.yaw), c = Math.cos(me.yaw), push = clamp(depth / 0.9, 0, 1) * 0.85;
@@ -215,6 +213,7 @@ function moveWalk(dt) {
   const grip=frozen?1-Math.exp(-dt*3.6):1;
   w.dx+=((c*r-s*f)*sp+vx*push-w.dx)*grip;
   w.dz+=((-s*r-c*f)*sp+vz*push-w.dz)*grip;
+  if(afloat){me.x+=raft.dx*dt;me.z+=raft.dz*dt;}
   me.x=clamp(me.x+w.dx*dt,-LIM,LIM);me.z=clamp(me.z+w.dz*dt,-LIM,LIM);
   if (depth < 1 && a[22] < 0.4) blockTrees(ground); if (depth < 1.5) blockRocks(); if (!sim.carried || sim.timber.length > 1) blockLogs(); blockWalls(from);collideParts(sim.parts,from,me); // поваленное дерево не мешает
   if (!sim.ready) return;
@@ -308,7 +307,9 @@ function aimHand() { // что будет, если ударить сейчас:
   S.handPreviewKey = wallKey; if (!wallKey) S.handPreview = null; const gk_ = guide ? partID(guide) + guide.bad : null; if (gk_ !== S.partGuideKey) S.partGuide = guide; S.partGuideKey = gk_; if (!guide) S.partGuide = null;
   if(winterMode&&S.hand==='axe'&&!T_&&hit&&gd<GRAB&&!sim.tsu&&!(sim.flood>0)){
     const h=ice(p.x,p.z,p.y,v[40],Math.hypot(v[41],v[42]));
-    if(h&&!(sim.winter.site(p.x,p.z)?.damage>=1)){
+    const w=sim.winter,floe=h&&w.open(p.x,p.z)?w.floeAt(p.x,p.z):null;
+    if(floe){T_={kind:'ice',p,h:floe.h,floe,vx:0,vz:0};say='Расколоть льдину · '+Math.round(floe.mass)+' кг';}
+    else if(h&&!w.open(p.x,p.z)){
       T_={kind:'ice',p,h,vx:v[41],vz:v[42]};
       say='Расколоть лёд · '+Math.round(h*100)+' см';
     }
@@ -317,17 +318,26 @@ function aimHand() { // что будет, если ударить сейчас:
 }
 function press(on) { S.handDown = on; if (!on) { S.handSnapshot = false; return; } sound.start(); if (!S.swing) S.swing = { t: 0, done: false }; else if (S.swing.t > 0.4) S.queue = true; } // одно нажатие, один удар
 const once = () => { if (!S.handSnapshot) { sim.snapshot(); showUndo(); S.handSnapshot = true; } };
+// Что слышно и видно, когда лёд треснул или кусок откололся.
+const iceEvent = (event, p) => {
+  sim.edited = true; const d = Math.hypot(view.cam.position.x - p.x, view.cam.position.z - p.z), gain = 1 / (1 + d * .06);
+  if (event === 'crack') { if (p.body) { sound.hit('iceCrack', gain * Math.min(1, .4 + p.power * .4)); if (p.power > .8) sound.hit('iceGroan', gain * .7, .05); } return; }
+  sound.hit('shatter', gain); sound.hit('splash', gain, .10); iceBurst(p.x, p.y || 0, p.z); if (S.walk && d < 6) kick(.025 * gain);
+};
 const iceBurst = (x, y, z) => { view.held.burst(x, y + .05, z, [.80, .92, 1], 26, 3.4, .030, y); view.held.burst(x, y + .05, z, [.30, .50, .58], 22, 4.2, .018, y); }; // осколки и брызги из пролома
 const kick = (k) => { S.kick = Math.min(0.05, (S.kick || 0) + k); };
 function strike() { // удар дошёл до цели
   const T_ = S.target, h = view.held; if (!T_) { sound.hit('miss'); if (S.hand === 'wall') { navigator.vibrate?.([12, 40, 12]); } return; } const at = T_.d ? { x: O.x + D.x * T_.d, y: O.y + D.y * T_.d, z: O.z + D.z * T_.d } : null, f = { x: -Math.sin(me.yaw), z: -Math.cos(me.yaw) };
   if(T_.kind==='ice'){
     const {p,h:thickness,vx,vz}=T_;
-    const event=sim.winter.load(p.x,p.z,p.y,thickness,vx,vz,0,false,false,0,true);
+    // Лезвие смотрит вдоль взгляда: поворачиваясь, можно вырубить кусок любой формы.
+    const edge=Math.atan2(-Math.cos(me.yaw),-Math.sin(me.yaw)),floe=T_.floe;
+    const event=floe?sim.winter.pieces.includes(floe)?sim.winter.chop(floe,p.x,p.z,edge,.24,.064/floe.h):'':
+      sim.winter.load(p.x,p.z,p.y,thickness,vx,vz,0,false,false,0,true,edge);
     if(event){
       sim.edited=true;kick(.018);
-      sound.hit(event==='strain'?'iceCrack':event);
-      if(event==='shatter'){iceBurst(p.x,p.y,p.z);sound.hit('splash',1,.16);}
+      sound.hit('iceCrack');
+      if(floe&&event==='shatter')sound.hit('splash',.5,.1);
       h.burst(p.x,p.y+.1,p.z,[.54,.83,1],14,2.6,.035,p.y);
     }
     return;
@@ -558,7 +568,7 @@ $('dayMinutes').value=dayMinutes; $('dayMinutes').addEventListener('change',e=>{
 const clockUI = () => { $('clock').textContent = clock ? 'Остановить время суток' : 'Пустить время суток'; }; clockUI(); $('clock').addEventListener('click', () => { clock = !clock; store.set('clock', clock ? 1 : 0); clockUI(); });
 $('sky').addEventListener('change', (e) => { view.weather.set(e.target.value); store.set('weather', e.target.value); });
 function hourUI() { if (document.activeElement !== $('hour')) $('hour').value = hour; const m = Math.floor(hour * 60 + 0.01); $('hourV').textContent = `${m / 60 | 0}:${String(m % 60).padStart(2, '0')}`; }
-$('qual').value = N; $('qual').addEventListener('change', async (e) => { const n = +e.target.value; store.set('n3', n); if (!S.ready) return location.reload(); const d = sim.changed || sim.winter.tracks.length || sim.winter.sites.length || sim.springs.some((s) => s.own) ? await sim.save() : null, walk = { x: me.x, y: 0, z: me.z }; N = n; await newIsland(S.seed, d && { ...resample(d, n), changed: true, gen: S.gen }).catch((x) => { console.error(x); fail('Не получилось сменить точность: ' + x.message); }); Object.assign(me, walk); me.look = undefined; });
+$('qual').value = N; $('qual').addEventListener('change', async (e) => { const n = +e.target.value; store.set('n3', n); if (!S.ready) return location.reload(); const d = sim.changed || sim.winter.tracks.length || sim.winter.sheet.edges.size || sim.springs.some((s) => s.own) ? await sim.save() : null, walk = { x: me.x, y: 0, z: me.z }; N = n; await newIsland(S.seed, d && { ...resample(d, n), changed: true, gen: S.gen }).catch((x) => { console.error(x); fail('Не получилось сменить точность: ' + x.message); }); Object.assign(me, walk); me.look = undefined; });
 document.querySelectorAll('#handBuild button').forEach((b) => b.addEventListener('click', () => { S.buildKind = b.dataset.part; stopHand(); handUI(); b.blur(); }));
 $('take').addEventListener('pointerdown', (e) => { e.preventDefault(); take(); });
 document.querySelectorAll('#handTools button').forEach(b=>b.addEventListener('click',()=>{selectHand(b.dataset.hand);b.blur();}));

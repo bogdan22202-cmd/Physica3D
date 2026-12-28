@@ -1,30 +1,37 @@
-import {pattern,paintFracture,TILE,COLS,ROWS,MAX_VERTICES} from './ice.js';
 import {MAX_CHIPS} from './winter.js';
 import {COMMON} from './shaders.js';
-import {ICE_GLSL} from './ice-look.js';
+import {ICE_GLSL,CUT_GLSL,CUTS} from './ice-look.js';
 import {WORLD} from './island.js';
 import * as T from '../lib/three.min.js';
 
+export const MAX_VERTICES=60000;
 export const SHARD_V=`precision highp float;
-in vec3 position; in float light; in vec2 rest;
+in vec3 position; in float light; in vec3 rest;uniform vec3 uCam;
 uniform mat4 projectionMatrix,viewMatrix;
-out float brightness;out vec3 world;out vec2 home;
-void main(){brightness=light;world=position;home=rest;gl_Position=projectionMatrix*viewMatrix*vec4(position,1.);}`;
+out float brightness;out vec3 world;out vec2 home;out float under;
+void main(){brightness=light;world=position;home=rest.xy;under=rest.z;gl_Position=projectionMatrix*viewMatrix*vec4(position,1.);
+  // Притопленный край виден сквозь тонкий слой воды: глубину считаем чуть ближе к камере.
+  vec4 q=projectionMatrix*viewMatrix*vec4(position+normalize(uCam-position)*min(.16,.3*distance(uCam,position)),1.);gl_Position.z=q.z/q.w*gl_Position.w;}`;
 // Верх льдины берёт узор с того места поля, откуда она откололась.
-export const SHARD_F=`${COMMON}${ICE_GLSL}
-in float brightness;in vec3 world;in vec2 home;
+export const SHARD_F=`${COMMON}${ICE_GLSL}${CUT_GLSL}
+in float brightness;in vec3 world;in vec2 home;in float under;
 uniform sampler2D tLight; uniform int uTier;
 out vec4 o;
 void main(){
   vec3 V=normalize(uCam-world),n=normalize(cross(dFdx(world),dFdy(world)));
   if(dot(n,V)<0.)n=-n;
+  if(under>.004&&hollow(world.xz+V.xz*under/max(V.y,.08))<.5)discard; // эту часть закрывает целый лёд
   float li=texture(tLight,world.xz/${WORLD.toFixed(1)}+.5).x;
   vec2 pw=fwidth(home);
   vec3 c;
   // On top faces the attribute carries 1 + the slab thickness in metres.
   if(brightness>1.){
     float h=brightness-1.;
-    Ice skin=iceSkin(home,iceShift(V,h),h,max(pw.x,pw.y),.45,uTier>1?3:uTier>0?2:1);
+    float px=max(pw.x,pw.y);vec2 shift=iceShift(V,h);
+    Ice skin=iceSkin(home,shift,h,px,.45,uTier>1?3:uTier>0?2:1);
+    vec3 crack=iceCracks(home,shift,px,uTier>0?3:1,false);
+    skin.al=mix(skin.al,vec3(.25,.52,.60),crack.y*.55);
+    skin.al=mix(skin.al,vec3(.80,.94,1.),crack.x*.85);
     // Расколотый лёд полон мелких трещин и потому светлее целого.
     skin.al=mix(skin.al,vec3(.42,.62,.69),.05+.13*texture(tNoise,home*.6).r);
     skin.slope+=n.xz/max(n.y,.25);
@@ -38,8 +45,30 @@ void main(){
     c=al*(uAmbT+uSunC*li*(max(0.,dot(n,uSun))*.75+.25*max(uSun.y,0.)));
     c+=uSunC*li*pow(max(dot(n,normalize(V+uSun)),0.),120.)*.8;
   }
+  if(under>0.){
+    float way=under/max(V.y,.2);vec3 R=reflect(-V,vec3(0.,1.,0.));
+    c=mix(vec3(.002,.020,.030)*(uAmbT+uSunC*li*.5),c*vec3(.62,.86,.90),exp(-way*5.));
+    c=mix(c,sky(R),(.02+.98*pow(1.-clamp(V.y,0.,1.),5.))*smoothstep(0.,.035,under));
+  }
   o=vec4(fog(c,world),1.);
 }`;
+
+// Трещины и полыньи вокруг игрока: у каждого отрезка две полосы, глубина растёт с расстоянием от линии,
+// поэтому в каждой точке карты остаётся ближайшая трещина. Шейдер льда восстанавливает по ней ровную линию.
+const LINE_V=`precision highp float;
+in vec3 position;in vec4 seg;in vec3 info;uniform vec3 uView;
+out float side;out float when;flat out vec2 dir;flat out float code;
+void main(){
+  vec2 e=seg.zw-seg.xy;float l=max(length(e),1e-4);e/=l;vec2 n=vec2(-e.y,e.x)*info.z;
+  dir=n;code=info.y;side=position.y;when=info.x;
+  vec2 p=seg.xy+e*(position.x*l+(position.x*2.-1.)*.012)+n*position.y*${CUTS.reach.toFixed(3)};
+  gl_Position=vec4((p-uView.xy)/uView.z*2.,abs(position.y)*.9,1.);
+}`;
+const LINE_F=`precision highp float;
+in float side;in float when;flat in vec2 dir;flat in float code;uniform float uNow;out vec4 o;
+void main(){if(when>uNow)discard;o=vec4(atan(dir.y,dir.x)*.15915494+.5,side*.5+.5,code,0.);}`;
+const HOLE_V=`precision highp float;in vec3 position;uniform vec3 uView;void main(){gl_Position=vec4((position.xy-uView.xy)/uView.z*2.,0.,1.);}`;
+const HOLE_F='precision highp float;out vec4 o;void main(){o=vec4(1.);}';
 
 // A moving texture keeps centimetre detail independent of the island grid.
 export class WinterView{
@@ -51,16 +80,24 @@ export class WinterView{
     trail.minFilter=trail.magFilter=T.LinearFilter;trail.needsUpdate=true;
     u.tTrail={value:trail};u.uTrailCenter={value:new T.Vector2()};
     u.uWinter={value:0};u.uFreeze={value:0};
-    this.slots=[];
-    u.uFlex={value:new T.Vector4()};
-    const fracture=new T.DataTexture(new Uint8Array(TILE*TILE*COLS*ROWS*4),TILE*COLS,TILE*ROWS,T.RGBAFormat,T.UnsignedByteType);
-    fracture.minFilter=fracture.magFilter=T.LinearFilter;fracture.needsUpdate=true;
-    u.tFracture={value:fracture};u.uPattern={value:new Float32Array(128)};
-    u.uBreaks={value:new Float32Array(128)};u.uBreakCount={value:0};
-    u.uAge={value:new Float32Array(32).fill(99)};this.age=new WeakMap();u.uTier??={value:view.tier??2};
+    u.uFlex={value:new T.Vector4()};u.uTier??={value:view.tier??2};
+    // Ближняя карта хранит линии, дальняя только полыньи.
+    const map=n=>new T.WebGLRenderTarget(n,n,{minFilter:T.LinearFilter,magFilter:T.LinearFilter,depthBuffer:true});
+    this.r=view.r;this.near=map(CUTS.size);this.far=map(512);this.center={x:1e9,z:1e9};this.seenIce=-1;
+    u.tCuts={value:this.near.texture};u.tCutsFar={value:this.far.texture};u.uCuts={value:new T.Vector3(1e9,1e9,1)};
+    u.uHits={value:Array.from({length:4},()=>new T.Vector4(0,0,99,0))};
+    this.own={uView:{value:new T.Vector3()},uNow:{value:0}};
+    const raw=(v,f,o)=>new T.RawShaderMaterial({glslVersion:T.GLSL3,vertexShader:v,fragmentShader:f,uniforms:this.own,side:T.DoubleSide,...o});
+    const lg=new T.InstancedBufferGeometry();
+    lg.setAttribute('position',new T.BufferAttribute(new Float32Array([0,0,0,1,0,0,1,1,0,0,0,0,1,1,0,0,1,0,0,0,0,1,0,0,1,-1,0,0,0,0,1,-1,0,0,-1,0]),3));
+    this.lines=new T.Mesh(lg,raw(LINE_V,LINE_F,{blending:T.NoBlending}));this.lines.frustumCulled=false;
+    // Полыньи меняют только альфу (200 и 201 это «ноль» и «один» в three.js).
+    this.water=new T.Mesh(new T.BufferGeometry(),raw(HOLE_V,HOLE_F,{depthTest:false,depthWrite:false,transparent:true,blending:T.CustomBlending,blendEquation:T.AddEquation,blendSrc:200,blendDst:201,blendSrcAlpha:201,blendDstAlpha:200}));
+    this.water.frustumCulled=false;this.water.renderOrder=2;
+    this.drawing=new T.Scene();this.drawing.add(this.lines);this.drawing.add(this.water);this.flat=new T.Camera();
     const g=new T.BufferGeometry();
-    const attr=n=>new T.BufferAttribute(new Float32Array((MAX_VERTICES+MAX_CHIPS*78)*n),n).setUsage(T.DynamicDrawUsage);
-    g.setAttribute('position',attr(3));g.setAttribute('light',attr(1));g.setAttribute('rest',attr(2));
+    const attr=n=>new T.BufferAttribute(new Float32Array(MAX_VERTICES*n),n).setUsage(T.DynamicDrawUsage);
+    g.setAttribute('position',attr(3));g.setAttribute('light',attr(1));g.setAttribute('rest',attr(3));
     this.mesh=view.add(view.wet,new T.Mesh(g,mat(SHARD_V,SHARD_F,{side:T.DoubleSide})),3);
     this.mesh.visible=false;
   }
@@ -78,9 +115,8 @@ export class WinterView{
   }
   update(w,u,cam,freeze,dt=1/60){
     u.uWinter.value=Number(!!w?.active);u.uFreeze.value=freeze?u.uWinter.value:0;
-    this.mesh.visible=!!(u.uFreeze.value&&w.pieces.length);
+    this.mesh.visible=!!(u.uFreeze.value&&(w.pieces.length||w.chips.length));
     if(!w?.active)return;
-    if(this.state!==w)for(const site of w.sites){this.progress.set(site,site.damage);this.age.set(site,99);}
     const f=w.flex;
     u.uFlex.value.set(f.x,f.z,f.depth,f.v);
     const center=u.uTrailCenter.value;
@@ -90,39 +126,57 @@ export class WinterView{
       this.data.fill(0);for(const t of w.tracks)this.imprint(t,center);
       u.tTrail.value.needsUpdate=true;
     }
-    u.uBreakCount.value=w.sites.length;
-    w.sites.forEach((s,i)=>{
-      const {c,b}=pattern(s);
-      let slot=this.slots.indexOf(s);
-      if(slot<0){
-        slot=this.slots.findIndex(old=>!w.sites.includes(old));
-        if(slot<0)slot=this.slots.length;
-        this.slots[slot]=s;
-        paintFracture(u.tFracture.value.image.data,slot,s);
-        u.tFracture.value.needsUpdate=true;
-      }
-      u.uPattern.value.set([c,b,(slot%COLS+.5)/COLS,(Math.floor(slot/COLS)+.5)/ROWS],4*i);
-      // A crack can propagate over several frames. A hole must open at once.
-      const amount=s.damage>=1?1:Math.min(s.damage,(this.progress.get(s)||0)+dt*2.7);
-      this.progress.set(s,amount);
-      u.uBreaks.value.set([s.x,s.z,s.r,amount],4*i);
-      const age=s.damage>=1?(this.age.get(s)??0)+dt:0;
-      this.age.set(s,age);u.uAge.value[i]=Math.min(99,age);
-    });
-    if(this.mesh.visible)this.draw(w.chips.length?w.pieces.concat(w.chips):w.pieces);
+    for(let i=0;i<4;i++){const h=w.hits[i];h?u.uHits.value[i].set(h.x,h.z,h.age,h.r):u.uHits.value[i].set(0,0,99,0);}
+    if(u.uFreeze.value)this.chart(w,u,cam);
+    if(this.mesh.visible)this.draw(w.pieces.concat(w.chips));
+  }
+  chart(w,u,cam){
+    const c=this.center,far=Math.hypot(cam.x-c.x,cam.z-c.z)>4;
+    if(this.ice!==w||this.seenIce!==w.iceRev){
+      this.ice=w;this.seenIce=w.iceRev;this.until=0;
+      const n=w.sheet.edges.size+w.pieces.reduce((k,p)=>k+p.g.edges.size+p.g.hair.length,0)+w.sheet.hair.length,seg=new Float32Array(n*4),info=new Float32Array(n*3);let i=0;
+      const put=(ax,az,bx,bz,t,code,flip)=>{seg.set([ax,az,bx,bz],4*i);info.set([t,code,flip],3*i++);this.until=Math.max(this.until,t);};
+      for(const e of w.sheet.edges){const rim=e.l!==e.r;put(e.a.x,e.a.z,e.b.x,e.b.z,e.t,rim?.9:.04+.44*e.d,rim&&e.r?-1:1);}
+      for(const h of w.sheet.hair)put(h[0],h[1],h[2],h[3],h[4],.02+.30*h[5],1);
+      // Недоросшие трещины льдин рисуются там, откуда льдина откололась: её верх читает карту по исходному месту.
+      for(const p of w.pieces){const C=Math.cos(p.yaw0),S=Math.sin(p.yaw0);
+        for(const e of p.g.edges)if(!e.l&&!e.r)put(p.x0+e.a.x*C-e.a.z*S,p.z0+e.a.x*S+e.a.z*C,p.x0+e.b.x*C-e.b.z*S,p.z0+e.b.x*S+e.b.z*C,e.t,.04+.44*e.d,1);
+        for(const h of p.g.hair)put(p.x0+h[0]*C-h[1]*S,p.z0+h[0]*S+h[1]*C,p.x0+h[2]*C-h[3]*S,p.z0+h[2]*S+h[3]*C,0,.02+.30*h[5],1);}
+      const old=this.lines.geometry,g=new T.InstancedBufferGeometry();g.setAttribute('position',old.getAttribute('position').clone?.()??old.getAttribute('position'));
+      g.setAttribute('seg',new T.InstancedBufferAttribute(seg.slice(0,Math.max(4,4*i)),4));g.setAttribute('info',new T.InstancedBufferAttribute(info.slice(0,Math.max(3,3*i)),3));
+      g.instanceCount=i;this.lines.visible=i>0;this.lines.geometry=g;old.dispose();
+      const pos=[];for(const h of w.holes)for(const f of h.faces)for(const k of f)pos.push(h.poly[k][0],h.poly[k][1],0);
+      const old2=this.water.geometry,g2=new T.BufferGeometry();g2.setAttribute('position',new T.BufferAttribute(new Float32Array(pos.length?pos:9),3));
+      this.water.visible=pos.length>0;this.water.geometry=g2;old2.dispose();this.dirty=true;
+    }
+    if(!far&&!this.dirty)return;
+    if(far){c.x=Math.round(cam.x);c.z=Math.round(cam.z);u.uCuts.value.set(c.x,c.z,CUTS.span);}
+    this.dirty=w.clock<this.until; // пока трещина бежит, карта обновляется каждый кадр
+    this.own.uNow.value=w.clock;const r=this.r,line=this.lines.visible;
+    if(!r)return;
+    for(const [t,size] of [[this.near,CUTS.span],[this.far,CUTS.far]]){
+      this.own.uView.value.set(c.x,c.z,size);this.lines.visible=line&&t===this.near;
+      r.setRenderTarget(t);r.setClearColor(0,0);r.clear(true,true,false);r.render(this.drawing,this.flat);
+    }
+    this.lines.visible=line;r.setRenderTarget(null);
   }
   draw(pieces){
     const g=this.mesh.geometry,{position,light,rest}=g.attributes;
-    let i=0;
-    const put=(p,l,q)=>{position.array.set(p,3*i);rest.array.set(q,2*i);light.array[i++]=l;};
+    let i=0,deep=0;
+    const put=(p,l,q)=>{position.array.set(p,3*i);rest.array[3*i]=q[0];rest.array[3*i+1]=q[1];rest.array[3*i+2]=deep-p[1];light.array[i++]=l;};
     for(const p of pieces){
-      const fade=Math.min(1,p.life/3),r=p.r*fade,c=Math.cos(p.yaw),s=Math.sin(p.yaw),a=Math.cos(p.tilt),b=Math.sin(p.tilt);
-      const vertex=(x,z,y)=>[p.x+r*x*c-(r*z*a-y*b)*s,p.y+r*z*b+y*a,p.z+r*x*s+(r*z*a-y*b)*c];
+      if(i+24*p.shape.length>MAX_VERTICES)break;
+      deep=p.level;
+      const fade=p.chip?Math.min(1,p.life/3):1,c=Math.cos(p.yaw),s=Math.sin(p.yaw),angle=Math.hypot(p.tx,p.tz),ux=angle?p.tx/angle:1,uz=angle?p.tz/angle:0,C=Math.cos(angle),S=Math.sin(angle);
+      const vertex=(x,z,y)=>{
+        const X=fade*(x*c-z*s),Z=fade*(x*s+z*c),a=X*ux+Z*uz,b=a*C+y*S-a;
+        return [p.x+X+b*ux,p.y+y*C-a*S,p.z+Z+b*uz];
+      };
       const face=(scale,y)=>p.shape.map(([x,z])=>vertex(x*scale,z*scale,y));
-      const height=p.h*fade,lip=Math.min(.014,height*.2);
-      const top=face(p.chip?.90:.975,.008+lip),edge=face(1,.008),bottom=face(p.chip?.9:.985,.008+lip-height);
+      const height=p.h*fade,lip=Math.min(.012,height*.2);
+      const top=face(p.chip?.90:1-.022/Math.max(p.r,.1),lip*.4),edge=face(p.chip?1:1-.006/Math.max(p.r,.1),-lip*.6),bottom=face(p.chip?.9:1-.03/Math.max(p.r,.1),-height);
       const c0=Math.cos(p.yaw0),s0=Math.sin(p.yaw0);
-      const home=p.shape.map(([x,z])=>[p.x0+p.r*(x*c0-z*s0),p.z0+p.r*(x*s0+z*c0)]);
+      const home=p.shape.map(([x,z])=>[p.x0+x*c0-z*s0,p.z0+x*s0+z*c0]);
       const n=top.length;
       for(const [j,k,m] of p.faces){
         for(const v of [j,k,m])put(top[v],p.chip?.9:1+p.h,home[v]);
