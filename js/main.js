@@ -394,7 +394,7 @@ function blockLogs() { for (const b of sim.timber) { if (b.state !== 'log' || Ma
 /* ---------- режимы: креатив и выживание ---------- */
 const firstSeed = () => mode === 'survival' ? (Math.random() * 1e9) | 0 : 9;
 const pickMode = () => new Promise((ok) => { $('msg').textContent = 'Во что играем?'; $('bar').hidden = true; $('pick').hidden = false; $('pick').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; $('pick').hidden = true; $('bar').hidden = false; ok(b.dataset.mode); }; });
-function modeUI() { document.body.classList.toggle('survival', mode === 'survival'); for (const b of document.querySelectorAll('#mode button')) { const k = b.dataset.mode === mode; b.classList.toggle('on', k); b.setAttribute('aria-pressed', k); } helpUI(); }
+function modeUI() { document.body.classList.toggle('survival', mode === 'survival'); for (const b of document.querySelectorAll('.mode button')) { const k = b.dataset.mode === mode; b.classList.toggle('on', k); b.setAttribute('aria-pressed', k); } helpUI(); }
 // Правила режима. В выживании погода, время и размыв идут сами, иначе это был бы тот же креатив
 function enterMode(seed) {
   const on = mode === 'survival'; let old = {}; if (on && !params.has('seed')) try { old = JSON.parse(store.get('life') || '{}') || {}; } catch { /* запись испорчена */ }
@@ -412,7 +412,7 @@ async function setMode(to) {
     await newIsland(saved ? saved.seed : +(params.get('seed') || firstSeed()), fresh ? undefined : saved);
   } catch (e) { console.error(e); fail('Не получилось сменить режим: ' + e.message + '. Обнови страницу'); } finally { S.switching = false; }
 }
-document.querySelectorAll('#mode button').forEach((b) => b.addEventListener('click', () => setMode(b.dataset.mode)));
+document.querySelectorAll('.mode button').forEach((b) => b.addEventListener('click', () => setMode(b.dataset.mode)));
 let lifeT = 0;
 function saveLife() { if (!life || params.has('seed')) return; life.hour = hour; if (S.walk && !life.dead) life.pos = { x: me.x, z: me.z, yaw: me.yaw }; store.set('life', JSON.stringify(life.save())); }
 const SALT = 2.6; // ниже этой высоты вода морская: сюда достаёт прибой
@@ -578,7 +578,7 @@ function hydroPoint(v){
   if(!S.hydroFirst){S.hydroFirst=b;hydroUI();return;}
   const a=S.hydroFirst,s=planHydro(kind,a,b,hydroHeight,hydroRate,hydroLength);
   const err=validHydro(sim.hydro,s,sim.N);if(err){tip(err);return;}
-  sim.snapshot();sim.hydro.push(s);cancelHydro();hydroChanged();tip(NAMES[S.tool]+' построен'+(S.tool===5?'а':'')+'; управление — в редакторе');
+  sim.snapshot();sim.hydro.push(s);cancelHydro();hydroChanged();tip(NAMES[S.tool]+' построен'+(S.tool===5?'а':'')+'; управление в меню «Креатив»');
 }
 $('hydroValue').addEventListener('input',e=>{const value=+e.target.value;if(S.tool===7)hydroRate=value;else hydroHeight=value;$('hydroV').textContent=value+(S.tool===7?' м³/с':' м');updateHydroPreview();});
 $('hydroLength').addEventListener('input',e=>{hydroLength=+e.target.value;$('hydroLengthV').textContent=hydroLength?hydroLength+' м':'По точкам';setHydroRange();hydroUI();updateHydroPreview();});
@@ -652,7 +652,7 @@ $('jump').addEventListener('pointerdown', (e) => { e.preventDefault(); me.jump =
 const full = () => document.fullscreenElement; $('full').hidden = !document.fullscreenEnabled; $('full').addEventListener('click', () => { (full() ? document.exitFullscreen() : document.documentElement.requestFullscreen({ navigationUI: 'hide' })).catch(() => {}); }); document.addEventListener('fullscreenchange', () => { $('full').textContent = full() ? 'Выйти из полного экрана' : 'Во весь экран'; });
 // ползунок отпускает клавиатуру, иначе стрелки крутят его, а не камеру
 document.querySelectorAll('input[type=range]').forEach((r) => r.addEventListener('change', () => r.blur()));
-const helpUI = () => { $('help').textContent = mode === 'survival' ? 'Ешь красные ягоды с кустов, пей из рек и озёр, грейся у костра. Доски: сруби дерево топором, раздели ствол и расколи бревно. Пока открыто меню, голод и холод ждут.' + (touch ? '' : ' WASD: идти, Shift: бежать, 1–4: руки, топор, лопата, стройка, E: взять, съесть, попить.') : touch ? 'Один палец крутит камеру, два двигают и приближают.\nИнструменты лежат в «Редакторе»: выбери один, и палец начнёт работать. Нажми на него ещё раз, чтобы убрать.' : 'Левая кнопка: инструмент. Правая: крутить камеру. Колесо: ближе и дальше. WASD: двигаться. Пешком: 1–4 руки, топор, лопата, стройка; левая кнопка бьёт, E берёт и кладёт бревно. Редактор: 1–8, [ и ]: размер. F: пешком, Z: отменить.'; };
+const helpUI = () => { $('help').textContent = mode === 'survival' ? 'Ешь красные ягоды с кустов, пей из рек и озёр, грейся у костра. Доски: сруби дерево топором, раздели ствол и расколи бревно. Пока открыто меню, голод и холод ждут.' + (touch ? '' : ' WASD: идти, Shift: бежать, 1–4: руки, топор, лопата, стройка, E: взять, съесть, попить.') : touch ? 'Один палец крутит камеру, два двигают и приближают.\nИнструменты и режим игры лежат в «Креативе» справа вверху: выбери один, и палец начнёт работать. Нажми на него ещё раз, чтобы убрать.' : 'Левая кнопка: инструмент. Правая: крутить камеру. Колесо: ближе и дальше. WASD: двигаться. Пешком: 1–4 руки, топор, лопата, стройка; левая кнопка бьёт, E берёт и кладёт бревно. Креатив: 1–8, [ и ]: размер. F: пешком, Z: отменить.'; };
 setTool(0);
 
 if (boot()) {
