@@ -35,20 +35,38 @@ vec2 seaUV(vec2 p, int k){ return (k==1?mat2(.921,.389,-.389,.921)*p:k==2?mat2(.
 vec2 unrot(vec2 v, int k){ return k==1?v*mat2(.921,.389,-.389,.921):k==2?v*mat2(.697,-.717,.717,.697):v; }`;
 // Плитки разной крупности: рядом мелкие, вдали крупные, переход между ними плавный и без щелей
 export const GRID_V = (water) => `${PREC}
-in vec3 position; in vec4 aN; uniform mat4 viewMatrix,projectionMatrix; uniform sampler2D tH,tHa; uniform sampler2DArray tDisp; uniform int N; uniform float uK,uMix,uFn; uniform vec3 uCam;
-out vec3 vP; out float vD; ${water ? `uniform sampler2D s1a,s1; out vec2 vBedFoam; out vec3 vAt; out vec2 vQ; out float vH,vT; ${LS}${TSU}` : 'uniform sampler2D s1a,s1,s2a,s2; out vec4 vSurface,vFlow;'}
+in vec3 position; in vec4 aN; uniform mat4 viewMatrix,projectionMatrix; uniform sampler2D tH,tHa,s2,s2a; uniform sampler2DArray tDisp; uniform int N; uniform float uK,uMix,uFn; uniform vec3 uCam;
+out vec3 vP; out float vD; ${water ? `uniform sampler2D s1a,s1; out vec2 vBedFoam; out vec3 vAt; out vec2 vQ; out float vH,vT; ${LS}${TSU}` : 'uniform sampler2D s1a,s1; out vec4 vSurface,vFlow;'}
 // Покрытие считаем до интерполяции. Глубина реки не должна расширять её на сухой берег.
-vec4 bl(sampler2D t, vec2 q){
+// При переливе тонкий слой покрывает ячейку со стороны притока.
+// Равномерное мелководье, сухой грунт и стоячие лужи сохраняют прежнюю кромку.
+float wetCell(sampler2D heights,sampler2D flow,ivec2 cell,vec2 offset,vec4 h){
+  float filled=smoothstep(.004,.019,h.z);
+  if(h.z<=.004 || h.z>=.055 || h.y<=.25) return filled;
+  vec2 v=texelFetch(flow,cell,0).xy;
+  float speed=length(v);
+  if(speed<.08) return filled;
+  ivec2 axis=abs(v.x)>abs(v.y)?ivec2(sign(v.x),0):ivec2(0,sign(v.y));
+  vec4 src=texelFetch(heights,clamp(cell-axis,ivec2(0),ivec2(N-1)),0);
+  float inflow=smoothstep(.08,.45,speed)*smoothstep(.055,.18,src.z)*smoothstep(.005,.08,src.x-h.y);
+  float along=dot(offset,v)/(abs(v.x)+abs(v.y));
+  float front=mix(-.66,.66,(h.z-.004)/.051);
+  return mix(filled,smoothstep(-.14,.14,front-clamp(along,-.5,.5)),inflow);
+}
+vec4 bl(sampler2D t, sampler2D flow, vec2 q){
   ivec2 i=ivec2(floor(q)),m=ivec2(N-1),o=ivec2(0); vec2 f=fract(q);
   vec4 a=texelFetch(t,clamp(i,o,m),0), b=texelFetch(t,clamp(i+ivec2(1,0),o,m),0);
   vec4 c=texelFetch(t,clamp(i+ivec2(0,1),o,m),0), d=texelFetch(t,clamp(i+1,o,m),0);
-  vec4 wet=smoothstep(vec4(.004),vec4(.019),vec4(a.z,b.z,c.z,d.z));
+  vec4 wet=vec4(wetCell(t,flow,clamp(i,o,m),f,a),
+                wetCell(t,flow,clamp(i+ivec2(1,0),o,m),f-vec2(1,0),b),
+                wetCell(t,flow,clamp(i+ivec2(0,1),o,m),f-vec2(0,1),c),
+                wetCell(t,flow,clamp(i+1,o,m),f-1.,d));
   vec4 h=mix(mix(a,b,f.x),mix(c,d,f.x),f.y);
   h.z=mix(mix(wet.x,wet.y,f.x),mix(wet.z,wet.w,f.x),f.y);
   return h;
 }
 void main(){ vec2 g=position.xz, w=aN.xy+g*aN.z; float d=distance(vec3(w.x,0.,w.y),uCam), m=clamp((d/(2.*aN.w*uK)-.85)/.15,0.,1.); g-=fract(g*.5)*2.*m; w=aN.xy+g*aN.z; vec2 q=(w/${W}+.5)*float(N)-.5;
-  vec4 h=mix(bl(tHa,q),bl(tH,q),uMix);
+  vec4 h=mix(bl(tHa,s2a,q),bl(tH,s2,q),uMix);
   // Одинаковая кромка для ближней воды, влажной земли и дальних рек.
   float bankMask=smoothstep(.25,1.5,h.y);
   float shore=mix(1.,smoothstep(.49,.68,h.z),bankMask);
