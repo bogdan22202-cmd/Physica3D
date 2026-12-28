@@ -140,6 +140,10 @@ void main(){ if(vD<.004) discard; float dist=length(vP-uCam); vec3 V=(uCam-vP)/d
   vec3 scC=mix(mix(vec3(.011,.105,.112),vec3(.0035,.034,.062),smoothstep(1.,26.,lp))*mix(vec3(1.),vec3(1.3,.60,.50),inl),vec3(.135,.088,.048),turb); vec3 body=bot*tr+scC*Ls*(1.-exp(-(ab*.6+.10)*lp));
   // солнце просвечивает гребни волн бирюзовым
   float cr=max(vH,0.)*mix(.7,1.,smoothstep(.02,.35,length(ts))), wrap=pow(max(dot(-V,normalize(uSun+vec3(0.,.15,0.)))*.5+.5,0.),2.5); body+=vec3(.010,.135,.112)*(uSunC*(wrap*.9+.12)+uAmbT*.25)*min(cr,1.6)*(1.-smoothstep(300.,1600.,dist)*.6)*li*(1.-turb);
+  // На глубине меньше видны дно и светлая взвесь. Оставляем цвет мелководья у берега.
+  float riverMask=smoothstep(.4,2.,vBedFoam.x)*(1.-smoothstep(.0,.15,vAt.z))*(1.-turb);
+  float pool=riverMask*smoothstep(.35,4.8,d);
+  body=mix(body,body*vec3(.44,.52,.75)+vec3(.001,.007,.015)*Ls,pool);
   // отражение: сцена на экране, затем небо
   vec3 R=reflect(-V,n); R.y=max(abs(R.y),.004)+sqrt(var)*.45; R=normalize(R); vec3 rc=sky(R); if(inl>0.) rc=mix(rc,vec3(.055,.085,.030)*(uSunC*.35*max(uSun.y,.1)+uAmbT*.7),inl*smoothstep(.8,2.5,vBedFoam.x)*smoothstep(.30,.04,R.y)*.85); // вокруг озера лес и холмы, а не открытое небо
  
@@ -153,13 +157,26 @@ void main(){ if(vD<.004) discard; float dist=length(vP-uCam); vec3 V=(uCam-vP)/d
   float cover=max(fo*.98,smoothstep(.30,.02,d)*smoothstep(1.6,.6,vP.y)*.62); cover=max(cover,smoothstep(.10,.95,ff)*mix(.8,.28,smoothstep(120.,900.,dist))); vec3 c=body*(1.-F)+rc*F+sunS;
   // струи: шум размазан вдоль течения, поэтому видно, куда и как быстро бежит вода
   vec2 v2=vel*min(1.,2.6/max(sp,.01)), g1=v2*(p1-.5)*1.5, g2=v2*(p2-.5)*1.5; float str=0., lic=-1., thin=smoothstep(5.,.6,d)*smoothstep(-.6,.6,vBedFoam.x);
-  if(sp>.5&&thin>.01&&dist<220.&&uTier>0){ vec2 dr=vel/sp*.34; for(int k=-2;k<=2;k++){ vec2 e=q+dr*float(k)*(1.+.25*sp); str+=mix(texture(tMat,vec3((e-g1)*.37,5.)).z,texture(tMat,vec3((e-g2)*.37+.31,5.)).z,w); } lic=str*.2; str=smoothstep(.34,.62,str*.2)*thin*smoothstep(.5,3.,sp)*(1.-smoothstep(120.,220.,dist)); cover=max(cover,str*(.34+.4*smoothstep(.04,.3,length(sl)))); }
+  // Полосы пузырьков вытягиваются вдоль скорости. Обе фазы движутся вместе с рябью.
+  float current=riverMask*smoothstep(.35,3.,sp)*smoothstep(.05,.45,d)*(1.-smoothstep(90.,220.,dist));
+  if(current>0. && uTier>0){
+    vec2 dr=vel/max(sp,.01)*mix(.19,.38,smoothstep(1.,6.,sp));
+    for(int k=-2;k<=2;k++){
+      vec2 e=q+dr*float(k);
+      str+=mix(texture(tNoise,(e-f1)*.145).g,texture(tNoise,(e-f2)*.145+.37).g,w);
+    }
+    lic=str*.2;
+    float trail=smoothstep(.54,.72,lic)*current;
+    c=mix(c,vec3(.42,.66,.69)*Ls,trail*(.045+.095*thin+.105*smoothstep(.06,.35,length(sl))));
+    cover=max(cover,trail*thin*.54);
+  }
   // реки: белая вода на перепадах и живая кромка у берега
   float fast=smoothstep(.7,3.,sp); cover=max(cover,smoothstep(1.2,2.2,vBedFoam.x+d+1.)*max(smoothstep(.10,.42,length(sl))*fast*.5,smoothstep(.20,.03,d)*(.10+.50*fast)));
   cover=min(cover,mix(1.-.35*smoothstep(.5,2.,vBedFoam.x),.60,smoothstep(1.5,6.,d)));
+  g1=mix(g1,f1,current); g2=mix(g2,f2,current);
   if(cover>.01){ vec2 q0=q; q+=uTs.xy*(vP.y*1.1+uClock*2.)*smoothstep(1.,6.,uTs.w)*max(vT,uFlood*smoothstep(.4,1.2,length(sl))); /* на стене волны узор идёт по высоте, а не растягивается */ float s1_=.115,s2_=.43; vec4 A1=texture(tMat,vec3((q-g1)*s1_,5.)), A2=texture(tMat,vec3((q-g2)*s1_+.43,5.)), B1=texture(tMat,vec3((q-g1)*s2_+.2,5.)), B2=texture(tMat,vec3((q-g2)*s2_+.7,5.)); float ft=mix(A1.z,A2.z,w)*.62+mix(B1.z,B2.z,w)*.38; vec2 fb=mix(B1.xy,B2.xy,w)*2.-1.;
     if(dist<30.&&uTier>0){ vec4 C1=texture(tMat,vec3(mat2(.8,.6,-.6,.8)*(q-g1)*1.45,5.)); float nr=1.-smoothstep(12.,30.,dist); ft=mix(ft,ft*.62+C1.z*.38,nr); fb+=(C1.xy*2.-1.)*nr; } // пузыри вблизи
- if(lic>=0.) ft=mix(ft,lic*.72+ft*.28,.75*max(smoothstep(.8,2.,vBedFoam.x),smoothstep(.8,2.,sp)*riv)*(1.-smoothstep(150.,220.,dist))); /* на реке пена тянется струями, а не сеткой */ float fd=smoothstep(200.,1000.,dist); ft=mix(ft,textureLod(tNoise,q*.0045,0.).r*.5+.22,fd);
+ if(lic>=0.) ft=mix(ft,lic,.36*current); /* на реке пена тянется струями, а не сеткой */ float fd=smoothstep(200.,1000.,dist); ft=mix(ft,textureLod(tNoise,q*.0045,0.).r*.5+.22,fd);
     float fm=smoothstep(1.-cover,1.-cover*.62+.10,ft+.10)*smoothstep(0.,.12,cover)*(.5+.5*smoothstep(0.,.7,cover))*smoothstep(.003,.05,d); fm=mix(fm,cover*cover*.8,fd*(1.-smoothstep(0.,.5,fo))); vec3 fc=mix(vec3(.80,.83,.84),vec3(.50,.41,.31),turb*.75)*(.62+.5*ft)*(.82+.4*texture(tNoise,q*.021).r)*(uSunC*max(dot(normalize(n+vec3(fb.x*.9,1.,fb.y*.9)),uSun),0.)*(.15+.85*li)+uAmbT*.95); c=mix(c,fc,clamp(fm,0.,1.)); }
   c=fog(c,vP); o=vec4(mix(texture(tScene,suv).rgb,c,smoothstep(.004,mix(.045,.15,smoothstep(1.,2.5,vBedFoam.x)),d)*fade),1.); }`;
 

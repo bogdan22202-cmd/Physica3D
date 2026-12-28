@@ -72,6 +72,7 @@ async function newIsland(seed, saved) {
   if (!saved) { const d = await sim.save(); if (d) { sim.ground = island.data = d.data; view.setIsland(sim, island); } } /* камни и деревья встают на землю, которая уже улеглась */
   if (cache && !made) { const { ver: _, soil, data, veg, trees, bushes, rocks, springs, start, shore } = island; saveMade(key, { ver, soil, data: data.slice(), veg, trees: trees.map(({ h, d, ...t }) => t), bushes, rocks, springs, start, shore }).catch(() => {}); }
   sim.erosion = ero; sim.DT = 0.020 * sim.L; // более частые шаги после генерации острова
+  sim.riverBoost = 0.69; // только после прогрева, одинаково для всех скоростей
   sim.show(); sim.show(); sim.changed = !!saved && saved.changed !== false; sim.edited = !saved; sim.readWet(); $('msg').textContent = 'Навожу красоту'; await nextFrame(); await nextFrame();
   me.x = island.start.x; me.z = island.start.z; me.look = Math.atan2(-me.x, -me.z); sim.stale(); fly = null; tick(0.016); renderer.getContext().finish(); await nextFrame(); last = saveT = performance.now(); S.ready = true; showUndo(); hydroUI(); handUI(); $('load').classList.add('off'); doSave();
 }

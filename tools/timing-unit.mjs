@@ -63,3 +63,24 @@ const first = lag.advance(9 * lag.DT);
 assert.equal(lag.advance(0), 0);
 assert(Math.abs(first + lag.advance(lag.DT) - 10 * lag.DT) < 1e-8);
 console.log('OK: 48 секунд движения объектов и 457 шагов воды, включая переменную частоту кадров.');
+
+const river = Object.create(Sim.prototype);
+Object.assign(river, {
+  DT: .105, time: 0, flood: 0, tsu: null,
+  u: Object.fromEntries('dt uTime uWave uRain uEro uFl uTs uRiverBoost'.split(' ').map(k => [k, {}])),
+  used: () => [], other: () => ({}), tsuAt() {}, run(pass) { assert.equal(pass, 'FLUX'); }
+});
+function checkDrive(expected) {
+  river.task(0);
+  assert.equal(river.u.uRiverBoost.value, expected);
+}
+checkDrive(0); // прогрев
+river.riverBoost = .69;
+checkDrive(.69);
+river.tsu = { pos: 0, hit: 500 };
+checkDrive(0);
+river.tsu = null;
+river.flood = 10;
+checkDrive(0);
+river.flood = 0;
+checkDrive(.69);
