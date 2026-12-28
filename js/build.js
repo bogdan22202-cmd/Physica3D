@@ -5,9 +5,10 @@ import {FUEL} from './life.js';
 export const MAX_PARTS=300, H=2.2, REACH=6.2; // строить можно чуть дальше, чем рубить
 const T_=.12, B_=.08, PAD=.14, SPAN=4; // верх и низ пола от его середины; полтолщины бруса; сколько деталей может висеть без опоры
 const clamp=(v,a,b)=>Math.min(b,Math.max(a,v)), near=v=>clamp(Math.round(v),-1,1), sign=v=>v<0?-1:1;
-export const partCost=p=>p.kind==='deck'||p.kind==='panel'||p.kind==='fire'?3:1;
+export const plate=p=>p.kind==='panel'||p.kind==='door'; // стена и дверь стоят и держатся одинаково
+export const partCost=p=>p.kind==='deck'||plate(p)||p.kind==='fire'?3:1;
 export const partBack=p=>p.kind==='fire'?Math.min(3,Math.floor((p.fuel||0)/FUEL)):partCost(p); // сгоревшие доски не вернуть
-export const partName={post:'Брус',beam:'Брус',deck:'Пол',panel:'Стена',fire:'Костёр'};
+export const partName={post:'Брус',beam:'Брус',deck:'Пол',panel:'Стена',door:'Дверь',fire:'Костёр'};
 export const boards=n=>`${n} ${n%10===1&&n%100!==11?'доска':n%10>1&&n%10<5&&(n%100<10||n%100>20)?'доски':'досок'}`;
 export function partID(p){return [p.kind,p.x,p.z,p.y,p.bx??p.ax??'',p.bz??'',p.by??''].join(':');}
 export function partBox(p){
@@ -15,7 +16,7 @@ export function partBox(p){
   if(p.kind==='post')return b(p.x-PAD,p.y,p.z-PAD,p.x+PAD,p.y+H,p.z+PAD);
   if(p.kind==='fire')return b(p.x-.5,p.y,p.z-.5,p.x+.5,p.y+.6,p.z+.5);
   if(p.kind==='deck')return b(p.x-1,p.y-B_,p.z-1,p.x+1,p.y+T_,p.z+1);
-  if(p.kind==='panel'){const x=p.ax==='x'?1:.08,z=p.ax==='x'?.08:1;return b(p.x-x,p.y,p.z-z,p.x+x,p.y+H,p.z+z);}
+  if(plate(p)){const x=p.ax==='x'?1:.08,z=p.ax==='x'?.08:1;return b(p.x-x,p.y,p.z-z,p.x+x,p.y+H,p.z+z);}
   return b(Math.min(p.x,p.bx)-.11,Math.min(p.y,p.by)-T_,Math.min(p.z,p.bz)-.11,Math.max(p.x,p.bx)+.11,Math.max(p.y,p.by)+T_,Math.max(p.z,p.bz)+.11);
 }
 // Луч в коробку: расстояние и грань, в которую он попал
@@ -31,7 +32,7 @@ export function rayParts(parts,o,d,reach=REACH){
 }
 // Верх бруса и стены выше глаз: чтобы продолжить их вверх, достаточно навести чуть выше торца
 function rayTops(parts,o,d,limit){
-  let best=null;for(const p of parts){if(p.kind!=='post'&&p.kind!=='panel')continue;const b=partBox(p),y=b.hi.y;if(y<o.y-.3)continue;
+  let best=null;for(const p of parts){if(p.kind!=='post'&&!plate(p))continue;const b=partBox(p),y=b.hi.y;if(y<o.y-.3)continue;
     const h=rayBox({lo:{x:b.lo.x-.16,y,z:b.lo.z-.16},hi:{x:b.hi.x+.16,y:y+.8,z:b.hi.z+.16}},o,d,best?best.t:limit);if(h)best={t:h.t,p,k:'y',s:1,at:{x:o.x+d.x*h.t,y,z:o.z+d.z*h.t}};
   }return best;
 }
@@ -65,17 +66,18 @@ function planDeck(h,parts,o,d){
   else {const m=p.kind==='beam'?{x:(p.x+p.bx)/2,z:(p.z+p.bz)/2,X:p.z===p.bz}:{x:p.x,z:p.z,X:p.ax==='x'},side=m.X?'z':'x';c=[1,-1].map(v=>({kind:'deck',x:m.x+(m.X?0:v),z:m.z+(m.X?v:0),y,w:k===side?v*s:v*d[side]}));}
   c.sort((a,b)=>b.w-a.w);const q={...(c.find(q=>!taken(q))||c[0])};delete q.w;return [q,p.kind==='beam'?'на брус':p.kind==='post'?'на верх бруса':'на верх стены'];
 }
-function planPanel(h,d){
+function planPanel(h,d,kind){const r=planPlate(h,d);r[0].kind=kind;return r;}
+function planPlate(h,d){
   const {p,k,s,at}=h;
   if(p.kind==='deck'){let a=k,v=s;if(k==='y'){const x=at.x-p.x,z=at.z-p.z;a=Math.abs(x)>Math.abs(z)?'x':'z';v=sign(a==='x'?x:z);}return [{kind:'panel',x:p.x+(a==='x'?v:0),z:p.z+(a==='z'?v:0),y:p.y+T_,ax:a==='x'?'z':'x'},'по краю пола'];}
-  if(p.kind==='panel'){if(k==='y')return [{...bare(p),y:p.y+s*H},s>0?'выше':'ниже'];const X=p.ax==='x',v=X&&k==='x'||!X&&k==='z'?s:sign(X?at.x-p.x:at.z-p.z);return [{kind:'panel',x:p.x+(X?2*v:0),z:p.z+(X?0:2*v),y:p.y,ax:p.ax},'продолжить стену'];}
+  if(plate(p)){if(k==='y')return [{...bare(p),y:p.y+s*H},s>0?'выше':'ниже'];const X=p.ax==='x',v=X&&k==='x'||!X&&k==='z'?s:sign(X?at.x-p.x:at.z-p.z);return [{kind:'panel',x:p.x+(X?2*v:0),z:p.z+(X?0:2*v),y:p.y,ax:p.ax},'продолжить стену'];}
   if(p.kind==='beam')return [{kind:'panel',x:(p.x+p.bx)/2,z:(p.z+p.bz)/2,y:k==='y'&&s<0?p.y-T_-H:p.y+T_,ax:p.z===p.bz?'x':'z'},k==='y'&&s<0?'под брусом':'на брусе'];
   let a=k,v=s;if(k==='y'){a=Math.abs(d.x)>Math.abs(d.z)?'x':'z';v=sign(d[a]);}return [{kind:'panel',x:p.x+(a==='x'?v:0),z:p.z+(a==='z'?v:0),y:k==='y'?p.y+H:p.y,ax:a},'от бруса'];
 }
 const bare=p=>({kind:p.kind,x:p.x,z:p.z,y:p.y,ax:p.ax});
 const mid=p=>p.kind==='beam'?{x:(p.x+p.bx)/2,z:(p.z+p.bz)/2,X:p.z===p.bz}:{x:p.x,z:p.z,X:p.ax==='x'};
 function clash(a,b){
-  if(a.kind!==b.kind)return false;const p=mid(a),q=mid(b),x=Math.abs(p.x-q.x),z=Math.abs(p.z-q.z),y=Math.abs(a.y-b.y);
+  if(a.kind!==b.kind&&!(plate(a)&&plate(b)))return false;const p=mid(a),q=mid(b),x=Math.abs(p.x-q.x),z=Math.abs(p.z-q.z),y=Math.abs(a.y-b.y);
   if(a.kind==='fire')return Math.hypot(x,z)<1.6&&y<2;if(a.kind==='deck')return x<1.9&&z<1.9&&y<.6;if(a.kind==='post')return x<.3&&z<.3&&y<H-.1;
   return p.X===q.X&&(p.X?x:z)<1.9&&(p.X?z:x)<.3&&y<(a.kind==='beam'?.2:H-.1);
 }
@@ -84,7 +86,7 @@ export function hanging(parts){
   const box=parts.map(partBox),lev=parts.map((p,i)=>grounded(p,box[i])?0:Infinity),G=.13;
   const touch=(a,b)=>a.lo.x<=b.hi.x+G&&b.lo.x<=a.hi.x+G&&a.lo.y<=b.hi.y+G&&b.lo.y<=a.hi.y+G&&a.lo.z<=b.hi.z+G&&b.lo.z<=a.hi.z+G;
   const link=parts.map((_,i)=>parts.reduce((l,_,j)=>{if(i!==j&&touch(box[i],box[j]))l.push(j);return l;},[]));
-  const up=p=>p.kind==='post'||p.kind==='panel',Q=lev.map((v,i)=>v?-1:i).filter(i=>i>=0);
+  const up=p=>p.kind==='post'||plate(p),Q=lev.map((v,i)=>v?-1:i).filter(i=>i>=0);
   for(let n=0;n<Q.length;n++){const i=Q[n];for(const j of link[i]){const v=lev[i]+(up(parts[j])||up(parts[i])?0:1);if(v<lev[j]&&v<=SPAN){lev[j]=v;Q.push(j);}}}
   return parts.filter((_,i)=>lev[i]===Infinity);
 }
@@ -95,13 +97,13 @@ export function plan(kind,hit,parts,o,d,me){
   const gd=hit?Math.hypot(hit.x-o.x,hit.y-o.y,hit.z-o.z):Infinity,limit=Math.min(REACH,gd);
   const h=rayParts(parts,o,d,limit),top=rayTops(parts,o,d,h?h.t:limit),aim=top||h;let part=null,say='',why='';
   if(kind==='fire'){if(hit){part={kind:'fire',x:Math.round(hit.x*4)/4,z:Math.round(hit.z*4)/4,y:Math.round(hit.y*20)/20,base:true};say='на землю';if(gd>REACH)why='Подойди ближе';}}
-  else if(aim){[part,say]=kind==='bar'?planBar(aim,o,d):kind==='deck'?planDeck(aim,parts,o,d):planPanel(aim,d);part={...part,base:false};}
+  else if(aim){[part,say]=kind==='bar'?planBar(aim,o,d):kind==='deck'?planDeck(aim,parts,o,d):planPanel(aim,d,kind);part={...part,base:false};}
   else if(hit){
     const n=(a,b)=>Math.hypot(a.x-hit.x,a.z-hit.z)-Math.hypot(b.x-hit.x,b.z-hit.z),by=kind==='deck'?parts.filter(p=>p.kind==='deck'&&Math.hypot(p.x-hit.x,p.z-hit.z)<7).sort(n)[0]:null,y=Math.round(hit.y*4)/4;
     const odd=(v,q)=>q===undefined?Math.round(v):Math.round((v-q)/2)*2+q;
     if(kind==='bar')part={kind:'post',x:Math.round(hit.x),z:Math.round(hit.z),y,base:true};
     else if(kind==='deck'){part={kind:'deck',x:odd(hit.x,by?.x),z:odd(hit.z,by?.z),y:y+.25,base:true};if(by&&Math.abs(by.y-part.y)<.7&&Math.hypot(by.x-part.x,by.z-part.z)<2.9)part.y=by.y;}
-    else part={kind:'panel',x:Math.round(hit.x),z:Math.round(hit.z),y,ax:Math.abs(d.x)>Math.abs(d.z)?'z':'x',base:true};
+    else part={kind,x:Math.round(hit.x),z:Math.round(hit.z),y,ax:Math.abs(d.x)>Math.abs(d.z)?'z':'x',base:true};
     say='на землю';if(gd>REACH)why='Подойди ближе';else if(hit.y<-2)why='Здесь слишком глубоко';
   }
   if(!part)return {part:null,say:'',why:'Наведи на землю, пол или брус'};
@@ -118,26 +120,32 @@ export function plan(kind,hit,parts,o,d,me){
 export function floorAt(parts,me,ground){
   let y=ground;for(const p of parts)if(p.kind==='deck'&&Math.abs(p.x-me.x)<=1&&Math.abs(p.z-me.z)<=1&&p.y+T_<=Math.max(me.y,ground)+.6)y=Math.max(y,p.y+T_);return y;
 }
-export function collideParts(parts,from,p){
-  for(const part of parts){if(part.kind==='deck'||Math.abs(part.x-p.x)>3||Math.abs(part.z-p.z)>3)continue;const b=partBox(part);if(p.y>=b.hi.y-.05||p.y+1.62<=b.lo.y)continue;
-    const loX=b.lo.x-.27,hiX=b.hi.x+.27,loZ=b.lo.z-.27,hiZ=b.hi.z+.27;
+// Открытая дверь пропускает в проём шириной метр, остаются два косяка
+export function solids(p){
+  const b=partBox(p);if(p.kind!=='door'||!p.open)return [b];const k=p.ax==='x'?'x':'z';
+  return [[b.lo[k],p[k]-.5],[p[k]+.5,b.hi[k]]].map(([u,v])=>({lo:{...b.lo,[k]:u},hi:{...b.hi,[k]:v}}));
+}
+export function collideParts(parts,from,p,R=.27,tall=1.62){
+  for(const part of parts){if(part.kind==='deck'||Math.abs(part.x-p.x)>3||Math.abs(part.z-p.z)>3)continue;for(const b of solids(part)){if(p.y>=b.hi.y-.05||p.y+tall<=b.lo.y)continue;
+    const r=part.kind==='door'&&part.open?Math.min(R,.24):R,loX=b.lo.x-r,hiX=b.hi.x+r,loZ=b.lo.z-r,hiZ=b.hi.z+r;
     if(p.x<loX||p.x>hiX||p.z<loZ||p.z>hiZ)continue;
     if(from.x<=loX)p.x=loX;else if(from.x>=hiX)p.x=hiX;else if(from.z<=loZ)p.z=loZ;else if(from.z>=hiZ)p.z=hiZ;
     else {const e=[p.x-loX,hiX-p.x,p.z-loZ,hiZ-p.z],i=e.indexOf(Math.min(...e));if(i===0)p.x=loX;else if(i===1)p.x=hiX;else if(i===2)p.z=loZ;else p.z=hiZ;}
-  }
+  }}
 }
 /* ---------- вода против постройки ---------- */
 // Скорость течения, м/с, которую деталь выдерживает целиком в воде. Стена ловит весь напор, брус почти нет
-const HOLD={panel:2.6,deck:3.2,beam:4.4,post:5.2,dam:5};
+const HOLD={panel:2.6,door:2.4,deck:3.2,beam:4.4,post:5.2,dam:5};
 const hash=p=>{const v=Math.sin(p.x*12.9+p.z*78.2+(p.y||0)*37.7)*43758.5;return v-Math.floor(v);};
 // s: {g земля, d глубина, vx, vz}. Возвращает true, когда деталь сломана
 export function wear(p,s,dt,box=partBox(p)){
   if(p.kind==='fire')return s.d>.22; // вода гасит и размывает
-  const wet=clamp((s.g+s.d-box.lo.y)/(box.hi.y-box.lo.y),0,1),v=s.d<.15?0:Math.hypot(s.vx,s.vz)*Math.sqrt(wet),over=v/(HOLD[p.kind]*(.85+.3*hash(p)))-1;
+  const wet=clamp((s.g+s.d-box.lo.y)/(box.hi.y-box.lo.y),0,1),press=p.press>0&&!p.open?1.75*Math.sqrt(p.press):0; // press: на сколько метров вода снаружи выше, чем в доме
+  const v=Math.max(press,s.d<.15?0:Math.hypot(s.vx,s.vz)*Math.sqrt(wet)*(p.open?.6:1)),over=v/(HOLD[p.kind]*(.85+.3*hash(p)))-1;
   p.hurt=Math.max(0,(p.hurt||0)+(over>0?over*1.2:-.03)*dt);return p.hurt>1;
 }
 // Обломок: падает, плывёт, и его можно подобрать
 export function debris(p,id,s){
-  const m=mid(p),b=partBox(p),flat=p.kind==='deck'||p.kind==='panel';
+  const m=mid(p),b=partBox(p),flat=p.kind==='deck'||plate(p);
   return {id,state:'log',flat,x:m.x,y:(b.lo.y+b.hi.y)/2,z:m.z,yaw:p.kind==='post'?hash(p)*6.28:m.X?0:Math.PI/2,pitch:0,radius:flat?.16:.15,length:2,wood:partCost(p),vx:(s?.vx||0)*.6,vy:0,vz:(s?.vz||0)*.6};
 }

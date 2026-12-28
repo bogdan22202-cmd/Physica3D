@@ -29,7 +29,11 @@ const MODELS = {
   hands() { const b = shape(); arm(b, 0.17, 0, -0.05, 1); arm(b, -0.17, 0, -0.05, -1); return b.done(); },
   one() { const b = shape(); arm(b, 0, 0, 0, 1); return b.done(); }, // придерживает бревно на плече
 };
-const CHIPS = 72, ease = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+MODELS.rod = () => { const b = shape(); b.loft([[[0, 0, 0.26], 0.015], [[0, 0.01, -0.30], 0.012], [[0, 0.05, -0.95], 0.007], [[0, 0.13, -1.55], 0.003]], 6, WOOD); arm(b, 0, 0, 0.02, 1); arm(b, 0, 0, -0.20, -1); return b.done(); };
+MODELS.lift = () => { const b = shape(); arm(b, 0.24, 0, -0.10, 1); arm(b, -0.24, 0, -0.10, -1); return b.done(); }; // держит камень перед собой
+// В выживании лезвия каменные
+const rough = (make) => { const a = [...STEEL], b = [...EDGE]; STEEL.splice(0, 3, 0.17, 0.165, 0.155); EDGE.splice(0, 3, 0.31, 0.30, 0.28); try { return make(); } finally { STEEL.splice(0, 3, ...a); EDGE.splice(0, 3, ...b); } };
+const ROD_TIP = [0, 0.13, -1.55], CHIPS = 72, ease = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 
 export class Held {
   constructor(view) {
@@ -38,6 +42,12 @@ export class Held {
     const g = this.g = new T.InstancedBufferGeometry(), a = this.a = new T.InstancedBufferAttribute(new Float32Array(CHIPS * 4), 4), c = this.c = new T.InstancedBufferAttribute(new Float32Array(CHIPS * 3), 3); a.setUsage(T.DynamicDrawUsage); c.setUsage(T.DynamicDrawUsage);
     g.setAttribute('position', new T.BufferAttribute(new Float32Array([-1, -0.5, 0, 1, -0.35, 0, 0.7, 0.5, 0.2, -1, -0.5, 0, 0.7, 0.5, 0.2, -0.8, 0.45, 0]), 3)); g.setAttribute('aG', a); g.setAttribute('aCol', c); g.instanceCount = CHIPS;
     this.chipMesh = new T.Mesh(g, new T.RawShaderMaterial({ glslVersion: T.GLSL3, side: T.DoubleSide, uniforms: view.u, vertexShader: CHIP_V, fragmentShader: F })); this.chipMesh.frustumCulled = false; this.chipMesh.visible = false; view.scene.add(this.chipMesh); this.p = Array.from({ length: CHIPS }, () => ({ life: 0, x: 0, y: -99, z: 0, vx: 0, vy: 0, vz: 0, s: 0, f: 0 })); this.next = 0; this.live = false;
+  }
+  // Поплавок и леска от кончика удочки. f: Angler или null
+  line(f, cam, t) {
+    if (!this.bob_) { const s = shape(), red = [0.85, 0.06, 0.03], white = [0.9, 0.9, 0.86]; s.loft([[[0, 0, -0.05], 0.001, 0.001, white], [[0, 0, -0.02], 0.032, 0.032, white], [[0, 0, 0.01], 0.036, 0.036, red], [[0, 0, 0.045], 0.018, 0.018, red], [[0, 0, 0.10], 0.004]], 10, red); this.bob_ = this.add(s.done()); this.bob_.rotation.x = -Math.PI / 2; const g = new T.BufferGeometry(), dyn = (n) => { const a = new T.BufferAttribute(new Float32Array(n * 3), 3); a.setUsage(T.DynamicDrawUsage); return a; }; for (const k of ['position', 'normal', 'color']) g.setAttribute(k, dyn(72)); this.string = this.add(g); }
+    const on = !!f?.state && this.kind === 'rod' && this.m.rod; this.bob_.visible = this.string.visible = !!on; if (!on) return; const tip = (this.tip ||= new T.Vector3()).set(...ROD_TIP).applyQuaternion(this.m.rod.quaternion).add(this.m.rod.position), k = f.state === 'fly' ? Math.min(1, f.t / 0.55) : 1, y = f.y - f.sink + (f.state === 'fly' ? 0 : Math.sin(t * 1.7) * 0.012), x1 = tip.x + (f.x - tip.x) * k, z1 = tip.z + (f.z - tip.z) * k, y1 = tip.y + (y - tip.y) * k + Math.sin(k * Math.PI) * 1.6; this.bob_.position.set(x1, y1, z1); const far = Math.hypot(x1 - cam.position.x, z1 - cam.position.z); this.bob_.scale.setScalar(1 + far * 0.10); // вдали крупнее, чтобы поклёвку было видно с телефона
+    const side = (this.sd ||= new T.Vector3()).set(x1 - tip.x, y1 - tip.y, z1 - tip.z).cross((this.vw ||= new T.Vector3()).set(tip.x + x1, tip.y + y1, tip.z + z1).multiplyScalar(0.5).sub(cam.position)).normalize(); /* лента всегда боком к глазу */ const P = this.string.geometry.attributes, n = 12, at = (i) => { const q = i / n; return [tip.x + (x1 - tip.x) * q, tip.y + (y1 + 0.08 - tip.y) * q - Math.sin(q * Math.PI) * (f.state === 'bite' ? 0.02 : 0.25), tip.z + (z1 - tip.z) * q]; }; for (let i = 0; i < n; i++) { const a = at(i), b = at(i + 1), w = (p) => 0.0014 + 0.0013 * Math.hypot(p[0] - cam.position.x, p[2] - cam.position.z), up = (p) => [p[0] + side.x * w(p), p[1] + side.y * w(p), p[2] + side.z * w(p)], A = up(a), B = up(b); [a, b, B, a, B, A].forEach((v, j) => { P.position.setXYZ(i * 6 + j, ...v); P.normal.setXYZ(i * 6 + j, 0, 1, 0); P.color.setXYZ(i * 6 + j, 0.7, 0.7, 0.68); }); } for (const a of Object.values(P)) a.needsUpdate = true;
   }
   add(geo) { const m = new T.Mesh(geo, this.mat); m.frustumCulled = false; m.renderOrder = 1; m.visible = false; this.view.scene.add(m); return m; }
   // Разлёт щепок, земли или листьев
@@ -51,12 +61,14 @@ export class Held {
   update(dt, cam, kind, swing, bob, carrying) {
     if (kind !== this.kind) { this.kind = kind; this.draw = 0; } this.draw = Math.min(1, this.draw + dt * 4.5); for (const k in this.m) this.m[k].visible = k === kind;
     if (kind) {
-      const m = this.m[kind] ||= this.add(MODELS[kind]()); m.visible = true; const w = Math.min(0.30, Math.tan(cam.fov * Math.PI / 360) * cam.aspect * 0.46), t = swing ?? 0, up = ease(0, 0.36, t) * (1 - ease(0.36, 0.52, t)), hit = ease(0.36, 0.52, t) * (1 - ease(0.60, 1, t)), low = 1 - ease(0, 1, this.draw);
+      const m = this.m[kind] ||= this.add(kind.endsWith('Stone') ? rough(MODELS[kind.slice(0, -5)]) : MODELS[kind]()), life = kind.endsWith('Stone'); if (life) kind = kind.slice(0, -5); m.visible = true; const w = Math.min(0.30, Math.tan(cam.fov * Math.PI / 360) * cam.aspect * 0.46), t = swing ?? 0, up = ease(0, 0.36, t) * (1 - ease(0.36, 0.52, t)), hit = ease(0.36, 0.52, t) * (1 - ease(0.60, 1, t)), low = 1 - ease(0, 1, this.draw);
       let x = w, y = -0.27, z = -0.56, rx = 0.62, ry = 0.18, rz = 0.10;
       if (kind === 'axe') { rx += up * 0.95 - hit * 1.05; ry += up * -0.35 + hit * 0.45; rz += up * -0.30 + hit * 0.55; x -= hit * w * 0.75; y += up * 0.13 + hit * 0.07; z -= hit * 0.16; }
       else if (kind === 'dig') { rx = -0.35 + up * 0.30 + hit * 0.45; ry = 0.22; y += up * 0.08 - hit * 0.02; z -= hit * 0.34 - up * 0.10; x -= hit * w * 0.5; }
       else if (kind === 'wall') { rx += up * 0.8 - hit * 0.95; y += up * 0.10; z -= hit * 0.14; x -= hit * w * 0.6; }
       else if (kind === 'hands') { x = 0; y = -0.40 + up * 0.05 + hit * 0.16; z = -0.46 + up * 0.10 - hit * 0.30; rx = 0.25; ry = rz = 0; m.scale.x = Math.min(1, w / 0.22); }
+      else if (kind === 'rod') { rx = 0.30 + up * 0.75 - hit * 0.55; ry = 0.12; rz = 0; y = -0.30; z = -0.50; }
+      else if (kind === 'lift') { x = 0; y = -0.52; z = -0.50; rx = 0.35; ry = rz = 0; m.scale.x = Math.min(1, w / 0.24); }
       else { x = w * 1.02; y = -0.36; z = -0.50; rx = 0.5; ry = 0.1; }
       x += Math.cos(bob * 0.8) * 0.008; y += Math.sin(bob * 1.6) * 0.010 - low * 0.45; m.quaternion.setFromEuler((this.e ||= cam.rotation.clone()).set(rx, ry, rz, 'YXZ')).premultiply(cam.quaternion); m.position.set(x, y, z).applyQuaternion(cam.quaternion).add(cam.position);
     }

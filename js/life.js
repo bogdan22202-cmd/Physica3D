@@ -3,14 +3,25 @@ export const DAY_MINUTES = 30, DAY = DAY_MINUTES * 60; // сутки в секу
 export const FUEL = 120, FUEL_MAX = 900, REGROW = DAY; // доска горит две минуты, ягоды отрастают за сутки
 const clamp = (v, a = 0, b = 100) => Math.min(b, Math.max(a, v));
 const DROP = { food: 4.0, water: 5.2 }; // сколько процентов уходит за минуту
+// Инструменты выживания: из чего делаются и сколько ударов служат
+export const CRAFT = {
+  axe: { name: 'Топор', stick: 2, flint: 2, uses: 90, why: 'рубить деревья и лёд, добывать доски' },
+  dig: { name: 'Лопата', stick: 2, flint: 1, uses: 120, why: 'копать' },
+  rod: { name: 'Удочка', stick: 3, flint: 0, uses: 20, why: 'ловить рыбу в реке, озере или проруби' },
+};
+export const canCraft = (kind, stock) => stock.stick >= CRAFT[kind].stick && stock.flint >= CRAFT[kind].flint;
+export function craft(kind, stock, tools) { if (!canCraft(kind, stock) || tools[kind] >= CRAFT[kind].uses) return false; stock.stick -= CRAFT[kind].stick; stock.flint -= CRAFT[kind].flint; tools[kind] = CRAFT[kind].uses; return true; }
+// Удар инструментом. true: он только что сломался
+export function wearTool(kind, tools) { if (!(tools[kind] > 0)) return false; if (--tools[kind] > 0) return false; delete tools[kind]; return true; }
 export const WHY = { cold: 'Ты замёрз', thirst: 'Ты умер от жажды', hunger: 'Ты умер от голода', fall: 'Ты разбился', flow: 'Тебя убил поток' };
 
 // Градусы, которые чувствует человек. fire: метры до горящего костра
-export function feels({ winter, hour, y = 0, wind = 0, rain = 0, roof = false, depth = 0, fire = Infinity, run = false }) {
-  const cover = roof ? 0.25 : 1, sun = Math.sin((hour - 8) / 24 * 2 * Math.PI); // теплее всего в 14 часов
-  let t = (winter ? -7 : 18) + (winter ? 4 : 6) * sun - Math.max(0, y) * 0.03 - 2 * Math.min(4, wind) * cover - 3 * rain * cover + (run ? 3 : 0);
+export function feels({ winter, hour, y = 0, wind = 0, rain = 0, roof = false, depth = 0, fire = Infinity, run = false, shelter = 0, hearth = false }) {
+  const cover = shelter ? 0.25 * (1 - shelter) + 0.03 : roof ? 0.25 : 1, sun = Math.sin((hour - 8) / 24 * 2 * Math.PI); // теплее всего в 14 часов
+  let t = (winter ? -7 : 18) + (winter ? 4 : 6) * sun - Math.max(0, y) * 0.03 - 2 * Math.min(4, wind) * cover - 3 * rain * cover + (run ? 3 : 0) + (winter ? 9 : 2) * shelter; // стены и крыша держат тепло
   if (depth > 0.5) t = Math.min(t - 6, winter ? -45 : 6);
   if (fire < 10 && depth <= 0.5) t = Math.max(t, Math.min(30, t + 40 / (1 + (fire / 3.5) ** 2)));
+  if (hearth && shelter && depth <= 0.5) t = Math.max(t, 12 + 12 * shelter); // костёр греет весь дом
   return t;
 }
 export const berryBush = (x, z) => { const v = Math.sin(x * 12.99 + z * 78.23) * 43758.5; return v - Math.floor(v) < 0.45; };
@@ -35,6 +46,7 @@ export class Life {
   land(speed) { if (speed > 9.5) this.hurt((speed - 9.5) * 9, 'fall'); } // безопасно примерно с трёх метров
   ripe(id) { const t = this.eaten.get(id); return t === undefined || this.clock - t > REGROW; }
   eat(id) { if (!this.ripe(id)) return false; this.eaten.set(id, this.clock); for (const [k, t] of this.eaten) if (this.clock - t > REGROW) this.eaten.delete(k); this.food = clamp(this.food + 18); this.water = clamp(this.water + 4); return true; }
+  fish(cooked) { this.food = clamp(this.food + (cooked ? 38 : 12)); if (cooked) this.warm = clamp(this.warm + 6); }
   drink(winter) { this.water = clamp(this.water + 22); if (winter) this.warm = clamp(this.warm - 3); }
   eatSnow() { this.water = clamp(this.water + 7); this.warm = clamp(this.warm - 4); }
   revive() { Object.assign(this, { hp: 100, food: 70, water: 70, warm: 85, time: 0, dead: '', pos: null, hour: 9 }); }

@@ -40,8 +40,8 @@ export function makeHydroMaps(items,N) {
       pumps.set([a[0],a[1],-q,0],ai*4);pumps.set([a[0],a[1],q,0],bi*4);active.add(i);
     } else if(s.kind==='dam'||s.kind==='gate'&&!s.open) {
       const edges=wallEdges(s,N); if(!edges.length)continue;
-      walls ||= new Float32Array(N*N*2);
-      for(const e of edges){ const k=(e.z*N+e.x)*2+e.axis; walls[k]=Math.max(walls[k],s.crest+512); }
+      walls ||= new Map(); // номер грани -> [гребень, доля грани]
+      for(const e of edges){ const k=(e.z*N+e.x)*2+e.axis; walls.set(k,[Math.max(walls.get(k)?.[0]??-1e3,s.crest),1]); }
     }
   }
   return {walls,pumps,active};
@@ -73,6 +73,15 @@ export function validHydro(items,s,N) {
 
 // Все сооружения – одна геометрия, не отдельная сцена из сотен объектов.
 export const wallWidth=(s,L)=>s.hand ? .55 : s.kind==='gate'?Math.max(.8,L*.22):Math.max(1.5,L*.40);
+// Дверь: два косяка из досок, перекладина и створка на петлях; открытая створка стоит поперёк
+function doorShape(p,box,col,trim){
+  const X=p.ax==='x',at=(u,v,y0,y1,w,c,n0=0,n1=n0)=>X?box(p.x+u,p.z+n0,p.x+v,p.z+n1,p.y+y0,p.y+y1,w,c,p.y+y0,p.y+y1,2):box(p.x+n0,p.z+u,p.x+n1,p.z+v,p.y+y0,p.y+y1,w,c,p.y+y0,p.y+y1,2);
+  for(const s of [-1,1])for(let i=0;i<7;i++)at(s<0?-1:.5,s<0?-.5:1,i*.314,i*.314+.30,.1+.02*(i%2),i%2?trim:col);
+  at(-.6,.6,2.02,2.2,.17,trim);at(-.58,-.48,0,2.1,.17,trim);at(.48,.58,0,2.1,.17,trim);
+  const leaf=trim.map(v=>v*.72);
+  if(p.open)for(let i=0;i<4;i++)at(-.47,-.47,.03,2.0-.01*(i%2),.06,i%2?leaf:col.map(v=>v*.8),.05+i*.24,.05+i*.24+.225);
+  else {for(let i=0;i<4;i++)at(-.47+i*.235,-.47+i*.235+.225,.03,2.0-.01*(i%2),.06,i%2?leaf:col.map(v=>v*.8));at(-.45,.45,.35,.47,.10,trim);at(-.45,.45,1.5,1.62,.10,trim);at(.30,.36,.98,1.1,.18,[.08,.08,.085]);}
+}
 export function hydroMesh(items,N,pending,uniforms,guide=false,parts=[]) {
   const P=[],C=[],Wood=[],L=WORLD/N, toWorld=v=>v*L-WORLD/2;
   const box=(ax,az,bx,bz,bottom,top,width,color,by=bottom,ty=top,wood=0)=>{
@@ -114,6 +123,7 @@ export function hydroMesh(items,N,pending,uniforms,guide=false,parts=[]) {
   const Mix=parts.length&&guide?(parts[0].bad?[.95,.16,.08]:[.35,.85,.25]):null,tint=c=>Mix?c.map((v,i)=>v*.35+Mix[i]*.65):c; // зелёное можно ставить, красное нельзя
   const beamCol=tint(timber),trimCol=tint(trim);
   for(const p of parts){
+    if(p.kind==='door'){doorShape(p,box,beamCol,trimCol);continue;}
     if(p.kind==='post'){box(p.x-.14,p.z,p.x+.14,p.z,p.y,p.y+2.2,.28,beamCol,p.y,p.y+2.2,2);box(p.x-.16,p.z,p.x+.16,p.z,p.y+2.12,p.y+2.2,.32,trimCol,p.y+2.12,p.y+2.2,2);}
     else if(p.kind==='beam')box(p.x,p.z,p.bx,p.bz,p.y-.12,p.y+.12,.22,beamCol,p.by-.12,p.by+.12,2);
     else if(p.kind==='deck')for(let i=0;i<6;i++){const z=p.z-1+(i+.5)/3;box(p.x-1,z,p.x+1,z,p.y-.08,p.y+.12,.315,i%2?trimCol:beamCol,p.y-.08,p.y+.12,2);}

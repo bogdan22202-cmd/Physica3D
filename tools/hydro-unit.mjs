@@ -9,7 +9,7 @@ for(let i=1;i<edges.length;i++)assert.deepEqual(edges[i-1].b,edges[i].a);
 const reversed=wallEdges({...dam,a:dam.b,b:dam.a},n);
 assert.equal(reversed.length,edges.length);
 let m=makeHydroMaps([dam],n);
-for(const e of edges)assert.equal(m.walls[(e.z*n+e.x)*2+e.axis],529);
+for(const e of edges)assert.deepEqual(m.walls.get((e.z*n+e.x)*2+e.axis),[17,1]);
 const gate={...dam,kind:'gate',open:true};
 assert.equal(makeHydroMaps([gate],n).walls,null);
 gate.open=false;assert(makeHydroMaps([gate],n).walls);
