@@ -1,16 +1,19 @@
 // Постройки из дерева: из чего состоят, куда примагничиваются, на чём держатся и когда их ломает вода.
 // Все детали стоят на сетке 1 м в координатах мира, поэтому углы пола, брусья и стены всегда сходятся.
 import {WORLD} from './island.js';
+import {FUEL} from './life.js';
 export const MAX_PARTS=300, H=2.2, REACH=6.2; // строить можно чуть дальше, чем рубить
 const T_=.12, B_=.08, PAD=.14, SPAN=4; // верх и низ пола от его середины; полтолщины бруса; сколько деталей может висеть без опоры
 const clamp=(v,a,b)=>Math.min(b,Math.max(a,v)), near=v=>clamp(Math.round(v),-1,1), sign=v=>v<0?-1:1;
-export const partCost=p=>p.kind==='deck'||p.kind==='panel'?3:1;
-export const partName={post:'Брус',beam:'Брус',deck:'Пол',panel:'Стена'};
+export const partCost=p=>p.kind==='deck'||p.kind==='panel'||p.kind==='fire'?3:1;
+export const partBack=p=>p.kind==='fire'?Math.min(3,Math.floor((p.fuel||0)/FUEL)):partCost(p); // сгоревшие доски не вернуть
+export const partName={post:'Брус',beam:'Брус',deck:'Пол',panel:'Стена',fire:'Костёр'};
 export const boards=n=>`${n} ${n%10===1&&n%100!==11?'доска':n%10>1&&n%10<5&&(n%100<10||n%100>20)?'доски':'досок'}`;
 export function partID(p){return [p.kind,p.x,p.z,p.y,p.bx??p.ax??'',p.bz??'',p.by??''].join(':');}
 export function partBox(p){
   const b=(ax,ay,az,bx,by,bz)=>({lo:{x:ax,y:ay,z:az},hi:{x:bx,y:by,z:bz}});
   if(p.kind==='post')return b(p.x-PAD,p.y,p.z-PAD,p.x+PAD,p.y+H,p.z+PAD);
+  if(p.kind==='fire')return b(p.x-.5,p.y,p.z-.5,p.x+.5,p.y+.6,p.z+.5);
   if(p.kind==='deck')return b(p.x-1,p.y-B_,p.z-1,p.x+1,p.y+T_,p.z+1);
   if(p.kind==='panel'){const x=p.ax==='x'?1:.08,z=p.ax==='x'?.08:1;return b(p.x-x,p.y,p.z-z,p.x+x,p.y+H,p.z+z);}
   return b(Math.min(p.x,p.bx)-.11,Math.min(p.y,p.by)-T_,Math.min(p.z,p.bz)-.11,Math.max(p.x,p.bx)+.11,Math.max(p.y,p.by)+T_,Math.max(p.z,p.bz)+.11);
@@ -73,7 +76,7 @@ const bare=p=>({kind:p.kind,x:p.x,z:p.z,y:p.y,ax:p.ax});
 const mid=p=>p.kind==='beam'?{x:(p.x+p.bx)/2,z:(p.z+p.bz)/2,X:p.z===p.bz}:{x:p.x,z:p.z,X:p.ax==='x'};
 function clash(a,b){
   if(a.kind!==b.kind)return false;const p=mid(a),q=mid(b),x=Math.abs(p.x-q.x),z=Math.abs(p.z-q.z),y=Math.abs(a.y-b.y);
-  if(a.kind==='deck')return x<1.9&&z<1.9&&y<.6;if(a.kind==='post')return x<.3&&z<.3&&y<H-.1;
+  if(a.kind==='fire')return Math.hypot(x,z)<1.6&&y<2;if(a.kind==='deck')return x<1.9&&z<1.9&&y<.6;if(a.kind==='post')return x<.3&&z<.3&&y<H-.1;
   return p.X===q.X&&(p.X?x:z)<1.9&&(p.X?z:x)<.3&&y<(a.kind==='beam'?.2:H-.1);
 }
 // На чём держится постройка: от земли вверх, а вбок от опоры не дальше SPAN деталей. Возвращает всё, что повисло
@@ -91,7 +94,8 @@ function grounded(p,b){const base=p.base??p.kind!=='beam';return p.g===undefined
 export function plan(kind,hit,parts,o,d,me){
   const gd=hit?Math.hypot(hit.x-o.x,hit.y-o.y,hit.z-o.z):Infinity,limit=Math.min(REACH,gd);
   const h=rayParts(parts,o,d,limit),top=rayTops(parts,o,d,h?h.t:limit),aim=top||h;let part=null,say='',why='';
-  if(aim){[part,say]=kind==='bar'?planBar(aim,o,d):kind==='deck'?planDeck(aim,parts,o,d):planPanel(aim,d);part={...part,base:false};}
+  if(kind==='fire'){if(hit){part={kind:'fire',x:Math.round(hit.x*4)/4,z:Math.round(hit.z*4)/4,y:Math.round(hit.y*20)/20,base:true};say='на землю';if(gd>REACH)why='Подойди ближе';}}
+  else if(aim){[part,say]=kind==='bar'?planBar(aim,o,d):kind==='deck'?planDeck(aim,parts,o,d):planPanel(aim,d);part={...part,base:false};}
   else if(hit){
     const n=(a,b)=>Math.hypot(a.x-hit.x,a.z-hit.z)-Math.hypot(b.x-hit.x,b.z-hit.z),by=kind==='deck'?parts.filter(p=>p.kind==='deck'&&Math.hypot(p.x-hit.x,p.z-hit.z)<7).sort(n)[0]:null,y=Math.round(hit.y*4)/4;
     const odd=(v,q)=>q===undefined?Math.round(v):Math.round((v-q)/2)*2+q;
@@ -128,6 +132,7 @@ const HOLD={panel:2.6,deck:3.2,beam:4.4,post:5.2,dam:5};
 const hash=p=>{const v=Math.sin(p.x*12.9+p.z*78.2+(p.y||0)*37.7)*43758.5;return v-Math.floor(v);};
 // s: {g земля, d глубина, vx, vz}. Возвращает true, когда деталь сломана
 export function wear(p,s,dt,box=partBox(p)){
+  if(p.kind==='fire')return s.d>.22; // вода гасит и размывает
   const wet=clamp((s.g+s.d-box.lo.y)/(box.hi.y-box.lo.y),0,1),v=s.d<.15?0:Math.hypot(s.vx,s.vz)*Math.sqrt(wet),over=v/(HOLD[p.kind]*(.85+.3*hash(p)))-1;
   p.hurt=Math.max(0,(p.hurt||0)+(over>0?over*1.2:-.03)*dt);return p.hurt>1;
 }

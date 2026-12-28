@@ -22,7 +22,7 @@
 <button id="take" class="chip" hidden>Взять</button>
 <div id="aim" hidden><span id="handHint" role="status"></span><div id="handProgress" hidden><i></i></div></div>
 <div id="hands" hidden role="group" aria-label="Что в руках">
-  <div id="handBuild" hidden role="group" aria-label="Что строить"><button data-part="bar">Брус<b></b></button><button data-part="deck">Пол<b></b></button><button data-part="panel">Стена<b></b></button><button data-part="wall">Запруда<b></b></button></div>
+  <div id="handBuild" hidden role="group" aria-label="Что строить"><button data-part="bar">Брус<b></b></button><button data-part="deck">Пол<b></b></button><button data-part="panel">Стена<b></b></button><button data-part="wall">Запруда<b></b></button><button data-part="fire">Костёр<b></b></button></div>
   <div id="handTools">
     <button data-hand="hands" aria-pressed="true"><span>1</span><svg viewBox="0 0 24 24"><path d="M7 12V6a1.500 1.500 0 0 1 3 0v5V4.500a1.500 1.500 0 0 1 3 0V11V5.500a1.500 1.500 0 0 1 3 0V12V8a1.500 1.500 0 0 1 3 0v7c0 4-2.500 6.500-6 6.500-3 0-4.500-1.500-6-4l-2.700-4.500c-.8-1.500 1.200-2.700 2.200-1.500z"/></svg>Руки</button>
     <button data-hand="axe" aria-pressed="false"><span>2</span><svg viewBox="0 0 24 24"><path d="M4 21 15 7M12 4c3-2 7-1 9 2-1 2-2 4-2 6-3-1-6-3-7-8z"/></svg>Топор</button>
@@ -31,26 +31,37 @@
   </div>
 </div>
 
-<button id="undo" class="chip" disabled aria-label="Отменить последнее действие"><svg viewBox="0 0 24 24"><path d="M8 5 3.500 9.500 8 14M4 9.500h10a5.500 5.500 0 0 1 0 11H9"/></svg></button>
+<div id="hurt"></div>
+<div id="vitals" hidden>
+  <div class="v" id="v-hp" role="meter" aria-label="Здоровье" aria-valuemin="0" aria-valuemax="100"><svg viewBox="0 0 24 24"><path d="M12 20C5 15 3 11.500 3 8.500A4.500 4.500 0 0 1 12 7a4.500 4.500 0 0 1 9 1.500C21 11.500 19 15 12 20z"/></svg><i></i></div>
+  <div class="v" id="v-food" role="meter" aria-label="Сытость" aria-valuemin="0" aria-valuemax="100"><svg viewBox="0 0 24 24"><circle cx="8" cy="15" r="4"/><circle cx="16.500" cy="16" r="4"/><path d="M8 11c0-4 3-7 8-8-1 3-1 6 .5 9"/></svg><i></i></div>
+  <div class="v" id="v-water" role="meter" aria-label="Вода" aria-valuemin="0" aria-valuemax="100"><svg viewBox="0 0 24 24"><path d="M12 3c4 5 6 8 6 11a6 6 0 0 1-12 0c0-3 2-6 6-11z"/></svg><i></i></div>
+  <div class="v" id="v-warm" role="meter" aria-label="Тепло" aria-valuemin="0" aria-valuemax="100"><svg viewBox="0 0 24 24"><path d="M12 3c1 4 6 6 6 11.500a6 6 0 0 1-12 0c0-2.500 1.500-4 2.500-5.500.5 1.500 1.500 2 2 2C11 9 10.500 6 12 3z"/></svg><i></i></div>
+  <p><span id="v-info"></span> <b id="v-trend"></b></p>
+</div>
+<div id="dead" hidden role="alertdialog" aria-labelledby="deadWhy"><div><h2 id="deadWhy"></h2><p id="deadInfo"></p><button id="again">Начать снова</button></div></div>
+
+<button id="undo" class="chip creative" disabled aria-label="Отменить последнее действие"><svg viewBox="0 0 24 24"><path d="M8 5 3.500 9.500 8 14M4 9.500h10a5.500 5.500 0 0 1 0 11H9"/></svg></button>
 <div id="top">
-  <button id="walk" class="chip">Пешком</button>
-  <button id="speed" class="chip">Время ×1</button>
+  <button id="walk" class="chip creative">Пешком</button>
+  <button id="speed" class="chip creative">Время ×1</button>
   <button id="menuB" class="chip" aria-label="Меню">Меню</button>
 </div>
 
 <div id="menu" hidden>
+  <div id="mode" role="group" aria-label="Режим игры"><button data-mode="creative">Креатив</button><button data-mode="survival">Выживание</button></div>
   <p id="fps"></p>
   <label class="row">Сезон<select id="season"><option value="winter">Зима</option><option value="summer">Лето</option></select></label>
-  <label class="row">Погода
+  <label class="row creative">Погода
     <select id="sky"><option value="auto">Меняется сама</option><option value="calm">Штиль</option><option value="clear">Ясно</option><option value="windy">Ветрено</option><option value="rain">Дождь</option><option value="storm">Шторм</option></select>
   </label>
   <p id="windV"></p>
-  <label class="row">Размыв земли <b id="eroV"></b><input id="ero" type="range" min="0" max="3" step="1"></label>
-  <label class="row">Время суток <b id="hourV"></b><input id="hour" type="range" min="0" max="23.75" step="0.25" value="9.5"></label>
-  <label class="row">Длительность суток <select id="dayMinutes"><option value="30">30 мин</option><option value="60">60 мин</option><option value="90" selected>90 мин</option><option value="120">120 мин</option><option value="180">180 мин</option></select></label>
-  <button id="clock" class="wide">Время идёт само</button>
-  <button id="tsu" class="wide">Пустить цунами</button>
-  <button id="mega" class="wide">Пустить мегацунами</button>
+  <label class="row creative">Размыв земли <b id="eroV"></b><input id="ero" type="range" min="0" max="3" step="1"></label>
+  <label class="row creative">Время суток <b id="hourV"></b><input id="hour" type="range" min="0" max="23.75" step="0.25" value="9.5"></label>
+  <label class="row creative">Длительность суток <select id="dayMinutes"><option value="30">30 мин</option><option value="60">60 мин</option><option value="90" selected>90 мин</option><option value="120">120 мин</option><option value="180">180 мин</option></select></label>
+  <button id="clock" class="wide creative">Время идёт само</button>
+  <button id="tsu" class="wide creative">Пустить цунами</button>
+  <button id="mega" class="wide creative">Пустить мегацунами</button>
   <button id="full" class="wide" hidden>Во весь экран</button>
   <button id="snd" class="wide">Выключить звук</button>
   <button id="fresh" class="wide">Новый остров</button>
@@ -63,7 +74,7 @@
   <p id="help"></p>
 </div>
 
-<button id="edit" class="chip" aria-expanded="false" aria-label="Редактор"><svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16zM13 7l4 4"/></svg>Редактор</button>
+<button id="edit" class="chip creative" aria-expanded="false" aria-label="Редактор"><svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16zM13 7l4 4"/></svg>Редактор</button>
 <div id="dock" inert>
   <div id="tools">
     <button data-t="1"><svg viewBox="0 0 24 24"><path d="M14 10 20 4M18 2l4 4M14.500 9.500 7 10l-4 7c0 2.500 1.500 4 4 4l7-4 .5-7.500z"/></svg>Копать</button>
@@ -99,7 +110,7 @@
   </div>
 </div>
 <div id="tip" role="status"></div>
-<div id="load"><div><h1>Physica 3D</h1><p id="msg">Поднимаю остров со дна</p><div id="bar"><i></i></div></div></div>
+<div id="load"><div><h1>Physica 3D</h1><p id="msg">Поднимаю остров со дна</p><div id="bar"><i></i></div><div id="pick" hidden><button data-mode="creative"><b>Креатив</b>Редактор, погода и цунами в твоих руках</button><button data-mode="survival"><b>Выживание</b>Еда, вода, тепло и только то, что добудешь сам</button></div></div></div>
 <script type="module" src="js/main.js"></script>
 </body>
 </html>

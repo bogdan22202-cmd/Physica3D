@@ -15,6 +15,7 @@ import { hydroMesh } from './hydro.js';
 import { treeKey } from './manual.js';
 import { timberAxis } from './timber.js';
 import { Held } from './held.js';
+import { Camp } from './camp.js';
 
 export const SUN = new T.Vector3(-0.52, 0.5, 0.42).normalize(); // откуда светит: днём солнце, ночью луна
 // Растения разложены по участкам 168 м: невидимый участок отбрасывается целиком
@@ -56,7 +57,7 @@ export class View {
     this.r = renderer; this.q = { ...TIERS[tier] }; this.tier = tier; this.scene = new T.Scene(); this.wet = new T.Scene(); this.shade = new T.Scene(); this.cam = new T.PerspectiveCamera(58, 1, 0.25, 40000); this.cam.rotation.order = 'YXZ';
     this.P = new Passes(renderer); const q = this.q, [nz, wv] = noiseTextures(), v = (value) => ({ value });
     this.mats = buildMaterials(this.P, q.mat); this.ocean = new Ocean(renderer, q.fft); this.waves = 1.7;
-    this.u = { uZN: v(0.25), uCam: v(new T.Vector3()), uSun: v(SUN), uSunC: v(new T.Vector3()), uAmbT: v(new T.Vector3()), uAmbB: v(new T.Vector3()), uClock: v(0), uRainy: v(0), uSkyMix: v(0), tSkyA: v(null), tSkyB: v(null), tNoise: v(nz), tWaves: v(wv), tMat: v(this.mats.texture), tH: v(null), tHa: v(null), s0: v(null), s0a: v(null), s1a: v(null), s2a: v(null), uFlowClock: v(0), s1: v(null), s2: v(null), tLight: v(null), tL0: v(null), tTrees: v(null), tG: v(null), tP1: v(null), tScene: v(null), tDepth: v(null), tShadow: v(null), tShadow2: v(null), uShM2: v(new T.Matrix4()), uShP2: v(new T.Vector4()), tSoil: v(null), tSoil0: v(null), tWind: v(null), uWind: v(new T.Vector4(1, 0, 1, 0)), uGO: v(new T.Vector2()), uNight: v(0), tLogs: v(null), uSub: v(new T.Vector4()), tLogB: v(null), tGa: v(null), uMixG: v(1), uPuff: v(420), tTrees_: v(null), uFlH: v(1), tDisp: v(this.ocean.d.texture), tSlope: v(null), uMix: v(1), uK: v(q.K), uFn: v(q.fft), uFin: v(q.fin), uFlood: v(0), uTs: v(new T.Vector4()), uFw: v(new T.Vector2()), uShM: v(new T.Matrix4()), uShP: v(new T.Vector4(0, 0, q.taps, 0)), uRes: v(new T.Vector4()), uSSR: v(q.ssr), uTier: v(tier), uMS: v(q.msaa), uR: v(6), uTool: v(0), N: v(1), L: v(1) };
+    this.u = { uZN: v(0.25), uFire: v(new T.Vector4()), uFireK: v(1), uCam: v(new T.Vector3()), uSun: v(SUN), uSunC: v(new T.Vector3()), uAmbT: v(new T.Vector3()), uAmbB: v(new T.Vector3()), uClock: v(0), uRainy: v(0), uSkyMix: v(0), tSkyA: v(null), tSkyB: v(null), tNoise: v(nz), tWaves: v(wv), tMat: v(this.mats.texture), tH: v(null), tHa: v(null), s0: v(null), s0a: v(null), s1a: v(null), s2a: v(null), uFlowClock: v(0), s1: v(null), s2: v(null), tLight: v(null), tL0: v(null), tTrees: v(null), tG: v(null), tP1: v(null), tScene: v(null), tDepth: v(null), tShadow: v(null), tShadow2: v(null), uShM2: v(new T.Matrix4()), uShP2: v(new T.Vector4()), tSoil: v(null), tSoil0: v(null), tWind: v(null), uWind: v(new T.Vector4(1, 0, 1, 0)), uGO: v(new T.Vector2()), uNight: v(0), tLogs: v(null), uSub: v(new T.Vector4()), tLogB: v(null), tGa: v(null), uMixG: v(1), uPuff: v(420), tTrees_: v(null), uFlH: v(1), tDisp: v(this.ocean.d.texture), tSlope: v(null), uMix: v(1), uK: v(q.K), uFn: v(q.fft), uFin: v(q.fin), uFlood: v(0), uTs: v(new T.Vector4()), uFw: v(new T.Vector2()), uShM: v(new T.Matrix4()), uShP: v(new T.Vector4(0, 0, q.taps, 0)), uRes: v(new T.Vector4()), uSSR: v(q.ssr), uTier: v(tier), uMS: v(q.msaa), uR: v(6), uTool: v(0), N: v(1), L: v(1) };
     const mat = (vs, fs, o = {}) => new T.RawShaderMaterial({ glslVersion: T.GLSL3, vertexShader: vs, fragmentShader: fs, uniforms: this.u, ...o }), DS = { side: T.DoubleSide };
     this.sky = new Sky(this.P, this.u, buildNoise3D(q.n3), ...q.sky); this.post = new Post(this.P, q);
     this.lit = new T.WebGLRenderTarget(768, 768, { depthBuffer: false, minFilter: T.LinearFilter, magFilter: T.LinearFilter }); this.mLit = this.P.mat(X.LIT_F(CLOUD), this.u); this.u.tLight.value = this.lit.texture;
@@ -102,6 +103,7 @@ export class View {
     const key = out.map((o) => o[1]).join(); if (key === g.key) return; g.key = key; out.sort((a, b) => a[0] - b[0]); const A = g.geometry.attributes.aG; let n = 0; for (const [, i] of out) { A.array.set(g.cells[i], n * 4); n += g.cells[i].length / 4; } g.geometry.instanceCount = n; A.clearUpdateRanges(); A.addUpdateRange(0, n * 4); A.needsUpdate = true; g.count = n;
   }
   get held() { return this.held_ ||= new Held(this); }
+  get camp() { return this.camp_ ||= new Camp(this); }
   add(sc, m, order) { m.frustumCulled = false; m.renderOrder = order; sc.add(m); return m; }
   setIsland(sim, isl) {
     this.island.forEach(([s, m]) => { s.remove(m); m.geometry.dispose(); }); this.island = []; this.u.tTrees.value?.dispose(); this.u.tTrees.value=null; const put = (s, g, m, o) => { const x = this.add(s, new T.Mesh(g, m), o); this.island.push([s, x]); return x; };

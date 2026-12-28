@@ -3,11 +3,12 @@ import { WORLD, WORLD_OLD, SEA_DEPTH, stretch } from './island.js';
 const open = () => new Promise((ok, no) => { const r = indexedDB.open('physica3d', 1); r.onupgradeneeded = () => r.result.createObjectStore('s'); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
 const run = async (mode, f) => { const db = await open(); try { return await new Promise((ok, no) => { const t = db.transaction('s', mode), q = f(t.objectStore('s')); t.oncomplete = () => ok(q.result); t.onerror = t.onabort = () => no(t.error); }); } finally { db.close(); } };
 // Новый большой остров лежит под своим именем: сохранение прежнего маленького не трогаем
-export const saveIsland = (d) => run('readwrite', (s) => s.put(d, 'island2'));
+// У каждого режима свой остров: slot '' это креатив, '.survival' выживание
+export const saveIsland = (d, slot = '') => run('readwrite', (s) => s.put(d, 'island2' + slot));
 // То, что долго придумывать (рельеф, деревья, камни), хранится рядом и берётся готовым при следующем запуске
-export const saveMade = (key, m) => run('readwrite', (s) => s.put({ key, ...m }, 'made'));
-export async function loadMade(key) { const d = await run('readonly', (s) => s.get('made')); return d?.key === key ? d : null; }
-export async function loadIsland(N) { const d = await run('readonly', (s) => s.get('island2')); return d && resample(d, N); }
+export const saveMade = (key, m, slot = '') => run('readwrite', (s) => s.put({ key, ...m }, 'made' + slot));
+export async function loadMade(key, slot = '') { const d = await run('readonly', (s) => s.get('made' + slot)); return d?.key === key ? d : null; }
+export async function loadIsland(N, slot = '') { const d = await run('readonly', (s) => s.get('island2' + slot)); return d && resample(d, N); }
 
 // Если сменили точность, переносим рельеф и воду на другую сетку
 export function resample(d, N) {

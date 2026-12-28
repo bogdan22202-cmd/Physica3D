@@ -2,6 +2,7 @@
 // при смене точности воды стенки и насосы заново привязываются к сетке.
 import * as T from '../lib/three.min.js';
 import { WORLD } from './island.js';
+import { FIRE_GLSL } from './camp.js';
 
 export const MAX_HYDRO = 48;
 export const copyHydro = (items = []) => items.map(s => ({ ...s, a: { ...s.a }, b: { ...s.b } }));
@@ -119,12 +120,14 @@ export function hydroMesh(items,N,pending,uniforms,guide=false,parts=[]) {
     else if(p.kind==='panel'){const X=p.ax==='x',at=(u,v,y0,y1,w,c)=>X?box(p.x+u,p.z,p.x+v,p.z,p.y+y0,p.y+y1,w,c,p.y+y0,p.y+y1,2):box(p.x,p.z+u,p.x,p.z+v,p.y+y0,p.y+y1,w,c,p.y+y0,p.y+y1,2);
       for(let i=0;i<7;i++)at(-1,1,i*.314,i*.314+.30,.1+.02*(i%2),i%2?trimCol:beamCol);at(-.94,-.82,0,2.2,.17,trimCol);at(.82,.94,0,2.2,.17,trimCol);}
   }
+  // Костёр как деталь виден здесь только в подсказке, горящий рисует camp.js
+  if(guide)for(const p of parts)if(p.kind==='fire')for(let i=0;i<5;i++){const a=i*1.257,x=Math.cos(a)*.42,z=Math.sin(a)*.42;box(p.x+x,p.z+z,p.x,p.z,p.y,p.y+.14,.12,beamCol,p.y+.6,p.y+.74,2);}
   if(pending)marker(pending.x,pending.y,pending.z,[.95,.60,.10]);
   if(!P.length)return null;
   const g=new T.BufferGeometry();g.setAttribute('position',new T.BufferAttribute(new Float32Array(P),3));g.setAttribute('aColor',new T.BufferAttribute(new Float32Array(C),3));g.setAttribute('aWood',new T.BufferAttribute(new Float32Array(Wood),1));
   const m=new T.RawShaderMaterial({glslVersion:T.GLSL3,side:T.DoubleSide,uniforms,
     vertexShader:`precision highp float; uniform mat4 modelViewMatrix,projectionMatrix; in vec3 position,aColor; in float aWood; out vec3 col,vWorld; out float dist,vWood; void main(){vec4 p=modelViewMatrix*vec4(position,1.);dist=length(p.xyz);col=aColor;vWorld=position;vWood=aWood;gl_Position=projectionMatrix*p;}`,
-    fragmentShader:`precision highp float; uniform vec3 uSunC,uAmbT; uniform float uNight; in vec3 col,vWorld; in float dist,vWood; out vec4 o; void main(){float wood=1.; if(vWood>.5){float long_=vWorld.x+vWorld.z;float grain=.91+.09*sin(vWorld.y*24.+sin(long_*.3)*2.)+.045*sin(vWorld.y*70.+long_*.5);float line=smoothstep(.035,.14,fract(vWorld.y/.42));float board=.91+.09*sin(floor(vWorld.y/.42)*7.1);wood=vWood<1.5?mix(.7,1.,line)*grain*board:.94+.07*sin(long_*13.+sin(vWorld.y*2.));}vec3 c=wood*col*(.25+uAmbT*.55+uSunC*.28);c=mix(c,vec3(.15,.26,.30),1.-exp(-dist*.00012));o=vec4(c,1.);}`
+    fragmentShader:`precision highp float; uniform vec3 uSunC,uAmbT; uniform float uNight; ${FIRE_GLSL} in vec3 col,vWorld; in float dist,vWood; out vec4 o; void main(){float wood=1.; if(vWood>.5){float long_=vWorld.x+vWorld.z;float grain=.91+.09*sin(vWorld.y*24.+sin(long_*.3)*2.)+.045*sin(vWorld.y*70.+long_*.5);float line=smoothstep(.035,.14,fract(vWorld.y/.42));float board=.91+.09*sin(floor(vWorld.y/.42)*7.1);wood=vWood<1.5?mix(.7,1.,line)*grain*board:.94+.07*sin(long_*13.+sin(vWorld.y*2.));}vec3 c=wood*col*(.25+uAmbT*.55+uSunC*.28+fireLit(vWorld,normalize(cross(dFdx(vWorld),dFdy(vWorld))))*.8);c=mix(c,vec3(.15,.26,.30),1.-exp(-dist*.00012));o=vec4(c,1.);}`
   });
   const mesh=new T.Mesh(g,m);mesh.frustumCulled=false;mesh.renderOrder=2;return mesh;
 }

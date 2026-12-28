@@ -5,10 +5,10 @@ import { WORLD, SEA_DEPTH } from './island.js';
 import { SCALES } from './ocean.js';
 import { TSU, LOGS } from './sim.js';
 import { PREC } from './fullscreen.js';
+import { FIRE_GLSL } from './camp.js';
 const W = WORLD.toFixed(1), HW = (WORLD / 2).toFixed(1);
 
-export const COMMON = `${PREC}${WINTER_GLSL}
-uniform vec3 uCam,uSun,uSunC,uAmbT,uAmbB; uniform float uClock,uRainy,uSkyMix; uniform vec4 uSub; uniform sampler2D tNoise,tWaves,tSkyA,tSkyB;
+export const COMMON = `${PREC}${WINTER_GLSL}${FIRE_GLSL}uniform vec3 uCam,uSun,uSunC,uAmbT,uAmbB; uniform float uClock,uRainy,uSkyMix; uniform vec4 uSub; uniform sampler2D tNoise,tWaves,tSkyA,tSkyB;
 vec2 skyUV(vec3 d){ return vec2(atan(d.z,d.x)*.15915494+.5, sqrt(clamp(d.y,.0000,1.))); }
 vec4 skyMap(vec3 d){ vec2 u=skyUV(d); return mix(textureLod(tSkyA,u,0.),textureLod(tSkyB,u,0.),uSkyMix); }
 vec3 sky(vec3 d){ return skyMap(d).rgb; }
@@ -195,7 +195,7 @@ void main(){ vec3 gx=dFdx(vP),gy=dFdy(vP); vec2 uv=vP.xz/${W}+.5; float dist=len
     float clearBed=smoothstep(.02,.45,d)*(1.-smoothstep(.8,3.8,d))*(1.-mud(g.w))*(1.-uRainy);
     sunL*=1.+(focus-.30)*.78*clearBed*(1.-smoothstep(65.,130.,dist))*smoothstep(.5,1.8,vP.y);
   }
-  c=c*(sunL+amb(n)*ao*mix(.74,1.,sh));
+  c=c*(sunL+amb(n)*ao*mix(.74,1.,sh)+fireLit(vP,n));
   float gl=wet*(1.-w.w*.8)*(1.-w.x*.25)*smoothstep(.06,.0,vD); if(gl>.01){ vec3 sn=normalize(mix(gn,n,.45)), R=reflect(-V,sn); R.y=abs(R.y)+.02; float F=.03+.6*pow(1.-clamp(dot(sn,V),0.,1.),5.); vec3 H_=normalize(V+uSun); c+=gl*(sky(normalize(R))*F*ao+uSunC*sh*nl*(.35*pow(max(dot(sn,H_),0.),90.))); }
   c+=cg*w.w*uSunC*sh*pow(max(dot(-V,uSun),0.),4.)*.55;
   // дальние реки и озёра рисует сама земля: так русло не рвётся на крупных плитках
@@ -211,7 +211,7 @@ void main(){ vec3 gx=dFdx(vP),gy=dFdy(vP); vec2 uv=vP.xz/${W}+.5; float dist=len
       rim=textureLod(tTrail,tc+uSun.xz*.002,0.).r-track;
     }
     float grain=texture(tNoise,vP.xz*.047).x;
-    vec3 snowLight=uSunC*sh*max(dot(normalize(gn+.19*n),uSun),0.)+amb(gn)*ao;
+    vec3 snowLight=uSunC*sh*max(dot(normalize(gn+.19*n),uSun),0.)+amb(gn)*ao+fireLit(vP,gn);
     vec3 white=mix(vec3(.84,.92,1.),vec3(.27,.45,.65),track);
     c=mix(c,white*snowLight*(.78+.21*grain+.17*rim),frost);
     if(uFreeze>.5&&rv>0.&&iceDepth(vP.xz,b.x+b.y,b.y,length(g.xy))>0.)
@@ -393,7 +393,7 @@ void main(){ float dist=length(vP-uCam); vec3 V=(uCam-vP)/dist, n=normalize(vN+v
   else { al*=.50+.95*q; tr=vE.z<1.5?.45:vE.z<2.5?.9:vE.z<3.5?.85:.25; ao=vE.z<1.5?.55+.6*vE.x:vE.z<2.5?.95:vE.z<3.5?.50+.65*smoothstep(.0,1.1,length(vN)):.7+.45*vE.x; }
   if(uWinter>.5&&vE.z>.5)al=mix(al,vec3(.87,.94,1.),smoothstep(.15,.78,n.y+.33*q));
   float li=texture(tLight,vP.xz/${W}+.5).x; if(li>.01) li*=treeShadow(vP,n*.6,2.5); float nl=dot(n,uSun), dif=vE.z<.5?max(nl,0.):max(nl*.68+.32,0.); float back=pow(max(dot(-V,uSun),0.),3.)*tr;
-  vec3 c=al*(uSunC*dif*li+(amb(n)+uSunC*vec3(.050,.060,.022))*ao*1.25); c+=al*vec3(1.25,1.15,.45)*uSunC*back*li*.9;
+  vec3 c=al*(uSunC*dif*li+(amb(n)+uSunC*vec3(.050,.060,.022))*ao*1.25+fireLit(vP,n)); c+=al*vec3(1.25,1.15,.45)*uSunC*back*li*.9;
   if(vE.z>.5){ vec3 H_=normalize(V+uSun); c+=uSunC*li*pow(max(dot(n,H_),0.),18.)*.035+sky(vec3(0.,1.,0.))*pow(1.-clamp(dot(n,V),0.,1.),4.)*.03*ao; } else c*=1.;
   o=vec4(fog(c,vP),a); }`;
 export const TREE_S = `${PREC}${LEAF} in vec3 vE; in float vY; out vec4 o; void main(){ float q; if(leafA(vE,vY,q)<.42) discard; o=vec4(1.); }`;
