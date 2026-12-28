@@ -37,15 +37,30 @@ vec2 unrot(vec2 v, int k){ return k==1?v*mat2(.921,.389,-.389,.921):k==2?v*mat2(
 export const GRID_V = (water) => `${PREC}
 in vec3 position; in vec4 aN; uniform mat4 viewMatrix,projectionMatrix; uniform sampler2D tH,tHa; uniform sampler2DArray tDisp; uniform int N; uniform float uK,uMix,uFn; uniform vec3 uCam;
 out vec3 vP; out float vD; ${water ? `uniform sampler2D s1a,s1; out vec2 vBedFoam; out vec3 vAt; out vec2 vQ; out float vH,vT; ${LS}${TSU}` : 'uniform sampler2D s1a,s1,s2a,s2; out vec4 vSurface,vFlow;'}
-vec4 bl(sampler2D t, vec2 q){ ivec2 i=ivec2(floor(q)),m=ivec2(N-1),o=ivec2(0); vec2 f=q-vec2(i); return mix(mix(texelFetch(t,clamp(i,o,m),0),texelFetch(t,clamp(i+ivec2(1,0),o,m),0),f.x),mix(texelFetch(t,clamp(i+ivec2(0,1),o,m),0),texelFetch(t,clamp(i+1,o,m),0),f.x),f.y); }
+// Покрытие считаем до интерполяции. Глубина реки не должна расширять её на сухой берег.
+vec4 bl(sampler2D t, vec2 q){
+  ivec2 i=ivec2(floor(q)),m=ivec2(N-1),o=ivec2(0); vec2 f=fract(q);
+  vec4 a=texelFetch(t,clamp(i,o,m),0), b=texelFetch(t,clamp(i+ivec2(1,0),o,m),0);
+  vec4 c=texelFetch(t,clamp(i+ivec2(0,1),o,m),0), d=texelFetch(t,clamp(i+1,o,m),0);
+  vec4 wet=smoothstep(vec4(.004),vec4(.019),vec4(a.z,b.z,c.z,d.z));
+  vec4 h=mix(mix(a,b,f.x),mix(c,d,f.x),f.y);
+  h.z=mix(mix(wet.x,wet.y,f.x),mix(wet.z,wet.w,f.x),f.y);
+  return h;
+}
 void main(){ vec2 g=position.xz, w=aN.xy+g*aN.z; float d=distance(vec3(w.x,0.,w.y),uCam), m=clamp((d/(2.*aN.w*uK)-.85)/.15,0.,1.); g-=fract(g*.5)*2.*m; w=aN.xy+g*aN.z; vec2 q=(w/${W}+.5)*float(N)-.5;
-  vec4 h=mix(bl(tHa,q),bl(tH,q),uMix); ${water ? `vBedFoam=mix(textureLod(s1a,w/${W}+.5,0.).xz,textureLod(s1,w/${W}+.5,0.).xz,uMix);
-  float st=aN.z*(1.+m); vT=max(smoothstep(${(WORLD * 0.44).toFixed(1)},${(WORLD * 0.49).toFixed(1)},max(abs(w.x),abs(w.y))),smoothstep(9.,14.,-h.y))*smoothstep(0.,2.,uTs.w); vec2 ts=tsu(w,st*2.4); h.x=mix(h.x,ts.x,vT); vD=h.x-h.y; vAt=seaAtt(-h.y,h.x); vQ=w; vec3 D=vec3(0.); if(uTs.w>0.) D.xz+=uTs.xy*max(h.x-3.,0.)*.42*smoothstep(-1.,4.,-h.y);
+  vec4 h=mix(bl(tHa,q),bl(tH,q),uMix);
+  // Одинаковая кромка для ближней воды, влажной земли и дальних рек.
+  float bankMask=smoothstep(.25,1.5,h.y);
+  float shore=mix(1.,smoothstep(.49,.68,h.z),bankMask);
+  float edgeDepth=mix(h.x-h.y,mix(min(h.x-h.y,(h.z-.52)*1.6),h.x-h.y,smoothstep(.52,.92,h.z)),bankMask);
+   ${water ? `vBedFoam=mix(textureLod(s1a,w/${W}+.5,0.).xz,textureLod(s1,w/${W}+.5,0.).xz,uMix);
+  float st=aN.z*(1.+m); vT=max(smoothstep(${(WORLD * 0.44).toFixed(1)},${(WORLD * 0.49).toFixed(1)},max(abs(w.x),abs(w.y))),smoothstep(9.,14.,-h.y))*smoothstep(0.,2.,uTs.w); vec2 ts=tsu(w,st*2.4); h.x=mix(h.x,ts.x,vT); vD=mix(edgeDepth,h.x-h.y,vT); vAt=seaAtt(-h.y,h.x); vQ=w; vec3 D=vec3(0.); if(uTs.w>0.) D.xz+=uTs.xy*max(h.x-3.,0.)*.42*smoothstep(-1.,4.,-h.y);
   for(int k=0;k<3;k++){ if(vAt[k]<.001) continue; float l=log2(st*uFn/LS[k])+.3; if(l>6.5) continue; vec3 e=textureLod(tDisp,vec3(seaUV(w,k),float(k)),max(l,0.)).xyz; e.xz=unrot(e.xz,k); D+=e*vAt[k]; }
   vH=D.y+h.x*smoothstep(3.,1.,abs(h.x))+max(h.x-4.,0.)*.09; vP=vec3(w.x+D.x,h.x+D.y,w.y+D.z);` : `vec2 uv=w/${W}+.5;
   vSurface=mix(textureLod(s1a,uv,0.),textureLod(s1,uv,0.),uMix);
   vFlow=mix(textureLod(s2a,uv,0.),textureLod(s2,uv,0.),uMix);
-  vP=vec3(w.x,h.y,w.y); vD=h.x-h.y;`}
+  vSurface.yz*=shore;
+  vP=vec3(w.x,h.y,w.y); vD=edgeDepth;`}
   gl_Position=projectionMatrix*viewMatrix*vec4(vP,1.); }`;
 
 // Смытые деревья на воде и на берегу; tL: место, поворот, состояние
