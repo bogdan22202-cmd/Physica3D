@@ -1,4 +1,5 @@
 import { WINTER_GLSL } from './winter.js';
+import { ICE_GLSL } from './ice-look.js';
 // Шейдеры сцены. Всё считается в линейном HDR, цвет в вид для экрана переводит post.js
 import { WORLD, SEA_DEPTH } from './island.js';
 import { SCALES } from './ocean.js';
@@ -145,7 +146,7 @@ void main(){ vA=0.; vU=position.xy; gl_Position=vec4(2.,2.,2.,1.); float S=uPuff
   ivec2 c=ivec2(uv*float(N)); float sl=texelFetch(tG,c,0).w; vec4 H=mix(texelFetch(tHa,c,0),texelFetch(tH,c,0),uMix), b=mix(textureLod(s1a,uv,0.),textureLod(s1,uv,0.),uMix); vec2 v=mix(textureLod(s2a,uv,0.),textureLod(s2,uv,0.),uMix).xy, g=textureLod(s0,uv,0.).xy; float sp=length(v), wet=smoothstep(4.5,8.,sp)*smoothstep(.25,.7,b.z)*smoothstep(.3,1.2,H.z)*smoothstep(-1.,1.5,H.y), dust=smoothstep(.12,.5,sl)*step(H.z,.1); float a=max(wet,dust); if(a<.03) return; vW=step(dust,wet);
   vec3 P=vec3(p.x,max(H.x,H.y),p.y); vec2 d=vW>.5?v/max(sp,.1):-g/max(length(g),.1); float D=distance(P,uCam); P.xz+=d*t*(vW>.5?9.:14.); float bg=sqrt(uFlH); P.y+=vW>.5?(t*15.-t*t*15.)*bg+.5:1.+t*6.; float R=vW>.5?(2.+7.*t)*bg*(.6+.8*aG.w):(3.+9.*t)*(.7+.6*aG.w); vA=a*smoothstep(0.,.15,t)*smoothstep(1.,.4,t)*(vW>.5?.42:.34)*smoothstep(3.,14.,D)*smoothstep(S*.95,S*.6,D); vec4 q=viewMatrix*vec4(P,1.); q.xy+=position.xy*R; gl_Position=projectionMatrix*q; }`;
 export const PUFF_F = `${PREC} in vec2 vU; in float vA,vW; out vec4 o; uniform vec3 uSunC,uAmbT,uSun; uniform sampler2D tNoise; void main(){ float r=length(vU); if(r>1.||vA<=0.) discard; float a=vA*(1.-r*r)*(.3+1.2*texture(tNoise,vU*.16+vA*.5).r); vec3 c=mix(vec3(.42,.31,.21),vec3(1.),vW); o=vec4((uSunC*max(uSun.y,.1)*.34+uAmbT*.8)*c*a,a); }`;
-export const LAND_F = `${COMMON}${SHADOW}
+export const LAND_F = `${COMMON}${ICE_GLSL}${SHADOW}
 in vec3 vP; in float vD; layout(location=0) out vec4 o; in vec4 vSurface,vFlow; uniform sampler2D tTrail; uniform vec2 uTrailCenter; uniform float uMix,uFlowClock; uniform sampler2D s0a,s0,tLight,tTrees,tP1,tH,tSoil,tSoil0; uniform sampler2DArray tMat; uniform float uR,uFin; uniform int uTool,N,uTier;
 float soilAt(vec2 uv){ vec2 q=uv*float(N)-.5; ivec2 i=ivec2(floor(q)); vec2 f=q-vec2(i); ivec2 m=ivec2(N-1),X=ivec2(1,0),Y=ivec2(0,1); return mix(mix(texelFetch(tH,clamp(i,ivec2(0),m),0).w,texelFetch(tH,clamp(i+X,ivec2(0),m),0).w,f.x),mix(texelFetch(tH,clamp(i+Y,ivec2(0),m),0).w,texelFetch(tH,clamp(i+X+Y,ivec2(0),m),0).w,f.x),f.y); }
 // два масштаба прячут повтор узора; выборки идут только для слоёв, которые здесь видны
@@ -214,15 +215,15 @@ void main(){ vec3 gx=dFdx(vP),gy=dFdy(vP); vec2 uv=vP.xz/${W}+.5; float dist=len
     vec3 white=mix(vec3(.84,.92,1.),vec3(.27,.45,.65),track);
     c=mix(c,white*snowLight*(.78+.21*grain+.17*rim),frost);
     if(uFreeze>.5&&rv>0.&&iceDepth(vP.xz,b.x+b.y,b.y,length(g.xy))>0.)
-      c=mix(c,vec3(.36,.63,.78)*snowLight,rv);
+      c=mix(c,iceLight(iceSkin(vP.xz,vec2(0.),iceDepth(vP.xz,b.x+b.y,b.y,length(g.xy)),max(.05,dist*.0015),0.,1),V,sh,vec3(0.),0.),rv);
   }
   c=fog(c,vP); vec4 P=texelFetch(tP1,ivec2(0),0);
   if(uTool>0&&P.w>.5){ float r=length(vP.xz-P.xz), wd=max(.10,dist*.003); float ring=smoothstep(wd,0.,abs(r-uR))+.10*step(r,uR); c=mix(c,(uTool==1?vec3(1.5,.55,.12):uTool==2?vec3(.42,1.3,.32):vec3(.25,.9,1.7))*max(.35,dot(uAmbT,vec3(.6))+uSunC.g*.25),clamp(ring,0.,1.)*.8); }
   o=vec4(c,1.); }`;
 
 /* ---------- вода ---------- */
-export const WATER_F = `${COMMON}${SHADOW}
-uniform sampler2D tFracture; uniform vec4 uBreaks[32],uPattern[32]; uniform int uBreakCount;
+export const WATER_F = `${COMMON}${ICE_GLSL}${SHADOW}
+uniform sampler2D tFracture; uniform vec4 uBreaks[32],uPattern[32]; uniform float uAge[32]; uniform int uBreakCount;
 in vec3 vP,vAt; in vec2 vQ; in float vD,vH,vT; out vec4 o; in vec2 vBedFoam; in vec3 vRipple; uniform float uFlowClock; uniform sampler2D s0,s0a,s2a,s2,tLight,tScene,tDepth; uniform sampler2DArray tMat,tSlope; uniform mat4 viewMatrix,projectionMatrix; uniform vec4 uRes; uniform float uFin,uMix,uFlood,uFlH,uFn; uniform int uSSR,uTier; ${LS}${TSU}
 // вблизи точки карты волн крупнее пикселя: гладкая выборка, иначе на воде видны прямоугольники
 vec4 slopeAt(vec2 u, int k, float near){ vec4 a=texture(tSlope,vec3(u,float(k))); a.w=max(a.w-dot(a.xy,a.xy),0.)*(1.-near); if(near<.01) return a;
@@ -310,10 +311,12 @@ void main(){ if(vD<.004) discard; float dist=length(vP-uCam); vec3 V=(uCam-vP)/d
   if(uFreeze>.5){
     float h=iceDepth(vQ,vP.y,d,sp);
     if(h>0.){
-      // Refracted view through the sheet. Secondary stress lines and bubbles
-      // sit below the surface, so their offset depends on thickness and angle.
-      vec2 shift=-V.xz*h*.76/sqrt(max(.42,1.-.57*dot(V.xz,V.xz)));
-      float crack=0.,bruise=0.,deep=0.,solid=1.,wall=0.,lip=0.;
+      // Взгляд проходит сквозь лёд: трещины и пузыри внутри смещаются с толщиной и углом.
+      vec2 shift=iceShift(V,h);
+      float crack=0.,sheet=0.,bruise=0.,solid=1.,wall=0.,lip=0.,soak=0.,open=0.;
+      vec2 ring=vec2(0.);
+      int layers=uTier>1?3:uTier>0?2:1,steps=uTier>1?8:4;
+      float crisp=clamp(px*6.,.05,.40),dither=ign(gl_FragCoord.xy);
       for(int j=0;j<32;j++){
         if(j>=uBreakCount)break;
         vec4 site=uBreaks[j];
@@ -325,58 +328,57 @@ void main(){ if(vD<.004) discard; float dist=length(vP-uCam); vec3 V=(uCam-vP)/d
         vec2 tc=pat.zw+rot*delta;
         vec4 cut=textureLod(tFracture,tc,0.);
         vec2 rear=rot*shift/site.z;
-        vec4 inner=textureLod(tFracture,tc+rear*.64,0.);
         float r=sqrt(r2);
         float growth=1.-smoothstep(.31+2.*site.w,.57+2.*site.w,r);
         if(site.w>=1.){
-          float edge=(cut.a*255.-128.)*site.z/300.;
+          float age=uAge[j],edge=(cut.a*255.-128.)*site.z/300.;
+          soak=max(soak,(1.-smoothstep(1.05,1.62+.5*fract(pat.x*7.),r+.5*(texture(tNoise,vQ*.21).r-.5)))*smoothstep(0.,.7,age));
           if(edge<0.){
             solid=0.;
-            float back=(textureLod(tFracture,tc+rear*1.35,0.).a*255.-128.)*site.z/300.;
+            float back=(textureLod(tFracture,tc+rear*.9,0.).a*255.-128.)*site.z/300.;
             wall=step(0.,back)*clamp(back/max(back-edge,.0001),0.,1.);
             lip=1.-smoothstep(.002,.010,-edge);
+            open=1.;
+            // Круги от удара гаснут, остаётся лёгкое колыхание.
+            float swell=.34*exp(-age*.75)+.030;
+            ring=delta/max(r,.05)*sin(r*15.-age*8.)*swell+(rp(vQ*.33+uClock*.05)+rp(vQ*.71-uClock*.07))*.045;
             break;
           }
-          lip=max(lip,1.-smoothstep(.002,.017,edge));
+          lip=max(lip,1.-smoothstep(.002,.012,edge));
         }
-        crack=max(crack,growth*cut.r);
+        // G хранит расстояние до трещины: порог даёт тонкую линию при любом приближении.
+        float vein=cut.g;
+        if(uTier>0&&vein>.35){
+          vec2 e=vec2(.6/2048.,.6/1024.);
+          vein=.25*(textureLod(tFracture,tc+e,0.).g+textureLod(tFracture,tc-e,0.).g+textureLod(tFracture,tc+vec2(e.x,-e.y),0.).g+textureLod(tFracture,tc+vec2(-e.x,e.y),0.).g)+.05;
+        }
+        crack=max(crack,growth*smoothstep(.735-crisp,.735+crisp,vein));
         bruise=max(bruise,growth*cut.g);
-        deep=max(deep,growth*(inner.b+.52*inner.r));
+        for(int k=1;k<=steps;k++){
+          float t=(float(k)-dither)/float(steps);
+          vec4 inner=textureLod(tFracture,tc+rear*t,0.);
+          sheet=max(sheet,growth*smoothstep(.50,.76,inner.g)*(1.-t)*(1.-.55*t));
+        }
       }
-      float thickness=smoothstep(.025,.235,h);
-      float cloud=texture(tNoise,vQ*.006).r*.58+texture(tNoise,vQ*.025).r*.29+texture(tNoise,vQ*.13).r*.13;
-      float frost=smoothstep(.52,.79,cloud+.095*thickness);
-      vec2 qIce=(vQ+shift*.52)*8.;
-      vec2 cell=floor(qIce),center=fract(qIce)-.5;
-      vec3 rnd=fract(vec3(cell.xyx)*vec3(.1031,.1030,.0973));
-      rnd+=dot(rnd,rnd.yzx+33.33);
-      rnd=fract((rnd.xxy+rnd.yzz)*rnd.zyx);
-      float ring=length(center-(rnd.xy-.5)*.64);
-      float bubbles=step(.72,rnd.z)*(1.-smoothstep(.015,.054,abs(ring-.09*rnd.x)))*(1.-smoothstep(.009,.03,px));
-      vec3 lightIce=uAmbT+uSunC*li*max(0.,uSun.y);
-      vec3 glass=mix(vec3(.008,.057,.099),vec3(.132,.36,.49),thickness);
-      float striae=texture(tNoise,mat2(.12,.04,-.21,.013)*(vQ+shift)).r;
-      glass*=.26+cloud*.94+striae*.21;
-      glass+=vec3(.19,.24,.27)*smoothstep(.60,.85,striae)*frost;
-      glass=mix(glass,vec3(.64,.84,.94),frost*.71+.22*bubbles);
-      glass+=vec3(.065,.18,.26)*deep;
-      glass*=1.-.48*bruise;
-      glass+=vec3(.08,.19,.24)*bruise*bruise;
-      glass=mix(glass,vec3(.70,.91,1.),min(1.,crack*crack+.79*lip));
-      vec3 slab=glass*lightIce;
-      vec2 grain=texture(tWaves,vQ*.034).xy-.5;
-      vec2 slope=grain*.075-1.06*(vQ-uFlex.xy)*bow(vQ);
-      vec3 reflectDir=reflect(-V,normalize(vec3(slope.x,1.,slope.y)));
-      slab*=1.+clamp(dot(slope,uSun.xz)*2.,-.22,.22);
-      reflectDir.y=abs(reflectDir.y);
-      slab+=sky(reflectDir)*(.027+.73*pow(1.-abs(V.y),4.));
-      slab+=uSunC*li*pow(max(0.,dot(reflectDir,uSun)),230.)*.7;
-      float opacity=clamp(.91+.08*thickness+.17*frost+crack+lip,0.,1.);
-      c=mix(c,slab,solid*opacity);
-      if(solid<.5){
-        vec3 face=mix(vec3(.002,.015,.035),vec3(.11,.42,.51),wall*wall*wall);
-        face*=.65+.62*texture(tNoise,vQ*.21).r;
-        face+=vec3(.72,.9,1.)*lip;
+      if(solid>.5){
+        Ice skin=iceSkin(vQ,shift,h,px,soak,layers);
+        sheet*=.30+1.05*texture(tNoise,vQ*.45).r*texture(tNoise,vQ*1.7).g*2.;
+        skin.al=mix(skin.al,vec3(.25,.52,.60),min(sheet,1.)*.50*(1.-.72*skin.snow));
+        skin.al*=1.-.26*bruise*(1.-crack);
+        skin.al=mix(skin.al,mix(vec3(.80,.94,1.),vec3(.16,.34,.44),skin.snow),crack*(.45+.80*texture(tNoise,vQ*.37).r));
+        skin.al=mix(skin.al,vec3(.84,.95,1.),lip*.8);
+        skin.slope-=1.06*(vQ-uFlex.xy)*bow(vQ);
+        c=iceLight(skin,V,li,rc,uSSR>0?.65:0.);
+      }else{
+        // Под льдом темно: свет доходит только через сам пролом.
+        vec3 wn=normalize(vec3(-ring.x,1.,-ring.y)),Rw=reflect(-V,wn);Rw.y=max(abs(Rw.y),.01);
+        float Fw=.02+.98*pow(1.-clamp(dot(wn,V),0.,1.),5.);
+        c=mix(vec3(.0015,.012,.019)*Ls+body*.07,sky(Rw),Fw);
+        c+=uSunC*li*pow(max(dot(wn,normalize(V+uSun)),0.),420.)*1.6;
+        vec3 lightIce=uAmbT+uSunC*li*max(0.,uSun.y);
+        vec3 face=mix(vec3(.010,.085,.115),vec3(.20,.56,.64),wall*wall);
+        face*=.60+.80*texture(tNoise,vec2(vQ.x+vQ.y,wall*.12)*1.7).r;
+        face=mix(face,vec3(.82,.94,1.),lip);
         c=mix(c,face*lightIce,max(lip,smoothstep(.0,.06,wall)));
       }
     }

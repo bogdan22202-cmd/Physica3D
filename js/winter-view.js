@@ -1,33 +1,44 @@
 import {pattern,paintFracture,TILE,COLS,ROWS,MAX_VERTICES} from './ice.js';
+import {MAX_CHIPS} from './winter.js';
+import {COMMON} from './shaders.js';
+import {ICE_GLSL} from './ice-look.js';
+import {WORLD} from './island.js';
 import * as T from '../lib/three.min.js';
 
 export const SHARD_V=`precision highp float;
-in vec3 position; in float light;
+in vec3 position; in float light; in vec2 rest;
 uniform mat4 projectionMatrix,viewMatrix;
-out float brightness;out vec3 world;
-void main(){brightness=light;world=position;gl_Position=projectionMatrix*viewMatrix*vec4(position,1.);}`;
-export const SHARD_F=`precision highp float;
-in float brightness;in vec3 world;
-uniform sampler2D tNoise;
-uniform vec3 uCam,uSunC,uAmbT,uSun; out vec4 o;
+out float brightness;out vec3 world;out vec2 home;
+void main(){brightness=light;world=position;home=rest;gl_Position=projectionMatrix*viewMatrix*vec4(position,1.);}`;
+// Верх льдины берёт узор с того места поля, откуда она откололась.
+export const SHARD_F=`${COMMON}${ICE_GLSL}
+in float brightness;in vec3 world;in vec2 home;
+uniform sampler2D tLight; uniform int uTier;
+out vec4 o;
 void main(){
-  vec3 normal=normalize(cross(dFdx(world),dFdy(world)));
-  vec3 V=normalize(uCam-world);
-  float sheen=pow(max(0.,dot(normal,normalize(uSun+V))),100.);
-  vec3 al;
+  vec3 V=normalize(uCam-world),n=normalize(cross(dFdx(world),dFdy(world)));
+  if(dot(n,V)<0.)n=-n;
+  float li=texture(tLight,world.xz/${WORLD.toFixed(1)}+.5).x;
+  vec2 pw=fwidth(home);
+  vec3 c;
   // On top faces the attribute carries 1 + the slab thickness in metres.
   if(brightness>1.){
-    float thickness=smoothstep(.025,.235,brightness-1.);
-    float cloud=texture(tNoise,world.xz*.006).r*.58+texture(tNoise,world.xz*.025).r*.29+texture(tNoise,world.xz*.13).r*.13;
-    float frost=smoothstep(.52,.79,cloud+.095*thickness);
-    al=mix(vec3(.008,.057,.099),vec3(.132,.36,.49),thickness);
-    al*=.36+cloud*.94;
-    al=mix(al,vec3(.64,.84,.94),frost*.71);
-    al+=vec3(.009,.021,.023)+vec3(.22,.36,.42)*pow(1.-abs(dot(normal,V)),4.);
+    float h=brightness-1.;
+    Ice skin=iceSkin(home,iceShift(V,h),h,max(pw.x,pw.y),.45,uTier>1?3:uTier>0?2:1);
+    // Расколотый лёд полон мелких трещин и потому светлее целого.
+    skin.al=mix(skin.al,vec3(.42,.62,.69),.05+.13*texture(tNoise,home*.6).r);
+    skin.slope+=n.xz/max(n.y,.25);
+    c=iceLight(skin,V,li,vec3(0.),0.);
   }else{
-    al=mix(vec3(.009,.05,.11),vec3(.37,.78,.92),brightness*brightness);
+    float k=brightness;
+    vec3 al=mix(vec3(.020,.120,.160),vec3(.27,.62,.70),smoothstep(.0,.75,k));
+    al=mix(al,vec3(.84,.94,1.),smoothstep(.72,1.,k));
+    al*=.62+.76*texture(tNoise,vec2((home.x+home.y)*1.9,k*.21+home.x*.3)).r;
+    // Свет проходит сквозь скол, поэтому теневая сторона не чернеет.
+    c=al*(uAmbT+uSunC*li*(max(0.,dot(n,uSun))*.75+.25*max(uSun.y,0.)));
+    c+=uSunC*li*pow(max(dot(n,normalize(V+uSun)),0.),120.)*.8;
   }
-  o=vec4(al*(uAmbT+uSunC*max(.0,dot(normal,uSun)))+uSunC*sheen*.34,1.);
+  o=vec4(fog(c,world),1.);
 }`;
 
 // A moving texture keeps centimetre detail independent of the island grid.
@@ -46,9 +57,10 @@ export class WinterView{
     fracture.minFilter=fracture.magFilter=T.LinearFilter;fracture.needsUpdate=true;
     u.tFracture={value:fracture};u.uPattern={value:new Float32Array(128)};
     u.uBreaks={value:new Float32Array(128)};u.uBreakCount={value:0};
+    u.uAge={value:new Float32Array(32).fill(99)};this.age=new WeakMap();u.uTier??={value:view.tier??2};
     const g=new T.BufferGeometry();
-    const attr=n=>new T.BufferAttribute(new Float32Array(MAX_VERTICES*n),n).setUsage(T.DynamicDrawUsage);
-    g.setAttribute('position',attr(3));g.setAttribute('light',attr(1));
+    const attr=n=>new T.BufferAttribute(new Float32Array((MAX_VERTICES+MAX_CHIPS*78)*n),n).setUsage(T.DynamicDrawUsage);
+    g.setAttribute('position',attr(3));g.setAttribute('light',attr(1));g.setAttribute('rest',attr(2));
     this.mesh=view.add(view.wet,new T.Mesh(g,mat(SHARD_V,SHARD_F,{side:T.DoubleSide})),3);
     this.mesh.visible=false;
   }
@@ -68,7 +80,7 @@ export class WinterView{
     u.uWinter.value=Number(!!w?.active);u.uFreeze.value=freeze?u.uWinter.value:0;
     this.mesh.visible=!!(u.uFreeze.value&&w.pieces.length);
     if(!w?.active)return;
-    if(this.state!==w)for(const site of w.sites)this.progress.set(site,site.damage);
+    if(this.state!==w)for(const site of w.sites){this.progress.set(site,site.damage);this.age.set(site,99);}
     const f=w.flex;
     u.uFlex.value.set(f.x,f.z,f.depth,f.v);
     const center=u.uTrailCenter.value;
@@ -94,33 +106,37 @@ export class WinterView{
       const amount=s.damage>=1?1:Math.min(s.damage,(this.progress.get(s)||0)+dt*2.7);
       this.progress.set(s,amount);
       u.uBreaks.value.set([s.x,s.z,s.r,amount],4*i);
+      const age=s.damage>=1?(this.age.get(s)??0)+dt:0;
+      this.age.set(s,age);u.uAge.value[i]=Math.min(99,age);
     });
-    if(this.mesh.visible)this.draw(w.pieces);
+    if(this.mesh.visible)this.draw(w.chips.length?w.pieces.concat(w.chips):w.pieces);
   }
   draw(pieces){
-    const g=this.mesh.geometry,{position,light}=g.attributes;
+    const g=this.mesh.geometry,{position,light,rest}=g.attributes;
     let i=0;
-    const tri=(a,b,c,l)=>{for(const p of [a,b,c]){position.array.set(p,3*i);light.array[i++]=l;}};
+    const put=(p,l,q)=>{position.array.set(p,3*i);rest.array.set(q,2*i);light.array[i++]=l;};
     for(const p of pieces){
-      const r=p.r*Math.min(1,p.life),c=Math.cos(p.yaw),s=Math.sin(p.yaw),a=Math.cos(p.tilt),b=Math.sin(p.tilt);
+      const fade=Math.min(1,p.life/3),r=p.r*fade,c=Math.cos(p.yaw),s=Math.sin(p.yaw),a=Math.cos(p.tilt),b=Math.sin(p.tilt);
       const vertex=(x,z,y)=>[p.x+r*x*c-(r*z*a-y*b)*s,p.y+r*z*b+y*a,p.z+r*x*s+(r*z*a-y*b)*c];
       const face=(scale,y)=>p.shape.map(([x,z])=>vertex(x*scale,z*scale,y));
-      const height=p.h*Math.min(1,p.life),lip=Math.min(.018,height*.24);
-      const top=face(.94,.008+lip),edge=face(1,.008),bottom=face(1,.008+lip-height);
+      const height=p.h*fade,lip=Math.min(.014,height*.2);
+      const top=face(p.chip?.90:.975,.008+lip),edge=face(1,.008),bottom=face(p.chip?.9:.985,.008+lip-height);
+      const c0=Math.cos(p.yaw0),s0=Math.sin(p.yaw0);
+      const home=p.shape.map(([x,z])=>[p.x0+p.r*(x*c0-z*s0),p.z0+p.r*(x*s0+z*c0)]);
       const n=top.length;
       for(const [j,k,m] of p.faces){
-        tri(top[j],top[k],top[m],1+p.h);
-        tri(bottom[j],bottom[k],bottom[m],.24);
+        for(const v of [j,k,m])put(top[v],p.chip?.9:1+p.h,home[v]);
+        for(const v of [j,k,m])put(bottom[v],.05,home[v]);
       }
       for(let j=0;j<n;j++){
-        const k=(j+1)%n,l=.18+.21*Math.cos(p.yaw+j);
-        tri(top[j],top[k],edge[j],.99);
-        tri(edge[k],edge[j],top[k],.96);
-        tri(edge[j],edge[k],bottom[j],l);
-        tri(bottom[k],bottom[j],edge[k],l+.06);
+        const k=(j+1)%n,A=home[j],B=home[k];
+        put(top[j],1,A);put(top[k],1,B);put(edge[j],.86,A);
+        put(edge[k],.86,B);put(edge[j],.86,A);put(top[k],1,B);
+        put(edge[j],.74,A);put(edge[k],.74,B);put(bottom[j],.02,A);
+        put(bottom[k],.02,B);put(bottom[j],.02,A);put(edge[k],.74,B);
       }
     }
-    for(const attr of [position,light]){
+    for(const attr of [position,light,rest]){
       attr.clearUpdateRanges();
       attr.addUpdateRange(0,i*attr.itemSize);
       attr.needsUpdate=true;

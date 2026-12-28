@@ -158,7 +158,7 @@ export function paintFracture(out,slot,s){
   function line(x,y,X,Y,width,buried,opacity=1){
     x*=.5;y*=.5;X*=.5;Y*=.5;width*=.64;
     const dx=X-x,dy=Y-y,len=dx*dx+dy*dy||1;
-    const pad=4*width+1;
+    const pad=4.5*width+2.4; // широкий ореол: по нему шейдер рисует ровную тонкую линию
     for(let j=Math.max(1,Math.floor(Math.min(y,Y)-pad));j<=Math.min(TILE-2,Math.max(y,Y)+pad);j++)
       for(let i=Math.max(1,Math.floor(Math.min(x,X)-pad));i<=Math.min(TILE-2,Math.max(x,X)+pad);i++){
         const u=i+.5-x,v=j+.5-y,t=Math.max(0,Math.min(1,(u*dx+v*dy)/len));

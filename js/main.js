@@ -33,7 +33,7 @@ $('season').onchange=e=>{
     const url=new URL(location.href);url.searchParams.delete('season');
     history.replaceState(history.state,'',url);
   }
-  if(sim){sim.winter.active=winterMode;sim.winter.reset();sim.winter.pieces=[];sim.winter.pulses=[];sim.winter.pending=[];}
+  if(sim){sim.winter.active=winterMode;sim.winter.reset();sim.winter.pieces=[];sim.winter.chips=[];sim.winter.pulses=[];sim.winter.pending=[];}
   seasonUI();
 };
 const nextFrame = () => new Promise((r) => requestAnimationFrame(r));
@@ -147,7 +147,7 @@ function tick(dt, elapsed=dt) {
       const d=Math.hypot(view.cam.position.x-site.x,view.cam.position.z-site.z);
       const gain=1/(1+d*.06);
       sound.hit(event,gain);
-      if(event==='shatter'){sound.hit('splash',gain,.12);if(S.walk&&d<6)kick(.025*gain);}
+      if(event==='shatter'){iceBurst(site.x,sim.winter.pieces.at(-1)?.level??0,site.z);sound.hit('splash',gain,.12);if(S.walk&&d<6)kick(.025*gain);}
     });
   }
   sim.winter.update(physicsDt);
@@ -199,7 +199,7 @@ function moveWalk(dt) {
       sim.edited=true;site=w.site(me.x,me.z);
       if(event!=='strain')sound.hit(event);
       if(event==='iceCrack')sound.hit('iceGroan',.8);
-      if(event==='shatter'){sound.hit('splash',1,.16);kick(.045);}
+      if(event==='shatter'){iceBurst(me.x,level,me.z);sound.hit('splash',1,.16);kick(.045);}
     }
   }
   const frozen=h>0&&!(site?.damage>=1),depth=frozen||wood?0:water,swim=clamp((depth-.5)/.9,0,1);
@@ -317,6 +317,7 @@ function aimHand() { // что будет, если ударить сейчас:
 }
 function press(on) { S.handDown = on; if (!on) { S.handSnapshot = false; return; } sound.start(); if (!S.swing) S.swing = { t: 0, done: false }; else if (S.swing.t > 0.4) S.queue = true; } // одно нажатие, один удар
 const once = () => { if (!S.handSnapshot) { sim.snapshot(); showUndo(); S.handSnapshot = true; } };
+const iceBurst = (x, y, z) => { view.held.burst(x, y + .05, z, [.80, .92, 1], 26, 3.4, .030, y); view.held.burst(x, y + .05, z, [.30, .50, .58], 22, 4.2, .018, y); }; // осколки и брызги из пролома
 const kick = (k) => { S.kick = Math.min(0.05, (S.kick || 0) + k); };
 function strike() { // удар дошёл до цели
   const T_ = S.target, h = view.held; if (!T_) { sound.hit('miss'); if (S.hand === 'wall') { navigator.vibrate?.([12, 40, 12]); } return; } const at = T_.d ? { x: O.x + D.x * T_.d, y: O.y + D.y * T_.d, z: O.z + D.z * T_.d } : null, f = { x: -Math.sin(me.yaw), z: -Math.cos(me.yaw) };
@@ -326,7 +327,7 @@ function strike() { // удар дошёл до цели
     if(event){
       sim.edited=true;kick(.018);
       sound.hit(event==='strain'?'iceCrack':event);
-      if(event==='shatter')sound.hit('splash',1,.16);
+      if(event==='shatter'){iceBurst(p.x,p.y,p.z);sound.hit('splash',1,.16);}
       h.burst(p.x,p.y+.1,p.z,[.54,.83,1],14,2.6,.035,p.y);
     }
     return;

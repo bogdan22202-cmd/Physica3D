@@ -32,11 +32,12 @@ export function material(a,wood){
   if(a[34]>.34)return 'gravel';
   return a[33]>.4?'sand':'earth';
 }
+export const MAX_CHIPS=90;
 export class Winter {
   constructor(data){
     this.tracks=data?.tracks?.slice(-180)||[];
     this.sites=data?.sites?.slice(-32)||[];
-    this.pieces=[];this.pulses=[];this.pending=[];
+    this.pieces=[];this.chips=[];this.pulses=[];this.pending=[];
     this.revision=0;
     this.reset();
   }
@@ -176,20 +177,40 @@ export class Winter {
       // The centre is pushed down; outer slabs lever up along the cut.
       this.pieces.push({s,x:s.x+x,z:s.z+z,y,level:y,r,h,shape,faces:cell.faces,mass,
         dx:x/d*impulse*.42,dz:z/d*impulse*.42,vy:impulse*(core?-1.85:.64+.52*spin),vx,vz,
+        x0:s.x+x,z0:s.z+z,yaw0:Math.atan2(b,c),rest:.085*spin*Math.min(1,.45/r),phase:9*angle,age:0,
         yaw:Math.atan2(b,c),tilt:0,spin:spin*impulse*1.55,roll:impulse*(core?4:-3),
-        delay:.055+.073*d/s.r,life:10+2*spin});
+        delay:.055+.073*d/s.r,life:75+8*spin});
     }
+    this.crumble(s,y,h,vx,vz);
     this.pieces=this.pieces.slice(-MAX_FLOES);
   }
+  // Мелкая крошка вдоль разломов: вылетает с брызгами и потом плавает в щелях.
+  crumble(s,y,h,vx,vz){
+    const hash=i=>{const v=Math.sin(i*127.1+s.x*3.7+s.z*9.2)*43758.5453;return v-Math.floor(v);};
+    for(let i=0;i<30;i++){
+      const a=hash(i)*2*Math.PI,d=s.r*(.10+.72*Math.sqrt(hash(i+50))),r=.022+.055*hash(i+100)**2;
+      const n=3+Math.floor(3*hash(i+150)),turn=hash(i+200)*6.28;
+      const shape=Array.from({length:n},(_,j)=>{const t=2*Math.PI*(j+.6*hash(i*7+j+300))/n;return [Math.cos(t),Math.sin(t)];});
+      const x=s.x+d*Math.cos(a),z=s.z+d*Math.sin(a),out=.35+1.1*hash(i+250);
+      this.chips.push({s,chip:true,x,z,x0:x,z0:z,yaw0:turn,y:y+.03,level:y,r,h:Math.min(h,.4*r+.012),shape,
+        faces:Array.from({length:n-2},(_,j)=>[0,j+1,j+2]),mass:.02,dx:out*Math.cos(a),dz:out*Math.sin(a),
+        vy:1.1+2.3*hash(i+350),vx,vz,yaw:turn,tilt:0,spin:9*(hash(i+400)-.5),roll:14*(hash(i+450)-.5),
+        rest:.25*(hash(i+500)-.5),phase:turn*3,age:0,delay:.05+.10*hash(i+550),life:45+25*hash(i+600)});
+    }
+    this.chips=this.chips.slice(-MAX_CHIPS);
+  }
   update(dt){
-    if(!this.pieces.length||dt<=0)return;
+    if(dt<=0||(!this.pieces.length&&!this.chips.length))return;
     const n=Math.ceil(dt*60),t=dt/n;
-    for(let k=0;k<n;k++)for(const [i,p] of this.pieces.entries()){
+    for(let k=0;k<n;k++){for(const list of [this.pieces,this.chips])for(const [i,p] of list.entries()){
       if(p.delay>0){p.delay-=t;continue;}
-      const surface=p.level+.09*p.h;
+      // Вода в проломе ещё плещется после удара, потом едва дышит.
+      p.age+=t;
+      const slosh=Math.exp(-p.age*.55)+.10,wave=Math.sin(p.age*5.2-p.phase);
+      const surface=p.level+.09*p.h+.022*slosh*wave;
       const submerged=p.y<surface;
       const wet=p.y<surface+p.h;
-      p.roll+=(-p.tilt*(wet?32:5)-p.roll*(wet?4:.4))*t;
+      p.roll+=(-(p.tilt-(p.rest+.10*slosh*Math.cos(p.age*4.3+p.phase)))*(wet?32:5)-p.roll*(wet?4:.4))*t;
       p.tilt+=p.roll*t;
       p.vy+=t*(submerged?82*(surface-p.y)-5.6*p.vy:-9.81);
       if(wet){
@@ -197,8 +218,8 @@ export class Winter {
         p.spin*=1-2*t;
       }
       p.y+=t*p.vy;p.x+=t*p.dx;p.z+=t*p.dz;p.yaw+=p.spin*t;p.life-=t;
-      for(let j=0;j<i;j++){
-        const q=this.pieces[j],x=q.x-p.x,z=q.z-p.z,d=Math.hypot(x,z);
+      if(!p.chip)for(let j=0;j<i;j++){
+        const q=list[j],x=q.x-p.x,z=q.z-p.z,d=Math.hypot(x,z);
         if(q.delay>0||!d||d>=p.r+q.r||Math.abs(p.y-q.y)>(p.h+q.h)*.5)continue;
         const f=q.mass/(p.mass+q.mass),k=(p.r+q.r-d)/d;
         p.x-=x*k*f;p.z-=z*k*f;q.x+=x*k*(1-f);q.z+=z*k*(1-f);
@@ -210,7 +231,8 @@ export class Winter {
         const impulse=1.4*Math.max(0,p.dx*x+p.dz*z)/(d*d);
         p.dx-=x*impulse;p.dz-=z*impulse;p.x=p.s.x+x*limit/d;p.z=p.s.z+z*limit/d;
       }
-    }
+    }}
     this.pieces=this.pieces.filter(p=>p.life>0);
+    this.chips=this.chips.filter(p=>p.life>0);
   }
 }
