@@ -1,4 +1,4 @@
-import {rim} from './ice.js';
+import {rim,pattern,fractureCells,MAX_FLOES} from './ice.js';
 // Metres, seconds. Keep the surface functions in sync with WINTER_GLSL.
 const smooth=(a,b,x)=>{const t=Math.max(0,Math.min(1,(x-a)/(b-a)));return t*t*(3-2*t);};
 export function snow(x,z,y,d){
@@ -75,38 +75,46 @@ export class Winter {
     return prev===0||prev<.55&&s.damage>=.55?'iceCrack':'strain';
   }
   shatter(s,y,h,vx,vz){
-    for(let i=0;i<12;i++){
-      const a=i*Math.PI/6+.26*Math.random(),c=Math.cos(a),b=Math.sin(a),r=.075+.24*Math.random();
-      // Unequal facets on a convex elliptical outline, ordered round the centre.
-      const count=4+Math.floor(Math.random()*5),stretch=.8+Math.random()*.56;
-      const shape=Array.from({length:count},(_,j)=>{
-        const angle=(j+.74*Math.random())*2*Math.PI/count;
-        return [stretch*Math.cos(angle),Math.sin(angle)/stretch];
-      });
-      this.pieces.push({s,x:s.x+c*.48,z:s.z+b*.48,y:y+.08,level:y,r,h,shape,
-        dx:c*(1+Math.random()),dz:b*(1+Math.random()),vy:1+Math.random()*2.8,vx,vz,
-        yaw:a,tilt:0,spin:Math.random()*10-5,life:8+Math.random()*4});
+    const {c,b}=pattern(s);
+    for(const cell of fractureCells(s)){
+      const x=s.r*(cell.x*c-cell.z*b),z=s.r*(cell.x*b+cell.z*c);
+      const d=Math.hypot(x,z),area=cell.area*s.r*s.r;
+      const r=Math.sqrt(area/Math.PI)*.81;
+      const shape=cell.points.map(([u,v])=>[(u-cell.x)*s.r/r,(v-cell.z)*s.r/r]);
+      const mass=area*h*917,core=d<.37*s.r;
+      const impulse=Math.min(2.2,4.8/Math.sqrt(mass));
+      const angle=Math.atan2(z,x),spin=Math.sin(17*angle+mass);
+      // The centre is pushed down; outer slabs lever up along the cut.
+      this.pieces.push({s,x:s.x+x,z:s.z+z,y,level:y,r,h,shape,faces:cell.faces,mass,
+        dx:x/d*impulse*.42,dz:z/d*impulse*.42,vy:impulse*(core?-1.85:.64+.52*spin),vx,vz,
+        yaw:Math.atan2(b,c),tilt:0,spin:spin*impulse*1.55,roll:impulse*(core?4:-3),
+        delay:.055+.073*d/s.r,life:10+2*spin});
     }
-    this.pieces=this.pieces.slice(-48);
+    this.pieces=this.pieces.slice(-MAX_FLOES);
   }
   update(dt){
     if(!this.pieces.length||dt<=0)return;
     const n=Math.ceil(dt*60),t=dt/n;
     for(let k=0;k<n;k++)for(const [i,p] of this.pieces.entries()){
-      const submerged=p.y<p.level+.035;
-      p.vy+=t*(submerged?95*(p.level+.035-p.y)-8*p.vy:-9.81);
-      if(submerged){
+      if(p.delay>0){p.delay-=t;continue;}
+      const surface=p.level+.09*p.h;
+      const submerged=p.y<surface;
+      const wet=p.y<surface+p.h;
+      p.roll+=(-p.tilt*(wet?32:5)-p.roll*(wet?4:.4))*t;
+      p.tilt+=p.roll*t;
+      p.vy+=t*(submerged?82*(surface-p.y)-5.6*p.vy:-9.81);
+      if(wet){
         p.dx+=(p.vx-p.dx)*2*t;p.dz+=(p.vz-p.dz)*2*t;
-        p.spin*=1-2*t;p.tilt*=1-4*t;
+        p.spin*=1-2*t;
       }
-      p.y+=t*p.vy;p.x+=t*p.dx;p.z+=t*p.dz;p.yaw+=p.spin*t;p.tilt+=p.spin*t*.5;p.life-=t;
+      p.y+=t*p.vy;p.x+=t*p.dx;p.z+=t*p.dz;p.yaw+=p.spin*t;p.life-=t;
       for(let j=0;j<i;j++){
         const q=this.pieces[j],x=q.x-p.x,z=q.z-p.z,d=Math.hypot(x,z);
-        if(!d||d>=p.r+q.r||Math.abs(p.y-q.y)>.18)continue;
-        const k=(p.r+q.r-d)*.5/d;
-        p.x-=x*k;p.z-=z*k;q.x+=x*k;q.z+=z*k;
-        const impulse=Math.max(0,(p.dx-q.dx)*x+(p.dz-q.dz)*z)*.62/(d*d);
-        p.dx-=impulse*x;p.dz-=impulse*z;q.dx+=impulse*x;q.dz+=impulse*z;
+        if(q.delay>0||!d||d>=p.r+q.r||Math.abs(p.y-q.y)>(p.h+q.h)*.5)continue;
+        const f=q.mass/(p.mass+q.mass),k=(p.r+q.r-d)/d;
+        p.x-=x*k*f;p.z-=z*k*f;q.x+=x*k*(1-f);q.z+=z*k*(1-f);
+        const impulse=Math.max(0,(p.dx-q.dx)*x+(p.dz-q.dz)*z)*1.24/(d*d);
+        p.dx-=impulse*x*f;p.dz-=impulse*z*f;q.dx+=impulse*x*(1-f);q.dz+=impulse*z*(1-f);
       }
       const x=p.x-p.s.x,z=p.z-p.s.z,d=Math.hypot(x,z),limit=rim(p.s,x,z)-p.r;
       if(d>limit){

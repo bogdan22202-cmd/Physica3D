@@ -1,4 +1,4 @@
-import {pattern,fractureMap} from './ice.js';
+import {pattern,fractureMap,MAX_VERTICES} from './ice.js';
 import * as T from '../lib/three.min.js';
 
 export const SHARD_V=`precision highp float;
@@ -7,14 +7,27 @@ uniform mat4 projectionMatrix,viewMatrix;
 out float brightness;out vec3 world;
 void main(){brightness=light;world=position;gl_Position=projectionMatrix*viewMatrix*vec4(position,1.);}`;
 export const SHARD_F=`precision highp float;
-in float brightness;in vec3 world; uniform vec3 uSunC,uAmbT,uSun; out vec4 o;
+in float brightness;in vec3 world;
+uniform sampler2D tNoise;
+uniform vec3 uCam,uSunC,uAmbT,uSun; out vec4 o;
 void main(){
   vec3 normal=normalize(cross(dFdx(world),dFdy(world)));
-  float sheen=pow(max(0.,dot(normal,normalize(uSun+vec3(.1,.9,.3)))),24.);
-  float fleck=fract(52.982*fract(dot(floor(world.xz*95.),vec2(.06711,.00584))));
-  vec3 al=mix(vec3(.018,.112,.20),vec3(.48,.85,.94),brightness*brightness);
-  al+=vec3(.67,.89,1.)*(sheen*.36+smoothstep(.94,1.,fleck)*.09+smoothstep(.92,1.,brightness)*.63);
-  o=vec4(al*(uAmbT+uSunC*max(.0,uSun.y)),1.);
+  vec3 V=normalize(uCam-world);
+  float sheen=pow(max(0.,dot(normal,normalize(uSun+V))),100.);
+  vec3 al;
+  // On top faces the attribute carries 1 + the slab thickness in metres.
+  if(brightness>1.){
+    float thickness=smoothstep(.025,.235,brightness-1.);
+    float cloud=texture(tNoise,world.xz*.006).r*.58+texture(tNoise,world.xz*.025).r*.29+texture(tNoise,world.xz*.13).r*.13;
+    float frost=smoothstep(.52,.79,cloud+.095*thickness);
+    al=mix(vec3(.008,.057,.099),vec3(.132,.36,.49),thickness);
+    al*=.36+cloud*.94;
+    al=mix(al,vec3(.64,.84,.94),frost*.71);
+    al+=vec3(.009,.021,.023)+vec3(.22,.36,.42)*pow(1.-abs(dot(normal,V)),4.);
+  }else{
+    al=mix(vec3(.009,.05,.11),vec3(.37,.78,.92),brightness*brightness);
+  }
+  o=vec4(al*(uAmbT+uSunC*max(.0,dot(normal,uSun)))+uSunC*sheen*.34,1.);
 }`;
 
 // A moving texture keeps centimetre detail independent of the island grid.
@@ -32,7 +45,7 @@ export class WinterView{
     u.tFracture={value:fracture};u.uPattern={value:new Float32Array(128)};
     u.uBreaks={value:new Float32Array(128)};u.uBreakCount={value:0};
     const g=new T.BufferGeometry();
-    const attr=n=>new T.BufferAttribute(new Float32Array(48*132*n),n).setUsage(T.DynamicDrawUsage);
+    const attr=n=>new T.BufferAttribute(new Float32Array(MAX_VERTICES*n),n).setUsage(T.DynamicDrawUsage);
     g.setAttribute('position',attr(3));g.setAttribute('light',attr(1));
     this.mesh=view.add(view.wet,new T.Mesh(g,mat(SHARD_V,SHARD_F,{side:T.DoubleSide})),3);
     this.mesh.visible=false;
@@ -81,11 +94,11 @@ export class WinterView{
       const vertex=(x,z,y)=>[p.x+r*x*c-(r*z*a-y*b)*s,p.y+r*z*b+y*a,p.z+r*x*s+(r*z*a-y*b)*c];
       const face=(scale,y)=>p.shape.map(([x,z])=>vertex(x*scale,z*scale,y));
       const height=p.h*Math.min(1,p.life),lip=Math.min(.018,height*.24);
-      const top=face(.91,.02),edge=face(1,.02-lip),bottom=face(1,.02-height);
+      const top=face(.94,.008+lip),edge=face(1,.008),bottom=face(1,.008+lip-height);
       const n=top.length;
-      for(let j=1;j<n-1;j++){
-        tri(top[0],top[j],top[j+1],.52+.28*a);
-        tri(bottom[0],bottom[j],bottom[j+1],.34);
+      for(const [j,k,m] of p.faces){
+        tri(top[j],top[k],top[m],1+p.h);
+        tri(bottom[j],bottom[k],bottom[m],.24);
       }
       for(let j=0;j<n;j++){
         const k=(j+1)%n,l=.18+.21*Math.cos(p.yaw+j);

@@ -35,7 +35,7 @@ const axe=()=>w.load(0,199,4,.105,.1,.1,0,false,false,0,true);
 assert.equal(axe(),'iceCrack');
 assert.equal(axe(),'shatter');
 assert.equal(axe(),'');
-assert.equal(w.pieces.length,12);
+assert.equal(w.pieces.length,18);
 const data=JSON.parse(JSON.stringify(w.save()));
 const restored=new Winter(data);
 assert.equal(restored.site(0,199).damage,1);

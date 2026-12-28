@@ -12,6 +12,63 @@ const contours=Array.from({length:4},(_,k)=>{
     return major[j]*(1-t)+major[(j+1)%12]*t+.106*(rand()-.5);
   });
 });
+// A shared network of radial and transverse seams. Joining the same paths
+// in reverse gives neighbouring slabs exactly coincident cut faces.
+function triangulate(points){
+  const cross=(a,b,c)=>(b[0]-a[0])*(c[1]-a[1])-(b[1]-a[1])*(c[0]-a[0]);
+  const indices=points.map((_,i)=>i),faces=[];
+  while(indices.length>3){
+    const ear=indices.findIndex((j,n)=>{
+      const i=indices[(n+indices.length-1)%indices.length],k=indices[(n+1)%indices.length];
+      const a=points[i],b=points[j],c=points[k];
+      if(cross(a,b,c)<=1e-10)return false;
+      if(indices.some(l=>l!==i&&l!==j&&l!==k&&cross(a,b,points[l])>=0&&
+        cross(b,c,points[l])>=0&&cross(c,a,points[l])>=0))return false;
+      faces.push([i,j,k]);return true;
+    });
+    if(ear<0)throw Error('Invalid ice fracture');
+    indices.splice(ear,1);
+  }
+  faces.push(indices);
+  return faces;
+}
+function cell(points){
+  let twice=0,x=0,z=0;
+  points.forEach(([a,b],i)=>{
+    const [c,d]=points[(i+1)%points.length],w=a*d-b*c;
+    twice+=w;x+=(a+c)*w;z+=(b+d)*w;
+  });
+  return {points,faces:triangulate(points),x:x/(3*twice),z:z/(3*twice),area:twice/2};
+}
+const polar=(a,r)=>[r*Math.cos(a),r*Math.sin(a)];
+const networks=contours.map((radii,k)=>{
+  const rand=random(8531+k*983);
+  const outside=radii.map((r,i)=>polar(i*TAU/N,r));
+  const cuts=Array.from({length:12},(_,i)=>8*i+Math.floor(5*rand()));
+  const mid=cuts.map(i=>polar((i+rand()*2-1)*TAU/N,.28+.26*rand()));
+  function fault(a,b,n){
+    const x=b[0]-a[0],z=b[1]-a[1];
+    return Array.from({length:n},(_,j)=>{
+      const t=j/n,w=j?(rand()-.5)*.094:0;
+      return [a[0]+x*t-z*w,a[1]+z*t+x*w];
+    }).concat([b]);
+  }
+  const spokes=cuts.map((i,j)=>fault(mid[j],outside[i],7));
+  const arcs=mid.map((p,i)=>fault(p,mid[(i+1)%12],4));
+  const core=mid.map(p=>fault([0,0],p,6));
+  const pieces=[];
+  const join=(...paths)=>cell(paths.flatMap(path=>path.slice(0,-1)));
+  for(let i=0;i<12;i++){
+    const j=(i+1)%12;
+    const edge=outside.concat(outside).slice(cuts[i],(j?cuts[j]:cuts[0]+N)+1);
+    pieces.push(join(spokes[i],edge,[...spokes[j]].reverse(),[...arcs[i]].reverse()));
+    if(i%2===0)pieces.push(join(core[i],arcs[i],arcs[j],[...core[(i+2)%12]].reverse()));
+  }
+  return {pieces,spokes,outside};
+});
+export const fractureCells=s=>networks[pattern(s).k].pieces;
+export const MAX_FLOES=54;
+export const MAX_VERTICES=MAX_FLOES*Math.max(...networks.flatMap(net=>net.pieces.map(p=>18*p.points.length-12)));
 export function pattern(s){
   const rand=random(Math.imul(Math.round(s.x*127),73856093)^Math.imul(Math.round(s.z*127),19349663));
   const a=rand()*TAU,k=Math.floor(rand()*4);
@@ -19,7 +76,9 @@ export function pattern(s){
 }
 function radius(k,a){
   const f=(a/TAU+1)*N,i=Math.floor(f),u=f-i;
-  return contours[k][i%N]*(1-u)+contours[k][(i+1)%N]*u;
+  // Intersection of a radial ray with the straight mesh edge.
+  const r=contours[k][i%N],q=contours[k][(i+1)%N],da=TAU/N;
+  return r*q*Math.sin(da)/(q*Math.sin((1-u)*da)+r*Math.sin(u*da));
 }
 export function rim(s,x,z){
   const {k,c,b}=pattern(s);
@@ -62,16 +121,16 @@ export function fractureMap(){
         x=X;y=Y;
       }
     }
-    for(let i=0;i<15;i++)split(256,256,(i+rand())*TAU/15,85+rand()*190,.48+rand()*.67,2);
-    // Partial transverse fractures follow weak zones around the impact.
-    for(let i=0;i<21;i++){
-      let a=TAU*rand(),r=18+rand()*106;
-      for(let j=0,n=4+rand()*15;j<n;j++){
-        const b=a+.067,R=r+(rand()-.5)*6;
-        line(256+r*Math.cos(a),256+r*Math.sin(a),256+R*Math.cos(b),256+R*Math.sin(b),.18+rand()*.25,i%3===1);
-        a=b;r=R;
-      }
+    const {spokes,pieces}=networks[k];
+    // Hairlines continue into intact ice. Only full-depth cuts mark the slab.
+    for(const path of spokes){
+      const [x,z]=path.at(-1);
+      split(256+100*x,256+100*z,Math.atan2(z,x),40+rand()*108,.53+rand()*.49,2);
     }
+    for(const {points} of pieces)points.forEach(([x,z],i)=>{
+      const [X,Z]=points[(i+1)%points.length];
+      line(256+100*x,256+100*z,256+100*X,256+100*Z,.81,false);
+    });
   }
   return out;
 }
