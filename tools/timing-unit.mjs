@@ -30,9 +30,9 @@ for(const N of [256,768,1024,1536]){
   assert(states.every(x=>x===states[0]));
 }
 const s=model(1024);
-s.advance(9*s.DT);assert.equal(s.count,6);assert(s.acc>=3-1e-8);
-s.advance(0);assert.equal(s.count,6);
-s.advance(s.DT);assert.equal(s.count,10);assert.equal(s.hh[0].state,9);
+s.advance(10*s.DT);assert.equal(s.count,9);assert(s.acc>=1-1e-8);
+s.advance(0);assert.equal(s.count,9);
+s.advance(s.DT);assert.equal(s.count,11);assert.equal(s.hh[0].state,10);
 assert.equal(advanceHour(6,90*60/2,90),18);
 assert.equal(advanceHour(23,90*60/24,90),0);
 assert.equal(advanceHour(9,0,90),9);
@@ -42,7 +42,7 @@ console.log('OK: одинаковый ход симуляции при 15–120 
 for (const fps of [15, 30, 60, 120]) {
   for (const speed of [1, 3, 8]) {
     const water = model();
-    water.DT = .020 * WORLD / 1024;
+    water.DT = Sim.gameplayStep(WORLD / 1024);
     let elapsed = 0, logs = 0, rocks = 0;
     water.drift = dt => { assert(dt > 0 && dt <= .25); logs += dt; };
     water.tumble = dt => { assert(dt >= 0 && dt <= .25); rocks += dt; };
@@ -54,15 +54,15 @@ for (const fps of [15, 30, 60, 120]) {
       if (i === 12) assert.equal(water.advance(0), 0);
     }
     assert(Math.abs(logs - 48) < 1e-8 && Math.abs(rocks - 48) < 1e-8);
-    assert.equal(water.hh[1].state, 457);
+    assert.equal(water.hh[1].state, 720);
     assert(Math.abs(elapsed - 48) < 1e-8);
   }
 }
 const lag = model();
-const first = lag.advance(9 * lag.DT);
+const first = lag.advance(11 * lag.DT);
 assert.equal(lag.advance(0), 0);
-assert(Math.abs(first + lag.advance(lag.DT) - 10 * lag.DT) < 1e-8);
-console.log('OK: 48 секунд движения объектов и 457 шагов воды, включая переменную частоту кадров.');
+assert(Math.abs(first + lag.advance(lag.DT) - 12 * lag.DT) < 1e-8);
+console.log('OK: 48 секунд движения объектов и 720 шагов воды, включая переменную частоту кадров.');
 
 const river = Object.create(Sim.prototype);
 Object.assign(river, {
@@ -84,3 +84,14 @@ river.flood = 10;
 checkDrive(0);
 river.flood = 0;
 checkDrive(.69);
+
+for (const n of [256,384,512,768,1024,1536]) {
+  const sim = model(n);
+  sim.DT = Sim.gameplayStep(WORLD / n);
+  assert(sim.DT <= .020 * WORLD / n);
+  for(let frame=1;frame<=60;frame++){
+    sim.advance(1/60);
+    assert(Math.abs(sim.hh[1].state + sim.mix - frame/4) < 1e-7);
+  }
+  assert.equal(sim.hh[1].state,15);
+}

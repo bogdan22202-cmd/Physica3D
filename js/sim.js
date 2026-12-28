@@ -230,14 +230,18 @@ export class Sim {
   show() { this.mark(); this.hh.reverse(); this.ss.reverse(); this.run('HEIGHTS', this.hh[1]); this.surf(); }
   surf() { this.u.tH.value = this.hh[1].texture; this.run('SURFACE', this.ss[1]); }
   step(n = 1) { for (let k = 0; k < n; k++) { this.task(0); this.task(1); this.task(2); } }
-  // Вызывается каждый кадр: распределяет работу равномерно
+  static gameplayStep(cellSize) {
+    // Не реже 15 расчётов за игровую секунду даже на крупных ячейках.
+    return Math.min(.020 * cellSize, 1 / 15);
+  }
+  // Распределяем проходы физики между кадрами.
   advance(time) {
     if(!(time>0))return 0; // пауза не запускает даже первый проход
     const previous = Math.min(1, this.acc);
     // Сохраняем небольшое отставание вместо потери времени при просадке FPS.
     // Ограничиваем очередь и число шагов за кадр, чтобы не перегрузить GPU.
     this.acc = Math.min(12,this.acc + time / this.DT);
-    const whole=Math.min(6,Math.floor(this.acc+1e-9));
+    const whole=Math.min(9,Math.floor(this.acc+1e-9));
     const prepare=want=>{
       while(this.phase<want){
         const i=this.phase++;
