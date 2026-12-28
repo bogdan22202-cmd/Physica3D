@@ -52,7 +52,7 @@ export class Winter {
     this.holes=(data?.ice?.holes||[]).map(p=>this.hole(p));
     this.wounds=data?.ice?.wounds?.slice(-64)||[];
     this.pieces=(data?.ice?.floes||[]).map(f=>this.floe(Sheet.from(f.g),f)).filter(Boolean);
-    this.chips=[];this.queue=[];this.due=[];this.hits=[];
+    this.chips=[];this.queue=[];this.due=[];this.hits=[];this.posts=[];this.rocks=new Map();
     this.clock=0;this.revision=0;this.iceRev=1;
     // Сохранения прежнего льда помнят только круглые проломы: на их месте ломаем заново.
     for(const s of data?.sites||[])if(s.damage>=1){
@@ -60,6 +60,11 @@ export class Winter {
       this.clock+=9;this.settle();this.pieces=[];this.chips=[];this.hits=[];
     }
     this.reset();
+  }
+  // Лето или большая волна убирают весь лёд, потом поле замерзает заново целым.
+  thaw(){
+    if(!this.sheet.edges.size&&!this.sheet.hair.length&&!this.chips.length)return;
+    this.sheet=new Sheet();this.holes=[];this.wounds=[];this.pieces=[];this.chips=[];this.queue=[];this.due=[];this.hits=[];this.posts=[];this.swept=null;this.iceRev++;
   }
   reset(){this.flex={x:0,z:0,v:0,depth:0};this.dx=this.dz=this.travel=0;this.side=1;}
   save(){
@@ -89,6 +94,39 @@ export class Winter {
   floeAt(x,z){return this.pieces.find(p=>Math.hypot(x-p.x,z-p.z)<p.r&&inside(p.shape,...this.local(p,x,z)));}
   // Сколько килограммов льдина держит на плаву.
   carries(p){return (WATER-ICE)*p.area*p.h;}
+  // Человек на льдине: она проседает и кренится в его сторону. false: перевернулась или ушла под воду.
+  stand(p,x,z,kg){
+    const dx=x-p.x,dz=z-p.z,m=2*kg/(WATER*p.area*p.k2),tx=m*dx,tz=m*dz;
+    if(this.carries(p)<=kg||Math.hypot(tx,tz)>.42)return false;
+    p.ride={sink:kg/(WATER*p.area),tx,tz,t:this.clock+.25};p.still=0;return true;
+  }
+  // Высота верха льдины в точке.
+  top(p,x,z){return p.y-p.tx*(x-p.x)-p.tz*(z-p.z);}
+  // Катящийся камень проламывает лёд там, где стоит на дне и достаёт до поверхности. s: радиус, v: скорость, top: высота камня.
+  boulder(id,x,z,s,v,top=s){
+    const last=this.rocks.get(id);
+    if(last&&Math.hypot(x-last.x,z-last.z)<.5+.9*s)return;
+    if(this.queue.filter(q=>q.rock).length>4)return;
+    this.rocks.set(id,{x,z});if(this.rocks.size>400)this.rocks.delete(this.rocks.keys().next().value);
+    this.queue.push({rock:s,top,x,z,y:0,h:.12,vx:0,vz:0,v,span:clamp(1.6+1.5*s,1.8,6.5),age:0});
+  }
+  // Ответ видеокарты про камень: есть ли здесь лёд и достаёт ли он до камня.
+  meet(p){
+    const L=[],s=p.rock;
+    for(let i=0;p.samples&&i<RAYS;i++){
+      const k=i*RINGS*4,[bed,d,vx,vz]=p.samples.slice(k,k+4),a=i*Math.PI/4,q=p.span/RINGS;
+      const h=ice(p.x+q*Math.cos(a),p.z+q*Math.sin(a),bed+d,d,Math.hypot(vx,vz));
+      if(h)L.push({h,y:bed+d,d,vx,vz});
+    }
+    if(L.length<4)return false;
+    L.sort((a,b)=>a.d-b.d);const m=L[L.length>>1];
+    if(m.d-m.h>p.top)return false; // весь камень уже подо льдом
+    const power=clamp(hitPower(6500*s**3,.6+.5*p.v,m.h,0,s),1.05,2.6);
+    Object.assign(p,{y:m.y,h:m.h,vx:m.vx,vz:m.vz,power,size:Math.max(pieceSize(m.h)*.8,1.5*s),deepen:1,body:true});
+    this.posts.push({x:p.x,z:p.z,r:s*.8});if(this.posts.length>24)this.posts.shift();
+    if(this.open(p.x,p.z)){for(const f of this.pieces)if(Math.hypot(f.x-p.x,f.z-p.z)<f.r+s)f.still=0;const f=this.floeAt(p.x,p.z);if(f)this.chop(f,p.x,p.z,undefined,0,power);return false;}
+    return true;
+  }
   cracked(x,z){return !!this.sheet.closest(x,z,.8);}
   floe(g,o){
     // Контур: область, у которой снаружи вода.
@@ -99,7 +137,7 @@ export class Winter {
     let I=0;for(let i=0;i<shape.length;i++){const [a,b]=shape[i],[c,d]=shape[(i+1)%shape.length];I+=(a*d-b*c)*(a*a+b*b+a*c+b*d+c*c+d*d)/12;}
     return {g,shape,area,r,faces:triangulate(shape),mass:area*o.h*ICE,k2:Math.max(I/area,.004),dx:0,dz:0,vy:0,spin:0,
       tx:0,tz:0,wx:0,wz:0,rx:(this.rand()-.5)*.034/Math.max(r*r,.16),rz:(this.rand()-.5)*.034/Math.max(r*r,.16),phase:this.rand()*6.28,
-      still:0,hurt:0,vx:0,vz:0,...o};
+      still:0,hurt:0,gone:1,vx:0,vz:0,...o};
   }
   // Локальный прогиб под весом. Время идёт по часам пешехода, а не реки.
   bend(dt,x,z,h,load,impact=0){
@@ -188,8 +226,20 @@ export class Winter {
   // Перед разломом видеокарта сообщает, где вокруг вообще есть лёд: восемь лучей по пять точек.
   probe(points){
     const p=this.queue.find(q=>!q.samples&&!q.asked);
+    if(!p){
+      // Свободная минута: уровень и течение под льдинами, по восемь за раз. Вода могла прибыть или уйти.
+      if(this.clock<(this.gauge||0)||!this.pieces.length)return null;
+      this.gauge=this.clock+.3;const own=[];
+      for(let i=0;i<RAYS;i++){const f=this.pieces[(this.turn=(this.turn||0)+1)%this.pieces.length];own.push(f);points.set([f.x,f.z,f.x,f.z],4*i);}
+      const w=this;return {set samples(a){own.forEach((f,i)=>w.afloat(f,a[i*20],a[i*20+1],a[i*20+2],a[i*20+3]));}};
+    }
     if(p){p.asked=true;for(let i=0;i<RAYS;i++){const a=i*Math.PI/4;points.set([p.x,p.z,p.x+p.span*Math.cos(a),p.z+p.span*Math.sin(a)],4*i);}}
     return p;
+  }
+  afloat(f,bed,d,vx,vz){
+    if(![bed,d,vx,vz].every(Number.isFinite))return;
+    f.vx=vx;f.vz=vz;f.goal=d>f.h*.9?bed+d:bed+f.h*.917; // на мели льдина ложится на дно
+    if(Math.abs(f.goal-f.level)>.02||Math.hypot(vx,vz)>.25)f.still=0;
   }
   reach(p){
     if(!p.samples)return null;
@@ -225,7 +275,7 @@ export class Winter {
       if(p.power>1.5)r.hinge(.16*p.power,1.9);
       // Под самим ударом лёд обязан провалиться: недостающие клинья доламываются.
       for(let i=0;i<5;i++){
-        const F=g.faces().faces.filter(f=>f.open||f.area>.04);
+        const F=g.faces(Infinity,{x:p.x,z:p.z,r:12}).faces.filter(f=>f.open||f.area>.04);
         if(this.sunk(p.x,p.z,(a,b)=>F.some(f=>inside(f.poly,a,b))))break;
         r.hinge(1,.6+.3*i);
       }
@@ -236,11 +286,12 @@ export class Winter {
     this.iceRev++;
   }
   // Проверить, какие куски уже полностью отрезаны, и отпустить их.
+  // hit: удар, вокруг которого смотреть; без него проверяется всё поле.
   settle(hit,notify){
     const g=this.sheet,now=this.clock;let freed=0,area=0,cx=0,cz=0;
     let list;
     for(let guard=0;;guard++){
-      const {faces,live}=g.faces(now);list=faces.filter(f=>!f.open&&f.area<60);
+      const {faces,live}=g.faces(now,hit&&{x:hit.x,z:hit.z,r:13});list=faces.filter(f=>!f.open&&f.area<60);
       // Внутри может остаться отдельный кусок трещин: соединяем его с краем, иначе получится кольцо.
       let joined=false;
       if(guard<8)for(const f of list){
@@ -315,7 +366,7 @@ export class Winter {
   crumble(x,z,y,h,hit,n){
     const R=this.rand;
     for(let i=0;i<n;i++){
-      const a=R()*6.283,d=.04+.22*R()+(hit?.len||0)*(R()-.5),r=.018+.055*R()**2,k=3+Math.floor(3*R()),out=.15+1.2*R();
+      const a=R()*6.283,d=.04+.22*R()+(hit?.len||0)*(R()-.5),r=.018+.055*R()**2,k=4+Math.floor(3*R()),out=.15+1.2*R();
       const shape=Array.from({length:k},(_,j)=>{const t=2*Math.PI*(j+.6*R())/k;return [r*Math.cos(t),r*Math.sin(t)];});
       const X=x+(hit?.len?Math.cos(hit.dir||0)*d:d*Math.cos(a)),Z=z+(hit?.len?Math.sin(hit.dir||0)*d:d*Math.sin(a));
       this.chips.push({chip:true,x:X,z:Z,x0:X,z0:Z,yaw0:0,y:y+.03,level:y,r,h:Math.min(h,.4*r+.010),shape,
@@ -332,18 +383,21 @@ export class Winter {
       p.age+=dt;
       if(!p.samples&&p.age<.35)continue;
       this.queue.splice(this.queue.indexOf(p),1);
+      if(p.rock&&!this.meet(p))continue;
       this.fracture(p);notify('crack',p);
     }
     const ready=this.due.filter(d=>d.t<=this.clock);
     if(ready.length){
       this.due=this.due.filter(d=>d.t>this.clock);
-      this.settle(ready.at(-1).hit,notify);
+      for(const hit of new Set(ready.map(d=>d.hit)))this.settle(hit,notify);
     }
   }
   // Далёкие старые трещины замерзают, когда их слишком много.
   prune(x,z){
-    if(this.sheet.edges.size<9000&&this.holes.length<700)return;
-    const g=this.sheet,seen=new Set(),keep=[];
+    const load=this.sheet.edges.size+8*this.holes.length,last=this.swept;
+    // Проверка дорогая: повторяем, только если игрок отошёл или трещин заметно прибавилось.
+    if(load<7000||last&&Math.hypot(x-last.x,z-last.z)<12&&load<last.load+1500)return;
+    const g=this.sheet,before=g.edges.size+this.holes.length,seen=new Set(),keep=[];
     for(const n of [...g.nodes]){
       if(seen.has(n))continue;
       const comp=[n],edges=new Set();seen.add(n);let d=Infinity,b=[1e9,1e9,-1e9,-1e9];
@@ -355,6 +409,8 @@ export class Winter {
     }
     g.hair=g.hair.filter(h=>Math.hypot(h[0]-x,h[1]-z)<45);
     this.holes=this.holes.filter(h=>Math.hypot((h.x0+h.x1)/2-x,(h.z0+h.z1)/2-z)<45||keep.some(b=>h.x1>=b[0]&&h.x0<=b[2]&&h.z1>=b[1]&&h.z0<=b[3]));
+    this.swept={x,z,load:g.edges.size+8*this.holes.length};
+    if(g.edges.size+this.holes.length===before)return;
     this.pieces=this.pieces.filter(p=>this.open(p.x,p.z));
     this.iceRev++;
   }
@@ -369,18 +425,22 @@ export class Winter {
         if(p.still>1.2)continue;
         // Качка: вместе с льдиной ходит вода под ней, поэтому широкая качается медленно.
         const rise=.083*p.h,heave=9.81/(.917*p.h+.55*Math.min(p.r,1.6)),w=Math.sqrt(heave),slosh=this.slosh(p.x,p.z);
-        const goal=p.level+rise+.016*slosh*Math.sin(this.clock*w*.8+p.phase);
+        if(p.goal!==undefined)p.level+=(p.goal-p.level)*Math.min(1,t*1.5);
+        const on=p.ride&&p.ride.t>this.clock?p.ride:null;
+        const goal=p.level+rise-(on?on.sink:0)+.016*slosh*Math.sin(this.clock*w*.8+p.phase);
         p.vy+=t*(heave*(goal-p.y)-.75*w*p.vy);
         p.y+=t*p.vy;
         const lean=slosh*.03/Math.max(.25,p.r*p.r);
-        p.wx+=t*(1.5*heave*(p.rx+lean*Math.cos(this.clock*w*.7+p.phase)-p.tx)-.8*w*p.wx);
-        p.wz+=t*(1.5*heave*(p.rz+lean*Math.sin(this.clock*w*.63+p.phase)-p.tz)-.8*w*p.wz);
+        p.wx+=t*(1.5*heave*(p.rx+lean*Math.cos(this.clock*w*.7+p.phase)+(on?on.tx:0)-p.tx)-.8*w*p.wx);
+        p.wz+=t*(1.5*heave*(p.rz+lean*Math.sin(this.clock*w*.63+p.phase)+(on?on.tz:0)-p.tz)-.8*w*p.wz);
         p.tx=clamp(p.tx+t*p.wx,-.75,.75);p.tz=clamp(p.tz+t*p.wz,-.75,.75);
         // Течение тянет только трением о низ: чем толще льдина, тем дольше она разгоняется.
         const ux=p.vx*.4-p.dx,uz=p.vz*.4-p.dz,pull=Math.min(1,t*(.035*Math.hypot(ux,uz)+.006+.05*p.h/p.r*Math.hypot(ux,uz))/(.917*p.h));
         p.dx+=ux*pull;p.dz+=uz*pull;
         p.spin*=1-t*.35;
-        p.x+=t*p.dx;p.z+=t*p.dz;p.yaw+=t*p.spin;
+        const run=Math.hypot(p.dx,p.dz)+Math.abs(p.spin)*p.r;
+        if(run<.006&&Math.hypot(p.vx,p.vz)<.05)p.dx=p.dz=p.spin=0;
+        p.x+=t*p.dx;p.z+=t*p.dz;p.yaw+=t*p.spin;p.gone+=t*run;
         const calm=Math.hypot(p.dx,p.dz)<.004&&Math.abs(p.spin)<.004&&Math.abs(p.vy)<.004&&Math.hypot(p.wx,p.wz)<.006&&slosh<.12;
         p.still=calm?p.still+t:0;
       }
@@ -403,16 +463,24 @@ export class Winter {
   shove(p,nx,nz,depth,rx,rz,share){
     // Раздвинуть перекрытие и погасить встречную скорость в точке касания.
     const arm=rx*nz-rz*nx,inv=1+arm*arm/p.k2,step=Math.min(depth,.05)*share*.5/inv;
-    p.x+=nx*step;p.z+=nz*step;p.yaw+=arm*step/p.k2;
+    p.x+=nx*step;p.z+=nz*step;p.yaw+=arm*step/p.k2;if(step>2e-4)p.gone=1;
     const v=(p.dx-p.spin*rz)*nx+(p.dz+p.spin*rx)*nz;
     if(v<0){const j=-1.12*v/inv*share;p.dx+=nx*j;p.dz+=nz*j;p.spin+=arm*j/p.k2;}
   }
+  // Соседей проверяем, только когда льдина сдвинулась хотя бы на миллиметр: качка на месте ничего не стоит.
   contacts(){
-    const L=this.pieces,g=this.sheet;
+    const L=this.pieces,g=this.sheet,moved=new Set();
+    for(const p of L)if(p.gone>.001){moved.add(p);p.gone=0;p.world=null;}
+    if(!moved.size)return;
     for(const p of L){
-      if(p.still>1.2)continue;
+      if(!moved.has(p)&&p.world)continue;
       const c=Math.cos(p.yaw),s=Math.sin(p.yaw);p.world=p.shape.map(([x,z])=>[x*c-z*s,x*s+z*c]);
-      if(p.y>p.level+p.h||p.y<p.level-p.h)continue;
+      if(!moved.has(p)||p.y>p.level+p.h||p.y<p.level-p.h)continue;
+      for(const o of this.posts){ // камень, торчащий из воды
+        const dx=p.x-o.x,dz=p.z-o.z,D=Math.hypot(dx,dz)||.01;if(D>p.r+o.r)continue;
+        let near=inside(p.shape,...this.local(p,o.x,o.z))?0:Infinity;for(const [rx,rz] of p.world)near=Math.min(near,Math.hypot(dx+rx,dz+rz));
+        if(near<o.r)this.shove(p,dx/D,dz/D,o.r-near,-dx/D*p.r*.5,-dz/D*p.r*.5,1);
+      }
       for(const [rx,rz] of p.world){
         const x=p.x+rx,z=p.z+rz,q=g.closest(x,z,.22,e=>e.l===e.r);
         if(!q)continue;
@@ -423,12 +491,12 @@ export class Winter {
     }
     for(let i=0;i<L.length;i++)for(let j=0;j<i;j++){
       const p=L[i],q=L[j];
-      if(p.still>1.2&&q.still>1.2||Math.hypot(p.x-q.x,p.z-q.z)>p.r+q.r||Math.abs(p.y-q.y)>(p.h+q.h)*.6)continue;
+      if(!moved.has(p)&&!moved.has(q)||Math.hypot(p.x-q.x,p.z-q.z)>p.r+q.r||Math.abs(p.y-q.y)>(p.h+q.h)*.6)continue;
       for(const [a,b] of [[p,q],[q,p]]){
-        if(!a.world)continue;
+        const ox=a.x-b.x,oz=a.z-b.z,R=b.r*b.r;
         for(const [rx,rz] of a.world){
+          if((ox+rx)**2+(oz+rz)**2>R)continue;
           const x=a.x+rx,z=a.z+rz;
-          if(Math.hypot(x-b.x,z-b.z)>b.r)continue;
           const [u,v]=this.local(b,x,z);
           if(!inside(b.shape,u,v))continue;
           let best=.25,nx=0,nz=0;

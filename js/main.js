@@ -33,7 +33,7 @@ $('season').onchange=e=>{
     const url=new URL(location.href);url.searchParams.delete('season');
     history.replaceState(history.state,'',url);
   }
-  if(sim){sim.winter.active=winterMode;sim.winter.reset();sim.winter.queue=[];sim.winter.due=[];}
+  if(sim){sim.winter.active=winterMode;sim.winter.reset();sim.winter.thaw();sim.edited=true;}
   seasonUI();
 };
 const nextFrame = () => new Promise((r) => requestAnimationFrame(r));
@@ -140,7 +140,7 @@ function tick(dt, elapsed=dt) {
   if (S.down && S.tool >= 1 && S.tool <= 3) { sim.brush(S.tool, S.size, dt * power(), S.fresh, S.tool === 2 ? MATS[S.mat] : null); S.fresh = false; if (S.tap && (S.tapT -= dt) <= 0) use(false); }
   const physicsDt = sim.advance(elapsed * S.speed);
   if(sim.tsu||sim.flood>0){
-    sim.winter.queue.length=0;
+    if(sim.winter.active)sim.winter.thaw(); // волна уносит лёд, потом поле замёрзнет заново
   }else if(sim.winter.active){
     sim.winter.stress(physicsDt,(event,site)=>{
       iceEvent(event,site);
@@ -189,7 +189,7 @@ function moveWalk(dt) {
   let f = (keys.has('KeyW') || keys.has('ArrowUp')) - (keys.has('KeyS') || keys.has('ArrowDown')) - me.my, r = (keys.has('KeyD') || keys.has('ArrowRight')) - (keys.has('KeyA') || keys.has('ArrowLeft')) + me.mx;
   const l = Math.hypot(f, r); if (l > 1) { f /= l; r /= l; }
   // Провалился ли лёд здесь, и держит ли человека льдина: лёд легче воды всего на 83 кг в кубометре.
-  const hollow=h>0&&w.sunk(me.x,me.z),raft=hollow?w.floeAt(me.x,me.z):null,weight=80+(sim.carried?60:0),afloat=!!raft&&w.carries(raft)>weight;
+  const hollow=h>0&&w.sunk(me.x,me.z),raft=hollow?w.floeAt(me.x,me.z):null,weight=80+(sim.carried?60:0),afloat=!!raft&&(me.y>level+.6?w.carries(raft)>weight:w.stand(raft,me.x,me.z,weight));
   if(h&&!hollow&&me.y<=level+.05&&me.y>=level-.32&&me.vy<=0){
     const event=w.load(me.x,me.z,level,h,vx,vz,dt,running&&l>.02,!!sim.carried,impact);
     if(event){
@@ -202,7 +202,7 @@ function moveWalk(dt) {
   if(raft&&!afloat&&!raft.sunk){raft.sunk=true;w.kick(raft,{x:me.x,z:me.z,power:1.4});} // маленькая льдина уходит из-под ног
   const frozen=h>0&&(!hollow||afloat),depth=frozen||wood?0:water,swim=clamp((depth-.5)/.9,0,1);
   const onIce=frozen&&me.y<=level+.05&&me.y>=level-.32&&me.vy<=0;
-  const sag=afloat?.083*-raft.h+weight/(1000*raft.area):w.bend(dt,me.x,me.z,onIce&&!hollow?h:0,
+  const sag=afloat?level-w.top(raft,me.x,me.z):w.bend(dt,me.x,me.z,onIce&&!hollow?h:0,
     (sim.carried?1.65:1)*(running&&l>.02?1.45:1)*(w.cracked(me.x,me.z)?1.6:1),impact);
   const packed=drift>.03&&w.packed(me.x,me.z);
   const info=$('winterInfo'),label=h?(frozen?afloat?'Льдина '+Math.round(raft.mass)+' кг':'Лёд '+Math.round(100*h)+' см'+(w.cracked(me.x,me.z)?' · трещины':''):raft?'Льдина не держит':'Полынья'):

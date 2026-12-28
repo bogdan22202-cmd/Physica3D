@@ -10,8 +10,8 @@ in vec3 position; in float light; in vec3 rest;uniform vec3 uCam;
 uniform mat4 projectionMatrix,viewMatrix;
 out float brightness;out vec3 world;out vec2 home;out float under;
 void main(){brightness=light;world=position;home=rest.xy;under=rest.z;gl_Position=projectionMatrix*viewMatrix*vec4(position,1.);
-  // Притопленный край виден сквозь тонкий слой воды: глубину считаем чуть ближе к камере.
-  vec4 q=projectionMatrix*viewMatrix*vec4(position+normalize(uCam-position)*min(.16,.3*distance(uCam,position)),1.);gl_Position.z=q.z/q.w*gl_Position.w;}`;
+  // Притопленный край виден сквозь слой воды: глубину сдвигаем к камере ровно на путь луча в воде.
+  vec4 q=projectionMatrix*viewMatrix*vec4(position+normalize(uCam-position)*min(clamp(.03+max(under,0.)/max(normalize(uCam-position).y,.12),.03,.7),.3*distance(uCam,position)),1.);gl_Position.z=q.z/q.w*gl_Position.w;}`;
 // Верх льдины берёт узор с того места поля, откуда она откололась.
 export const SHARD_F=`${COMMON}${ICE_GLSL}${CUT_GLSL}
 in float brightness;in vec3 world;in vec2 home;in float under;
@@ -56,16 +56,16 @@ void main(){
 // Трещины и полыньи вокруг игрока: у каждого отрезка две полосы, глубина растёт с расстоянием от линии,
 // поэтому в каждой точке карты остаётся ближайшая трещина. Шейдер льда восстанавливает по ней ровную линию.
 const LINE_V=`precision highp float;
-in vec3 position;in vec4 seg;in vec3 info;uniform vec3 uView;
-out float side;out float when;flat out vec2 dir;flat out float code;
+in vec3 position;in vec4 seg;in vec4 info;uniform vec3 uView;
+out float side;out float when;flat out vec2 dir;out float code;
 void main(){
   vec2 e=seg.zw-seg.xy;float l=max(length(e),1e-4);e/=l;vec2 n=vec2(-e.y,e.x)*info.z;
-  dir=n;code=info.y;side=position.y;when=info.x;
+  dir=n;code=mix(info.y,info.w,position.x);side=position.y;when=info.x;
   vec2 p=seg.xy+e*(position.x*l+(position.x*2.-1.)*.012)+n*position.y*${CUTS.reach.toFixed(3)};
   gl_Position=vec4((p-uView.xy)/uView.z*2.,abs(position.y)*.9,1.);
 }`;
 const LINE_F=`precision highp float;
-in float side;in float when;flat in vec2 dir;flat in float code;uniform float uNow;out vec4 o;
+in float side;in float when;flat in vec2 dir;in float code;uniform float uNow;out vec4 o;
 void main(){if(when>uNow)discard;o=vec4(atan(dir.y,dir.x)*.15915494+.5,side*.5+.5,code,0.);}`;
 const HOLE_V=`precision highp float;in vec3 position;uniform vec3 uView;void main(){gl_Position=vec4((position.xy-uView.xy)/uView.z*2.,0.,1.);}`;
 const HOLE_F='precision highp float;out vec4 o;void main(){o=vec4(1.);}';
@@ -134,16 +134,22 @@ export class WinterView{
     const c=this.center,far=Math.hypot(cam.x-c.x,cam.z-c.z)>4;
     if(this.ice!==w||this.seenIce!==w.iceRev){
       this.ice=w;this.seenIce=w.iceRev;this.until=0;
-      const n=w.sheet.edges.size+w.pieces.reduce((k,p)=>k+p.g.edges.size+p.g.hair.length,0)+w.sheet.hair.length,seg=new Float32Array(n*4),info=new Float32Array(n*3);let i=0;
-      const put=(ax,az,bx,bz,t,code,flip)=>{seg.set([ax,az,bx,bz],4*i);info.set([t,code,flip],3*i++);this.until=Math.max(this.until,t);};
-      for(const e of w.sheet.edges){const rim=e.l!==e.r;put(e.a.x,e.a.z,e.b.x,e.b.z,e.t,rim?.9:.04+.44*e.d,rim&&e.r?-1:1);}
+      const n=w.sheet.edges.size+w.pieces.reduce((k,p)=>k+p.g.edges.size+p.g.hair.length,0)+w.sheet.hair.length,seg=new Float32Array(n*4),info=new Float32Array(n*4);let i=0;
+      const put=(ax,az,bx,bz,t,code,flip,end=code)=>{seg.set([ax,az,bx,bz],4*i);info.set([t,code,flip,end],4*i++);this.until=Math.max(this.until,t);};
+      // К концу трещина мельчает: иначе плоскость излома обрывается ступенькой.
+      const fade=new Map();
+      for(const v of w.sheet.nodes)if(v.e.size===1){
+        let n=v,from=null;
+        for(const k of [.12,.45,.75]){fade.set(n,Math.min(k,fade.get(n)??1));const e=[...n.e].find(q=>q!==from);if(!e||e.l||e.r)break;from=e;n=e.a===n?e.b:e.a;if(n.e.size!==2)break;}
+      }
+      for(const e of w.sheet.edges){const rim=e.l!==e.r,k=n=>rim?.9:.04+.44*e.d*(fade.get(n)??1);put(e.a.x,e.a.z,e.b.x,e.b.z,e.t,k(e.a),rim&&e.r?-1:1,k(e.b));}
       for(const h of w.sheet.hair)put(h[0],h[1],h[2],h[3],h[4],.02+.30*h[5],1);
       // Недоросшие трещины льдин рисуются там, откуда льдина откололась: её верх читает карту по исходному месту.
       for(const p of w.pieces){const C=Math.cos(p.yaw0),S=Math.sin(p.yaw0);
         for(const e of p.g.edges)if(!e.l&&!e.r)put(p.x0+e.a.x*C-e.a.z*S,p.z0+e.a.x*S+e.a.z*C,p.x0+e.b.x*C-e.b.z*S,p.z0+e.b.x*S+e.b.z*C,e.t,.04+.44*e.d,1);
         for(const h of p.g.hair)put(p.x0+h[0]*C-h[1]*S,p.z0+h[0]*S+h[1]*C,p.x0+h[2]*C-h[3]*S,p.z0+h[2]*S+h[3]*C,0,.02+.30*h[5],1);}
       const old=this.lines.geometry,g=new T.InstancedBufferGeometry();g.setAttribute('position',old.getAttribute('position').clone?.()??old.getAttribute('position'));
-      g.setAttribute('seg',new T.InstancedBufferAttribute(seg.slice(0,Math.max(4,4*i)),4));g.setAttribute('info',new T.InstancedBufferAttribute(info.slice(0,Math.max(3,3*i)),3));
+      g.setAttribute('seg',new T.InstancedBufferAttribute(seg.slice(0,Math.max(4,4*i)),4));g.setAttribute('info',new T.InstancedBufferAttribute(info.slice(0,Math.max(4,4*i)),4));
       g.instanceCount=i;this.lines.visible=i>0;this.lines.geometry=g;old.dispose();
       const pos=[];for(const h of w.holes)for(const f of h.faces)for(const k of f)pos.push(h.poly[k][0],h.poly[k][1],0);
       const old2=this.water.geometry,g2=new T.BufferGeometry();g2.setAttribute('position',new T.BufferAttribute(new Float32Array(pos.length?pos:9),3));

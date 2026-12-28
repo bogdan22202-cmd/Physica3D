@@ -103,7 +103,7 @@ vec3 iceCracks(vec2 p,vec2 shift,float px,int steps,bool rims){
     if(here*below<0.){
       float t=clamp(here/(here-below),0.,1.),v=dot(p,vec2(-s.n.y,s.n.x));
       float grain=.35+1.1*textureLod(tNoise,vec2(v*1.3,t*.18+dot(s.n,vec2(3.1,1.7))),0.).r;
-      r.y=max(r.y,(1.-t)*(1.-.4*t)*grain*(1.-smoothstep(.02,.07,px)));
+      r.y=max(r.y,(1.-t)*(1.-.4*t)*grain*(1.-smoothstep(.02,.07,px))*(1.-smoothstep(.55,.95,abs(s.d)/${CUTS.reach.toFixed(3)})));
     }
   }
   return r;

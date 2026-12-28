@@ -57,6 +57,24 @@ assert(!renderer.mesh.visible&&u.uFreeze.value===0);
 play(w,70);
 assert.equal(w.chips.length,0);
 assert(w.pieces.length>0&&w.pieces.every(p=>Math.hypot(p.dx,p.dz)<.05));
+// Камень, уровень воды под льдинами, вес человека и таяние.
+{
+  const w=new Winter(null,3);
+  const run=(n,deep,lift=0)=>{for(let i=0;i<n;i++){const p=w.probe({set(){}});if(p){const a=new Float32Array(160);for(let k=0;k<40;k++)a.set([4+lift-deep,deep,0,0],k*4);p.samples=a;}w.stress(1/60,()=>{});w.update(1/60);}};
+  w.boulder(1,0,0,1,3,1.2);run(60,3);
+  assert.equal(w.holes.length,0); // глубоко: камень проходит подо льдом
+  for(let k=1;k<5;k++){w.boulder(2,20+1.6*k,0,1,3,1.2);run(30,.8);}
+  run(120,.8);
+  assert(w.holes.length>2&&w.open(26.4,0));
+  run(360,1.3,.5);
+  assert(w.pieces.every(p=>Math.abs(p.level-4.5)<.03&&Math.abs(p.y-4.5)<.15)); // вода поднялась вместе с льдинами
+  const f=w.pieces.reduce((a,b)=>b.area>a.area?b:a);f.h=200/(83*f.area);
+  const x=f.x+f.r*.2;assert(w.stand(f,x,f.z,80));
+  for(let i=0;i<90;i++){w.stand(f,x,f.z,80);w.stress(1/60,()=>{});w.update(1/60);}
+  assert(f.tx>.002&&w.top(f,x,f.z)<w.top(f,f.x-f.r*.2,f.z));
+  assert(!w.stand(f,x,f.z,300));
+  w.thaw();assert(!w.pieces.length&&!w.open(26.4,0)&&!w.sheet.edges.size);
+}
 const a=new Float32Array(44);
 assert.equal(material(a,true),'wood');
 assert.equal(material(a,false),'rock');

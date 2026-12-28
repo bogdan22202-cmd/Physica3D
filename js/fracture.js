@@ -137,7 +137,7 @@ export class Sheet{
     for(let i=0;i<220&&s<length;i++){
       let ds=.045+.12*rand()**1.4;
       base+=drift*ds;const k=ds/.14;
-      if(rand()<.06*k)base+=(rand()-.5)*.9*wild;
+      if(rand()<.05*k)base+=(rand()-.5)*.8*wild;
       let goal=null;
       if(target){
         const dx=target.x-n.x,dz=target.z-n.z,D=Math.hypot(dx,dz);
@@ -149,7 +149,7 @@ export class Sheet{
         const q=this.closest(n.x+.12*Math.cos(base),n.z+.12*Math.sin(base),attract,e=>e.t>=t); // к своим же лучам не тянется, иначе завивается
         if(q)base+=wrap(Math.atan2(q.z-n.z,q.x-n.x)-base)*.4*k;
       }
-      const a=base+(rand()-.5)*.95*wild,x=n.x+ds*Math.cos(a),z=n.z+ds*Math.sin(a);
+      const a=base+(rand()-.5)*.52*wild,x=n.x+ds*Math.cos(a),z=n.z+ds*Math.sin(a);
       if(valid&&!valid(x,z))break;
       const depth=target?d:d*(1-.35*s/length);
       const r=this.link(n,x,z,{d:d>=1?1:depth,t:t+(s+ds)/speed});
@@ -160,9 +160,10 @@ export class Sheet{
     return {path,length:s,joined,end:n,time:t+s/speed};
   }
   // Замкнутые области из сквозных трещин, появившихся к моменту now. Висячие концы не считаются.
-  faces(now=Infinity){
+  // box: x, z и полуширина участка. Без него перебирается вся сеть, а она за игру вырастает до тысяч рёбер.
+  faces(now=Infinity,box){
     const deg=new Map(),live=new Set(),queue=[];
-    for(const e of this.edges)if(e.d>=1&&e.t<=now)live.add(e);
+    for(const e of box?this.near(box.x,box.z,box.x,box.z,box.r):this.edges)if(e.d>=1&&e.t<=now)live.add(e);
     for(const e of live)for(const n of [e.a,e.b])deg.set(n,(deg.get(n)||0)+1);
     for(const [n,k] of deg)if(k===1)queue.push(n);
     while(queue.length){
@@ -322,7 +323,7 @@ export function strikeIce(g,hit,{rand,t=0,valid,open}){
   }
   // Волосяные трещинки не режут лёд, их только видно. Они гуще у места удара.
   const hairs=(x0,z0,a,l,w,k)=>{
-    let s=0;const kink=()=>(rand()-.5)*1.3;
+    let s=0;const kink=()=>(rand()-.5)*.7;
     while(s<l){
       const ds=.04+.10*rand(),b=a+kink(),X=x0+ds*Math.cos(b),Z=z0+ds*Math.sin(b);
       if(valid&&!valid(X,Z)||open?.(X,Z))break;
@@ -331,7 +332,7 @@ export function strikeIce(g,hit,{rand,t=0,valid,open}){
       a+=(rand()-.5)*.5;x0=X;z0=Z;s+=ds;
     }
   };
-  for(const p of arms)if(!p.old)for(let i=0,n=Math.round(p.length*(1.5+2.5*rand()));i<n;i++){
+  for(const p of arms)if(!p.old)for(let i=0,n=Math.round(p.length*(.5+1.5*rand()));i<n;i++){
     const q=p.path[Math.floor(rand()**1.3*p.path.length)].n;
     hairs(q.x,q.z,p.a+(rand()<.5?-1:1)*(.35+1.1*rand()),size*(.06+.34*rand()**2),.16+.22*rand(),1);
   }

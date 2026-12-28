@@ -214,7 +214,7 @@ export class View {
     { // камера под водой
       const a = sim.vals, k = sim.ready && a[9] > 0.4 ? Math.min(1, Math.max(0, (a[8] + a[9] - 0.05 - c.position.y) / 0.35)) : 0, m = this.mud = (this.mud || 0) + ((sim.flood > 0 && a[8] > -8 ? 1 : 0) - (this.mud || 0)) * Math.min(1, dt * 0.7); this.sub = k; u.uSub.value.set(0.012 + 0.125 * m, 0.115 - 0.03 * m, 0.135 - 0.09 * m, k * (0.05 + 0.13 * m)); }
     u.uFlH.value = sim.floodH; this.logs.visible = sim.changed && !!sim.logs; this.spray.visible = !!w && !this.sub;
-    if (sim.advanceDebris(physicsDt, this.logs.visible)) this.rolled = sim.rockPos;
+    if (sim.advanceDebris(physicsDt, this.logs.visible)) { this.rolled = sim.rockPos; this.iceRocks(sim); }
     if (this.logs.visible) { u.tLogs.value = sim.logs[0].textures[0]; u.tLogB.value = sim.logs[0].textures[1]; u.tTrees_.value = sim.trees; }
     const moved = this.rolled && this.follow(dt); this.puff.visible = !this.sub && this.tier > 0 && (sim.flood > 0 || sim.stir > 0);
     this.sortView(f); if (moved) this.stones(); if (n % q.every === 0) this.shadows(f.clone().multiplyScalar(Math.min(reach, hgt < 6 ? 30 : reach)).add(c.position), far);
@@ -229,6 +229,17 @@ export class View {
   }
   // Программы видеокарты собираются заранее и параллельно, пока процессор строит остров
   compile() { const mats = [...Object.values(this.post.m), this.sky.m, this.mLit, ...Object.values(this.ocean.m)]; for (const s of [this.scene, this.wet, this.shade]) this.r.compile(s, this.cam); this.P.compile(mats); }
+  // Камни, которые катятся по замёрзшей воде, ломают лёд. Считаем только ближние и заметные.
+  iceRocks(sim) {
+    const w = sim.winter, P = sim.rockPos, now = performance.now(), Q = this.rockWas, dt = Math.max(.03, (now - (this.rockAt || 0)) / 1000); this.rockWas = P; this.rockAt = now;
+    if (!w?.active || !Q || Q.length !== P.length || sim.tsu || sim.flood > 0) return;
+    const c = this.cam.position;
+    for (let i = 0; i < this.rocks.L.length && i * 4 < P.length; i++) {
+      const t = this.rocks.L[i]; if (t.s < .3) continue;
+      const x = P[i * 4], z = P[i * 4 + 1], d = Math.hypot(x - Q[i * 4], z - Q[i * 4 + 1]);
+      if (d > .02 && d < 4 && Math.abs(x - c.x) < 70 && Math.abs(z - c.z) < 70) w.boulder(i, x, z, t.s, Math.min(9, d / dt), t.s * t.sy * .95);
+    }
+  }
   dispose() {
     for (const s of [this.scene, this.wet, this.shade]) s.traverse((o) => { o.geometry?.dispose(); o.material?.dispose(); }); const u = this.u; for (const t of [this.winter.near, this.winter.far, u.tTrail, u.tNoise, u.tWaves, u.tTrees, u.t3]) t.value?.dispose(); for (const t of [this.sh, this.shFar]) { t.depthTexture.dispose(); t.dispose(); }
     this.timberMaterial?.dispose();this.post.free(); for (const m of [...Object.values(this.post.m), this.sky.m, this.mLit]) m.dispose(); for (const t of [this.lit, this.mats, ...this.sky.rt]) t.dispose(); this.ocean.dispose();
