@@ -37,3 +37,29 @@ assert.equal(advanceHour(6,90*60/2,90),18);
 assert.equal(advanceHour(23,90*60/24,90),0);
 assert.equal(advanceHour(9,0,90),9);
 console.log('OK: одинаковый ход симуляции при 15–120 FPS и ×1/×3/×8, соседние кадры, пауза, очередь.');
+
+// Match gameplay after island warmup. Include a pause and uneven frames.
+for (const fps of [15, 30, 60, 120]) {
+  for (const speed of [1, 3, 8]) {
+    const water = model();
+    water.DT = .020 * WORLD / 1024;
+    let elapsed = 0, logs = 0, rocks = 0;
+    water.drift = dt => { assert(dt > 0 && dt <= .25); logs += dt; };
+    water.tumble = dt => { assert(dt >= 0 && dt <= .25); rocks += dt; };
+    for (let i = 0; i < 48 * fps / speed; i++) {
+      const dt = water.advance(speed * (i % 2 ? 1.1 : .9) / fps);
+      assert(dt >= 0);
+      elapsed += dt;
+      water.advanceDebris(dt, true);
+      if (i === 12) assert.equal(water.advance(0), 0);
+    }
+    assert(Math.abs(logs - 48) < 1e-8 && Math.abs(rocks - 48) < 1e-8);
+    assert.equal(water.hh[1].state, 457);
+    assert(Math.abs(elapsed - 48) < 1e-8);
+  }
+}
+const lag = model();
+const first = lag.advance(9 * lag.DT);
+assert.equal(lag.advance(0), 0);
+assert(Math.abs(first + lag.advance(lag.DT) - 10 * lag.DT) < 1e-8);
+console.log('OK: 48 секунд движения объектов и 457 шагов воды, включая переменную частоту кадров.');
