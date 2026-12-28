@@ -95,6 +95,12 @@ void main(){ vec3 gx=dFdx(vP),gy=dFdy(vP); vec2 uv=vP.xz/${W}+.5; float dist=len
   vec2 dn=((di.xy*2.-1.)*w.x+(sd.xy*2.-1.)*w.y*.8+(gr.xy*2.-1.)*w.w*.8)*(1.-.45*far); vec3 n=normalize(gn*(1.-w.z)+rn*w.z+vec3(dn.x,0.,dn.y));
   c=mix(c,mix(cs*.62,mix(vec3(.17,.16,.14),vec3(.33,.31,.27),di.w)*(.6+.7*di.z),smoothstep(.40,.56,di.z)),ub*.75);
   float lip=smoothstep(-.62,-.10,edge), wet=clamp(max(b.w*.8,lip)*(1.-w.w*.4)+uRainy*.55,0.,1.); c*=mix(vec3(1.),vec3(.36,.335,.32),wet);
+  // Влажный камень и тёмные прожилки на берегах рек.
+  float inlandBank=smoothstep(.6,2.,vP.y)*(1.-w.w)*(1.-smoothstep(110.,290.,dist));
+  float waterline=(1.-smoothstep(.03,.54,abs(edge+.09)))*inlandBank;
+  float stoneDetail=(rk.z-.5)*w.z+(di.z-.5)*w.x;
+  c*=mix(vec3(1.),vec3(.52,.60,.66),waterline);
+  c*=1.+inlandBank*clamp(.68*stoneDetail+.23*(n2.g-.5),-.32,.26);
   // пена, оставшаяся на песке, и полоса водорослей с ракушками там, куда достаёт прибой
   float sea=ws*smoothstep(3.2,2.2,vP.y)*(1.-ub); if(sea>.01){ float wr_=vP.y-1.75-(n1.r-.5)*1.5-(n2.g-.5)*.5, band=smoothstep(.22,.0,abs(wr_))*smoothstep(.40,.62,di0(vP.xz*.9).z)+smoothstep(.14,.0,abs(wr_+.55))*smoothstep(.50,.64,di0(vP.zx*1.9+3.).z)*smoothstep(.4,.6,n2.r); c=mix(c,vec3(.060,.052,.026)*(.7+n2.g),clamp(band,0.,1.)*sea*.85);
     float peb=smoothstep(.63,.72,di0(vP.xz*.55+7.).z)*smoothstep(.46,.60,n1.b*.5+n2.r*.5+.08*smoothstep(1.6,.4,vP.y)); c=mix(c,mix(vec3(.62,.56,.48),vec3(.16,.15,.15),fract(n2.r*9.))*(.6+.5*hx),peb*sea*.9);
@@ -103,6 +109,15 @@ void main(){ vec3 gx=dFdx(vP),gy=dFdy(vP); vec2 uv=vP.xz/${W}+.5; float dist=len
   float sh=li.x; if(sh>.01) sh*=treeShadow(vP,gn,2.2); vec4 sq=(uShP2.w<1.?uShM:uShM2)*vec4(vP,1.); sh*=1.-.6*can*smoothstep(.85,1.,max(abs(sq.x),abs(sq.y)));
   float ao=li.y*cav*(1.-.5*can), nl=max(dot(n,uSun),0.); vec3 sunL=uSunC*nl*sh*mix(1.,cav,.5); float d=max(vD,0.);
   if(d>0.&&b.y>.003&&dist<400.){ vec2 q=vP.xz*.13; float t=uFlowClock*.045, dp=1.-exp(-d*1.6); float c1=texture(tWaves,q+t).b, c2=texture(tWaves,q*1.37-t*.9+.4).b; float ca=min(c1,c2)*1.7+c1*c2*1.6; sunL*=mix(1.,.62+ca*2.6,dp*exp(-d*.13)*(1.-mud(g.w))*(1.-uRainy)*(1.-smoothstep(120.,400.,dist))); }
+  // Блики преломлённого света на дне затухают с глубиной и мутностью.
+  if(uTier>0 && d>.02 && d<3.8 && dist<130. && vP.y>.5){
+    vec2 bedUV=vP.xz*.087 + a.zw*.13;
+    vec2 drift=vec2(.031,-.024)*uFlowClock;
+    vec2 wave=texture(tWaves,bedUV+drift).xy+texture(tWaves,bedUV.yx*1.31-drift).yx-1.;
+    float focus=1.-smoothstep(.02,.16,abs(wave.x+.45*wave.y));
+    float clearBed=smoothstep(.02,.45,d)*(1.-smoothstep(.8,3.8,d))*(1.-mud(g.w))*(1.-uRainy);
+    sunL*=1.+(focus-.30)*.78*clearBed*(1.-smoothstep(65.,130.,dist))*smoothstep(.5,1.8,vP.y);
+  }
   c=c*(sunL+amb(n)*ao*mix(.74,1.,sh));
   float gl=wet*(1.-w.w*.8)*(1.-w.x*.25)*smoothstep(.06,.0,vD); if(gl>.01){ vec3 sn=normalize(mix(gn,n,.45)), R=reflect(-V,sn); R.y=abs(R.y)+.02; float F=.03+.6*pow(1.-clamp(dot(sn,V),0.,1.),5.); vec3 H_=normalize(V+uSun); c+=gl*(sky(normalize(R))*F*ao+uSunC*sh*nl*(.35*pow(max(dot(sn,H_),0.),90.))); }
   c+=cg*w.w*uSunC*sh*pow(max(dot(-V,uSun),0.),4.)*.55;
@@ -147,6 +162,10 @@ void main(){ if(vD<.004) discard; float dist=length(vP-uCam); vec3 V=(uCam-vP)/d
   float riverMask=smoothstep(.4,2.,vBedFoam.x)*(1.-smoothstep(.0,.15,vAt.z))*(1.-turb);
   float pool=riverMask*smoothstep(.35,4.8,d);
   body=mix(body,body*vec3(.44,.52,.75)+vec3(.001,.007,.015)*Ls,pool);
+  // Зелёная отмель и более тёмная вода на глубине.
+  float shallows=riverMask*smoothstep(.03,.46,d)*(1.-smoothstep(.7,2.7,d));
+  body=mix(body,body*vec3(.63,1.08,.92)+vec3(.0,.032,.022)*Ls,shallows);
+  body*=mix(vec3(1.),vec3(.72,.78,.90),pool);
   // отражение: сцена на экране, затем небо
   vec3 R=reflect(-V,n); R.y=max(abs(R.y),.004)+sqrt(var)*.45; R=normalize(R); vec3 rc=sky(R); if(inl>0.) rc=mix(rc,vec3(.055,.085,.030)*(uSunC*.35*max(uSun.y,.1)+uAmbT*.7),inl*smoothstep(.8,2.5,vBedFoam.x)*smoothstep(.30,.04,R.y)*.85); // вокруг озера лес и холмы, а не открытое небо
  
@@ -175,12 +194,20 @@ void main(){ if(vD<.004) discard; float dist=length(vP-uCam); vec3 V=(uCam-vP)/d
   }
   // реки: белая вода на перепадах и живая кромка у берега
   float fast=smoothstep(.7,3.,sp); cover=max(cover,smoothstep(1.2,2.2,vBedFoam.x+d+1.)*max(smoothstep(.10,.42,length(sl))*fast*.5,smoothstep(.20,.03,d)*(.10+.50*fast)));
+  // Пена на набегающей стороне камня. Скорость поперёк склона задаёт силу удара.
+  float bank=smoothstep(.55,1.8,vBedFoam.x)*(1.-smoothstep(.16,1.28,d))*smoothstep(.01,.12,d);
+  float impact=smoothstep(.08,1.65,dot(vel,a.xy));
+  float breaker=bank*fast*(.16+.61*impact)*(1.-smoothstep(110.,240.,dist));
+  cover=max(cover,breaker);
   cover=min(cover,mix(1.-.35*smoothstep(.5,2.,vBedFoam.x),.60,smoothstep(1.5,6.,d)));
   g1=mix(g1,f1,current); g2=mix(g2,f2,current);
   if(cover>.01){ vec2 q0=q; q+=uTs.xy*(vP.y*1.1+uClock*2.)*smoothstep(1.,6.,uTs.w)*max(vT,uFlood*smoothstep(.4,1.2,length(sl))); /* на стене волны узор идёт по высоте, а не растягивается */ float s1_=.115,s2_=.43; vec4 A1=texture(tMat,vec3((q-g1)*s1_,5.)), A2=texture(tMat,vec3((q-g2)*s1_+.43,5.)), B1=texture(tMat,vec3((q-g1)*s2_+.2,5.)), B2=texture(tMat,vec3((q-g2)*s2_+.7,5.)); float ft=mix(A1.z,A2.z,w)*.62+mix(B1.z,B2.z,w)*.38; vec2 fb=mix(B1.xy,B2.xy,w)*2.-1.;
     if(dist<30.&&uTier>0){ vec4 C1=texture(tMat,vec3(mat2(.8,.6,-.6,.8)*(q-g1)*1.45,5.)); float nr=1.-smoothstep(12.,30.,dist); ft=mix(ft,ft*.62+C1.z*.38,nr); fb+=(C1.xy*2.-1.)*nr; } // пузыри вблизи
  if(lic>=0.) ft=mix(ft,lic,.36*current); /* на реке пена тянется струями, а не сеткой */ float fd=smoothstep(200.,1000.,dist); ft=mix(ft,textureLod(tNoise,q*.0045,0.).r*.5+.22,fd);
     float fm=smoothstep(1.-cover,1.-cover*.62+.10,ft+.10)*smoothstep(0.,.12,cover)*(.5+.5*smoothstep(0.,.7,cover))*smoothstep(.003,.05,d); fm=mix(fm,cover*cover*.8,fd*(1.-smoothstep(0.,.5,fo))); vec3 fc=mix(vec3(.80,.83,.84),vec3(.50,.41,.31),turb*.75)*(.62+.5*ft)*(.82+.4*texture(tNoise,q*.021).r)*(uSunC*max(dot(normalize(n+vec3(fb.x*.9,1.,fb.y*.9)),uSun),0.)*(.15+.85*li)+uAmbT*.95); c=mix(c,fc,clamp(fm,0.,1.)); }
+  // Взвесь мелких пузырьков под гребнем видна и между участками пены.
+  float aeration=max(breaker*.45,fo*fast*smoothstep(.06,.42,length(sl))*.36);
+  c=mix(c,vec3(.38,.64,.66)*Ls,clamp(aeration,0.,.36)*(1.-turb)*smoothstep(.55,2.,vBedFoam.x));
   c=fog(c,vP); o=vec4(mix(texture(tScene,suv).rgb,c,smoothstep(.004,mix(.045,.15,smoothstep(1.,2.5,vBedFoam.x)),d)*fade),1.); }`;
 
 export const SKY_V = `in vec3 position; uniform mat4 viewMatrix,projectionMatrix; out vec3 vD_; void main(){ vD_=position; vec4 p=projectionMatrix*vec4(mat3(viewMatrix)*position,1.); gl_Position=p.xyww; }`;
