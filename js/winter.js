@@ -1,3 +1,4 @@
+import {rim} from './ice.js';
 // Metres, seconds. Keep the surface functions in sync with WINTER_GLSL.
 const smooth=(a,b,x)=>{const t=Math.max(0,Math.min(1,(x-a)/(b-a)));return t*t*(3-2*t);};
 export function snow(x,z,y,d){
@@ -48,9 +49,8 @@ export class Winter {
     for(const s of this.sites){
       const dx=x-s.x,dz=z-s.z,d=Math.hypot(dx,dz);
       if(s.damage>=1){
-        const a=Math.atan2(dz,dx);
-        if(d<s.r*(1+.07*Math.sin(7*a)+.04*Math.sin(13*a)))return s;
-      }else if(d<best&&d<s.r){nearest=s;best=d;}
+        if(d<1.3*s.r&&d<rim(s,dx,dz))return s;
+      }else if(d<best&&d<s.r&&d<rim(s,dx,dz)){nearest=s;best=d;}
     }
     return nearest;
   }
@@ -76,8 +76,14 @@ export class Winter {
   }
   shatter(s,y,h,vx,vz){
     for(let i=0;i<12;i++){
-      const a=i*Math.PI/6+.12*Math.random(),c=Math.cos(a),b=Math.sin(a),r=.13+.12*Math.random();
-      this.pieces.push({s,x:s.x+c*.48,z:s.z+b*.48,y:y+.08,level:y,r,h,
+      const a=i*Math.PI/6+.26*Math.random(),c=Math.cos(a),b=Math.sin(a),r=.075+.24*Math.random();
+      // Unequal facets on a convex elliptical outline, ordered round the centre.
+      const count=4+Math.floor(Math.random()*5),stretch=.8+Math.random()*.56;
+      const shape=Array.from({length:count},(_,j)=>{
+        const angle=(j+.74*Math.random())*2*Math.PI/count;
+        return [stretch*Math.cos(angle),Math.sin(angle)/stretch];
+      });
+      this.pieces.push({s,x:s.x+c*.48,z:s.z+b*.48,y:y+.08,level:y,r,h,shape,
         dx:c*(1+Math.random()),dz:b*(1+Math.random()),vy:1+Math.random()*2.8,vx,vz,
         yaw:a,tilt:0,spin:Math.random()*10-5,life:8+Math.random()*4});
     }
@@ -102,7 +108,7 @@ export class Winter {
         const impulse=Math.max(0,(p.dx-q.dx)*x+(p.dz-q.dz)*z)*.62/(d*d);
         p.dx-=impulse*x;p.dz-=impulse*z;q.dx+=impulse*x;q.dz+=impulse*z;
       }
-      const x=p.x-p.s.x,z=p.z-p.s.z,d=Math.hypot(x,z),limit=p.s.r-p.r;
+      const x=p.x-p.s.x,z=p.z-p.s.z,d=Math.hypot(x,z),limit=rim(p.s,x,z)-p.r;
       if(d>limit){
         const impulse=1.4*Math.max(0,p.dx*x+p.dz*z)/(d*d);
         p.dx-=x*impulse;p.dz-=z*impulse;p.x=p.s.x+x*limit/d;p.z=p.s.z+z*limit/d;

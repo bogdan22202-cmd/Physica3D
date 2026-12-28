@@ -218,7 +218,7 @@ void main(){ vec3 gx=dFdx(vP),gy=dFdy(vP); vec2 uv=vP.xz/${W}+.5; float dist=len
 
 /* ---------- вода ---------- */
 export const WATER_F = `${COMMON}${SHADOW}
-uniform vec4 uBreaks[32]; uniform int uBreakCount;
+uniform sampler2D tFracture; uniform vec4 uBreaks[32],uPattern[32]; uniform int uBreakCount;
 in vec3 vP,vAt; in vec2 vQ; in float vD,vH,vT; out vec4 o; in vec2 vBedFoam; in vec3 vRipple; uniform float uFlowClock; uniform sampler2D s0,s0a,s2a,s2,tLight,tScene,tDepth; uniform sampler2DArray tMat,tSlope; uniform mat4 viewMatrix,projectionMatrix; uniform vec4 uRes; uniform float uFin,uMix,uFlood,uFlH,uFn; uniform int uSSR,uTier; ${LS}${TSU}
 // вблизи точки карты волн крупнее пикселя: гладкая выборка, иначе на воде видны прямоугольники
 vec4 slopeAt(vec2 u, int k, float near){ vec4 a=texture(tSlope,vec3(u,float(k))); a.w=max(a.w-dot(a.xy,a.xy),0.)*(1.-near); if(near<.01) return a;
@@ -306,26 +306,73 @@ void main(){ if(vD<.004) discard; float dist=length(vP-uCam); vec3 V=(uCam-vP)/d
   if(uFreeze>.5){
     float h=iceDepth(vQ,vP.y,d,sp);
     if(h>0.){
-      float crack=0.,solid=1.;
+      // Refracted view through the sheet. Secondary stress lines and bubbles
+      // sit below the surface, so their offset depends on thickness and angle.
+      vec2 shift=-V.xz*h*.76/sqrt(max(.42,1.-.57*dot(V.xz,V.xz)));
+      float crack=0.,bruise=0.,deep=0.,solid=1.,wall=0.,lip=0.;
       for(int j=0;j<32;j++){
         if(j>=uBreakCount)break;
-        vec4 site=uBreaks[j];vec2 offset=vQ-site.xy;
-        float r=length(offset)/site.z;
-        if(r>2.2)continue;
-        float angle=atan(offset.y,offset.x+.00001);
-        float edge=r-1.-.07*sin(7.*angle)-.04*sin(13.*angle);
-        if(site.w>=1.&&edge<0.){solid=0.;break;}
-        float ray=abs(sin(5.*angle+.16*sin(27.*r)+.32*sin(9.*r)))*r;
-        float lines=(1.-smoothstep(.018,.075,ray))*(1.-smoothstep(.4+site.w,1.+1.2*site.w,r));
-        float ring=(1.-smoothstep(.008,.048,abs(edge)))*smoothstep(.35,1.,site.w);
-        crack=max(crack,max(lines,ring));
+        vec4 site=uBreaks[j];
+        vec2 delta=(vQ-site.xy)/site.z;
+        float r2=dot(delta,delta);
+        if(r2>6.35)continue;
+        vec4 pat=uPattern[j];
+        mat2 rot=mat2(pat.x,-pat.y,pat.y,pat.x)*(100./1024.);
+        vec2 tc=pat.zw+rot*delta;
+        vec4 cut=textureLod(tFracture,tc,0.);
+        vec2 rear=rot*shift/site.z;
+        vec4 inner=textureLod(tFracture,tc+rear*.64,0.);
+        float r=sqrt(r2);
+        float growth=1.-smoothstep(.31+2.*site.w,.57+2.*site.w,r);
+        if(site.w>=1.){
+          float edge=(cut.a*255.-128.)*site.z/300.;
+          if(edge<0.){
+            solid=0.;
+            float back=(textureLod(tFracture,tc+rear*1.35,0.).a*255.-128.)*site.z/300.;
+            wall=step(0.,back)*clamp(back/max(back-edge,.0001),0.,1.);
+            lip=1.-smoothstep(.002,.010,-edge);
+            break;
+          }
+          lip=max(lip,1.-smoothstep(.002,.017,edge));
+        }
+        crack=max(crack,growth*cut.r);
+        bruise=max(bruise,growth*cut.g);
+        deep=max(deep,growth*(inner.b+.52*inner.r));
       }
-      float frost=texture(tNoise,vQ*.023).r*.26+texture(tNoise,vQ*.002).r*.35;
-      vec3 al=mix(vec3(.065,.24,.35),vec3(.52,.76,.88),smoothstep(.035,.265,h));
-      al=mix(al,vec3(.93,.98,1.),min(1.,crack+frost*.52));
-      vec3 slab=al*(uAmbT+uSunC*li*max(0.,uSun.y));
-      slab+=sky(vec3(-V.x,abs(V.y),-V.z))*.35*pow(1.-abs(V.y),3.);
-      c=mix(c,slab,solid*mix(.75,.99,smoothstep(.025,.105,h)));
+      float thickness=smoothstep(.025,.235,h);
+      float cloud=texture(tNoise,vQ*.006).r*.58+texture(tNoise,vQ*.025).r*.29+texture(tNoise,vQ*.13).r*.13;
+      float frost=smoothstep(.52,.79,cloud+.095*thickness);
+      vec2 qIce=(vQ+shift*.52)*8.;
+      vec2 cell=floor(qIce),center=fract(qIce)-.5;
+      vec3 rnd=fract(vec3(cell.xyx)*vec3(.1031,.1030,.0973));
+      rnd+=dot(rnd,rnd.yzx+33.33);
+      rnd=fract((rnd.xxy+rnd.yzz)*rnd.zyx);
+      float ring=length(center-(rnd.xy-.5)*.64);
+      float bubbles=step(.72,rnd.z)*(1.-smoothstep(.015,.054,abs(ring-.09*rnd.x)))*(1.-smoothstep(.009,.03,px));
+      vec3 lightIce=uAmbT+uSunC*li*max(0.,uSun.y);
+      vec3 glass=mix(vec3(.008,.057,.099),vec3(.132,.36,.49),thickness);
+      float striae=texture(tNoise,mat2(.12,.04,-.21,.013)*(vQ+shift)).r;
+      glass*=.26+cloud*.94+striae*.21;
+      glass+=vec3(.19,.24,.27)*smoothstep(.60,.85,striae)*frost;
+      glass=mix(glass,vec3(.64,.84,.94),frost*.71+.22*bubbles);
+      glass+=vec3(.065,.18,.26)*deep;
+      glass*=1.-.48*bruise;
+      glass+=vec3(.08,.19,.24)*bruise*bruise;
+      glass=mix(glass,vec3(.70,.91,1.),min(1.,crack*crack+.79*lip));
+      vec3 slab=glass*lightIce;
+      vec2 grain=texture(tWaves,vQ*.034).xy-.5;
+      vec3 reflectDir=reflect(-V,normalize(vec3(grain.x*.075,1.,grain.y*.075)));
+      reflectDir.y=abs(reflectDir.y);
+      slab+=sky(reflectDir)*(.027+.73*pow(1.-abs(V.y),4.));
+      slab+=uSunC*li*pow(max(0.,dot(reflectDir,uSun)),230.)*.7;
+      float opacity=clamp(.91+.08*thickness+.17*frost+crack+lip,0.,1.);
+      c=mix(c,slab,solid*opacity);
+      if(solid<.5){
+        vec3 face=mix(vec3(.002,.015,.035),vec3(.11,.42,.51),wall*wall*wall);
+        face*=.65+.62*texture(tNoise,vQ*.21).r;
+        face+=vec3(.72,.9,1.)*lip;
+        c=mix(c,face*lightIce,max(lip,smoothstep(.0,.06,wall)));
+      }
     }
   }
   c=fog(c,vP); o=vec4(mix(texture(tScene,suv).rgb,c,smoothstep(.004,mix(.045,.15,smoothstep(1.,2.5,vBedFoam.x)),d)*fade),1.); }`;

@@ -1,14 +1,19 @@
+import {pattern,fractureMap} from './ice.js';
 import * as T from '../lib/three.min.js';
 
 export const SHARD_V=`precision highp float;
 in vec3 position; in float light;
 uniform mat4 projectionMatrix,viewMatrix;
-out float brightness;
-void main(){brightness=light;gl_Position=projectionMatrix*viewMatrix*vec4(position,1.);}`;
+out float brightness;out vec3 world;
+void main(){brightness=light;world=position;gl_Position=projectionMatrix*viewMatrix*vec4(position,1.);}`;
 export const SHARD_F=`precision highp float;
-in float brightness; uniform vec3 uSunC,uAmbT,uSun; out vec4 o;
+in float brightness;in vec3 world; uniform vec3 uSunC,uAmbT,uSun; out vec4 o;
 void main(){
-  vec3 al=mix(vec3(.06,.32,.43),vec3(.87,.98,1.),brightness);
+  vec3 normal=normalize(cross(dFdx(world),dFdy(world)));
+  float sheen=pow(max(0.,dot(normal,normalize(uSun+vec3(.1,.9,.3)))),24.);
+  float fleck=fract(52.982*fract(dot(floor(world.xz*95.),vec2(.06711,.00584))));
+  vec3 al=mix(vec3(.018,.112,.20),vec3(.48,.85,.94),brightness*brightness);
+  al+=vec3(.67,.89,1.)*(sheen*.36+smoothstep(.94,1.,fleck)*.09+smoothstep(.92,1.,brightness)*.63);
   o=vec4(al*(uAmbT+uSunC*max(.0,uSun.y)),1.);
 }`;
 
@@ -16,14 +21,18 @@ void main(){
 export class WinterView{
   constructor(view,mat){
     const u=view.u;
+    this.progress=new WeakMap();
     this.data=new Uint8Array(512*512*4);
     const trail=new T.DataTexture(this.data,512,512,T.RGBAFormat,T.UnsignedByteType);
     trail.minFilter=trail.magFilter=T.LinearFilter;trail.needsUpdate=true;
     u.tTrail={value:trail};u.uTrailCenter={value:new T.Vector2()};
     u.uWinter={value:0};u.uFreeze={value:0};
+    const fracture=new T.DataTexture(fractureMap(),1024,1024,T.RGBAFormat,T.UnsignedByteType);
+    fracture.minFilter=fracture.magFilter=T.LinearFilter;fracture.needsUpdate=true;
+    u.tFracture={value:fracture};u.uPattern={value:new Float32Array(128)};
     u.uBreaks={value:new Float32Array(128)};u.uBreakCount={value:0};
     const g=new T.BufferGeometry();
-    const attr=n=>new T.BufferAttribute(new Float32Array(48*48*n),n).setUsage(T.DynamicDrawUsage);
+    const attr=n=>new T.BufferAttribute(new Float32Array(48*132*n),n).setUsage(T.DynamicDrawUsage);
     g.setAttribute('position',attr(3));g.setAttribute('light',attr(1));
     this.mesh=view.add(view.wet,new T.Mesh(g,mat(SHARD_V,SHARD_F,{side:T.DoubleSide})),3);
     this.mesh.visible=false;
@@ -40,10 +49,11 @@ export class WinterView{
       }
     }
   }
-  update(w,u,cam,freeze){
+  update(w,u,cam,freeze,dt=1/60){
     u.uWinter.value=Number(!!w?.active);u.uFreeze.value=freeze?u.uWinter.value:0;
     this.mesh.visible=!!(u.uFreeze.value&&w.pieces.length);
     if(!w?.active)return;
+    if(this.state!==w)for(const site of w.sites)this.progress.set(site,site.damage);
     const center=u.uTrailCenter.value;
     if(this.state!==w||this.rev!==w.revision||Math.abs(cam.x-center.x)>6||Math.abs(cam.z-center.y)>6){
       if(this.state!==w||Math.abs(cam.x-center.x)>6||Math.abs(cam.z-center.y)>6)center.set(cam.x,cam.z);
@@ -52,7 +62,14 @@ export class WinterView{
       u.tTrail.value.needsUpdate=true;
     }
     u.uBreakCount.value=w.sites.length;
-    w.sites.forEach((s,i)=>u.uBreaks.value.set([s.x,s.z,s.r,s.damage],4*i));
+    w.sites.forEach((s,i)=>{
+      const {k,c,b}=pattern(s);
+      u.uPattern.value.set([c,b,.25+.5*(k%2),.25+.5*(k>>1)],4*i);
+      // A crack can propagate over several frames. A hole must open at once.
+      const amount=s.damage>=1?1:Math.min(s.damage,(this.progress.get(s)||0)+dt*2.7);
+      this.progress.set(s,amount);
+      u.uBreaks.value.set([s.x,s.z,s.r,amount],4*i);
+    });
     if(this.mesh.visible)this.draw(w.pieces);
   }
   draw(pieces){
@@ -62,19 +79,20 @@ export class WinterView{
     for(const p of pieces){
       const r=p.r*Math.min(1,p.life),c=Math.cos(p.yaw),s=Math.sin(p.yaw),a=Math.cos(p.tilt),b=Math.sin(p.tilt);
       const vertex=(x,z,y)=>[p.x+r*x*c-(r*z*a-y*b)*s,p.y+r*z*b+y*a,p.z+r*x*s+(r*z*a-y*b)*c];
-      // Each tilted slab has a bevelled corner and its own outline.
-      const bias=.5+.34*Math.sin(p.r*178);
-      const face=y=>[vertex(1.24,-.17,y),vertex(bias,.83,y),vertex(-.79,1.1-bias*.3,y),
-        vertex(-1.14,-.34,y),vertex(.25-bias,-.91,y)];
-      const top=face(.02),bottom=face(-p.h);
-      for(let j=1;j<4;j++){
-        tri(top[0],top[j],top[j+1],.59+.29*a+.10*bias);
-        tri(bottom[0],bottom[j],bottom[j+1],.32);
+      const face=(scale,y)=>p.shape.map(([x,z])=>vertex(x*scale,z*scale,y));
+      const height=p.h*Math.min(1,p.life),lip=Math.min(.018,height*.24);
+      const top=face(.91,.02),edge=face(1,.02-lip),bottom=face(1,.02-height);
+      const n=top.length;
+      for(let j=1;j<n-1;j++){
+        tri(top[0],top[j],top[j+1],.52+.28*a);
+        tri(bottom[0],bottom[j],bottom[j+1],.34);
       }
-      for(let j=0;j<5;j++){
-        const k=(j+1)%5;
-        tri(top[j],top[k],bottom[j],.2+j*.11);
-        tri(bottom[k],bottom[j],top[k],.2+j*.11);
+      for(let j=0;j<n;j++){
+        const k=(j+1)%n,l=.18+.21*Math.cos(p.yaw+j);
+        tri(top[j],top[k],edge[j],.99);
+        tri(edge[k],edge[j],top[k],.96);
+        tri(edge[j],edge[k],bottom[j],l);
+        tri(bottom[k],bottom[j],edge[k],l+.06);
       }
     }
     position.needsUpdate=light.needsUpdate=true;g.setDrawRange(0,i);
