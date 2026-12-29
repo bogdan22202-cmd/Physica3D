@@ -1,7 +1,7 @@
 // Камни в руках: тела на процессоре. Лежачий валун острова живёт на видеокарте (ROCK в sim.js),
 // а поднятый человеком навсегда становится отдельным телом: его можно нести, бросить и класть в кладку.
 import { WORLD } from './island.js';
-import { ice } from './winter.js';
+import { ice, snow } from './winter.js';
 import { floorAt, collideParts } from './build.js';
 export const MAX_STONES = 160, LIFT = 0.62; // LIFT: самый большой камень, который поднимет человек
 const DENS = 2600, clamp = (v, a, b) => Math.min(b, Math.max(a, v));
@@ -47,11 +47,14 @@ function broken(w, x, z, R) { if (!w.holes.length) return false; if (w.open(x, z
 export function stepStone(b, dt, s, { stones = [], parts = [], winter = null, on } = {}) {
   if (b.state === 'carried' || !s || !(dt > 0)) return false;
   const R = radius(b), H = half(b), at = (x, z) => s.g + clamp((s.gx || 0) * (x - (s.x ?? x)) + (s.gz || 0) * (z - (s.z ?? z)), -3, 3);
-  const g0 = at(b.x, b.z), level = s.g + s.d, flow = Math.hypot(s.vx, s.vz); let g = g0, h = 0;
+  const drift=winter&&!s.roof&&s.d<.06?snow(b.x,b.z,s.g,s.d):0;
+  const lift=Math.max(0,drift-.12);
+  const g0 = at(b.x, b.z)+lift, level = s.g + s.d, flow = Math.hypot(s.vx, s.vz); let g = g0, h = 0;
   if (winter && s.d > 0.08) { h = ice(b.x, b.z, level, s.d, flow); if (h && !broken(winter, b.x, b.z, R) && b.y > level - 0.05) g = level; else h = 0; } // целый лёд держит камень, как земля
   g = Math.max(g, floorAt(parts, { x: b.x, z: b.z, y: b.y - H - 0.4 }, g));
   if (b.state === 'rest') {
     const p = support(b, b.x, b.z, stones, g, b.y), need = 2.8 + 2.8 * Math.sqrt(b.s), wet = clamp((level - b.y + H) / (2 * H), 0, 1); b.g = g;
+    if(winter&&drift>.04&&Math.abs(b.y-g0-H*.82)<.045)winter.stoneMark(b,R,true);
     if (b.y - p.y > 0.06 || p.slip > 0.3) { b.state = 'move'; b.still = 0; } else { if (p.y - b.y > 0.02) b.y += Math.min(p.y - b.y, dt * 2); if (flow * Math.sqrt(wet) <= need) return false; b.state = 'move'; b.still = 0; b.vx += s.vx * 0.3; b.vz += s.vz * 0.3; }
   }
   const was = b.y - H > level, wet = !h && s.d > 0.05 && b.y - H < level, from = { x: b.x, z: b.z };
@@ -59,8 +62,9 @@ export function stepStone(b, dt, s, { stones = [], parts = [], winter = null, on
   b.x = clamp(b.x + b.vx * dt, -WORLD * 0.49, WORLD * 0.49); b.z = clamp(b.z + b.vz * dt, -WORLD * 0.49, WORLD * 0.49); b.y += b.vy * dt;
   const q = { x: b.x, z: b.z, y: b.y - H * 0.5 }; collideParts(parts, from, q, R * 0.8, H * 1.3); if (q.x !== b.x) { b.vx *= -0.25; b.x = q.x; on?.('hit', 0.5); } if (q.z !== b.z) { b.vz *= -0.25; b.z = q.z; on?.('hit', 0.5); }
   if (was && !h && s.d > 0.12 && b.y - H <= level) on?.('splash', clamp(-b.vy / 6, 0.2, 1), { ...b, y: level });
-  if (!h) g = Math.max(at(b.x, b.z), floorAt(parts, { x: b.x, z: b.z, y: b.y - H - 0.4 }, -1e3));
+  if (!h) g = Math.max(at(b.x, b.z)+lift, floorAt(parts, { x: b.x, z: b.z, y: b.y - H - 0.4 }, -1e3));
   const p = support(b, b.x, b.z, stones, g, b.y + H * 0.5); b.g = g; const v = Math.hypot(b.vx, b.vz); b.w += v * dt / Math.max(R, 0.1);
+  if(winter)winter.stoneMark(b,R,drift>.04&&b.y<=p.y&&Math.abs(p.y-at(b.x,b.z)-lift-H*.82)<.04);
   if (b.y <= p.y) {
     const fall = -b.vy; b.y = p.y; if (fall > 0.9) { if (on?.('land', fall, { level, h, flow: s }) > 1) b.dent = 1.5; b.vy = fall > 2.2 && !h ? fall * 0.16 : 0; } else b.vy = 0;
     const k = Math.exp(-dt * (b.dent > 0 ? 14 : h ? 0.9 : 3.2)), sl = Math.hypot(s.gx || 0, s.gz || 0); b.vx *= k; b.vz *= k; b.dent = h ? Math.max(0, (b.dent || 0) - dt) : 0; // по льду камень скользит далеко, а проломив его, вязнет в проломе

@@ -13,7 +13,7 @@ import { CELLS, MAX_CELLS } from './weather.js';
 import { copyHydro, makeHydroMaps } from './hydro.js';
 import { copyManual, treeKey } from './manual.js';
 import { MAX_TIMBER, fallingTree, splitTree, timberPoints, stepTimber } from './timber.js';
-import { bars, updateRooms, flood, roomAt, bottom } from './house.js';
+import { bars, updateRooms, flood, roomAt, bottom, shelter } from './house.js';
 import { MAX_STONES, stepStone, fromRock, radius, weight } from './stones.js';
 import { plate, partCost, partBack, partID, partBox, MAX_PARTS, hanging, wear, debris } from './build.js';
 
@@ -271,7 +271,7 @@ export class Sim {
   }
   room(x,z,y){return this.rooms?.length?roomAt(this.rooms,x,z,y):null;}
   // Внутри дома вода своя: проба видеокарты знает только, что снаружи
-  indoor(x,z,y,s){const r=this.room(x,z,y);if(!r||r.level===null)return s;const low=bottom(r);return {...s,d:Math.max(0,r.level-(r.floor===null?s.g:Math.max(s.g,low))),vx:0,vz:0};}
+  indoor(x,z,y,s){const r=this.room(x,z,y);if(!r||r.level===null)return s;const low=bottom(r);return {...s,roof:!!shelter(r),d:Math.max(0,r.level-(r.floor===null?s.g:Math.max(s.g,low))),vx:0,vz:0};}
   pump() { if(!this.hasPumps)return; const t=this.other(this.av,this.used());this.run('PUMP',t);this.A=t.textures[0];this.Vt=t.textures[1]; }
   task(i) { // один шаг физики из трёх проходов
     const u = this.u; u.dt.value = this.DT; let t;
@@ -384,6 +384,8 @@ export class Sim {
   }
   updateTimber(realDt,dt,pose,walls=[]){
     const carried=this.carried;if(carried&&pose){Object.assign(carried,pose);carried.vx=carried.vy=carried.vz=0;}
+    if(carried)this.winter?.snowContacts?.delete(carried);
+    const rev=this.winter?.revision;
     this.sampleTimber(realDt);
     if(dt<=0)return;
     this.strainT=(this.strainT||0)+dt;this.strain(0);this.houses(dt);this.moveStones(dt);
@@ -392,9 +394,10 @@ export class Sim {
       let raw=this.timberSamples.get(b.id);if(!raw)continue;if(this.rooms.length)raw=raw.map((q,i)=>{const p=timberPoints(b)[i];return this.indoor(p.x,p.z,b.y,q);});
       const cold=this.winter?.active&&!this.tsu&&!(this.flood>0),sample=cold?this.winter.ground(b,raw):raw,was=b.state;
       for(let j=0;j<count;j++){const v=b.vy;moved=stepTimber(b,dt/count,sample,walls)||moved;if(cold&&b.state==='log'&&v<-.9&&b.vy>v*.5)this.winter.landed(b,raw,-v);}
+      if(cold)this.winter.trunkMark(b,raw);
       if(was==='fall'&&b.state==='fallen'){this.onThud?.(b);if(cold)this.winter.landed(b,raw,Math.min(9,2.2*Math.sqrt(b.length)));}
     }
-    if(moved)this.edited=true;
+    if(moved||rev!==this.winter?.revision)this.edited=true;
   }
   syncFelled(){
     if(this.trees){for(const [id,{i,s}] of this.treeSlots)this.trees.image.data[i*4+2]=this.felled.has(id)?0:s;this.trees.needsUpdate=true;}
@@ -415,7 +418,7 @@ export class Sim {
   }
   // Поднять валун острова: видеокарта его больше не катает, дальше он живёт отдельным телом
   liftRock(t,i,y){if(this.lifted||this.carried||this.stones.length>=MAX_STONES)return null;this.taken.add(this.rockIds[i]);this.syncTaken();const b=fromRock(t,'s'+this.rockIds[i],y);this.stones.push(b);return this.liftStone(b);}
-  liftStone(b){if(this.lifted||this.carried)return null;b.state='carried';b.vx=b.vy=b.vz=0;b.q=null;this.stonesVersion++;this.markManual();return b;}
+  liftStone(b){if(this.lifted||this.carried)return null;this.winter?.snowContacts?.delete(b);b.state='carried';b.vx=b.vy=b.vz=0;b.q=null;this.stonesVersion++;this.markManual();return b;}
   dropStone(at,v){const b=this.lifted;if(!b)return null;Object.assign(b,at,{state:v?'move':'rest',vx:v?.x||0,vy:v?.y||0,vz:v?.z||0,still:0,q:null});this.stonesVersion++;this.markManual();return b;}
   syncTaken(){if(!this.rockT)return;const d=this.rockT.image.data;for(let i=0;i<this.nRocks;i++)d[i*4+2]=this.taken.has(this.rockIds[i])?0:this.rockSize[i];this.rockT.needsUpdate=true;this.takenVersion=(this.takenVersion||0)+1;}
   // Валуны: место каждого считает видеокарта, список для рисования обновляется по её ответу

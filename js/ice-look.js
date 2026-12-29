@@ -49,7 +49,7 @@ Ice iceSkin(vec2 p,vec2 shift,float h,float px,float soak,int layers){
   float grit=texture(tNoise,p*.83).g;
   float cloud=big*.58+mid*.29+fine*.13;
   // Тонкий прозрачный лёд почти чёрный, толстый бирюзовый с молочными прослойками.
-  vec3 al=mix(vec3(.019,.062,.113),vec3(.135,.328,.49),thick);
+  vec3 al=mix(vec3(.009,.037,.062),vec3(.076,.204,.27),thick);
   al*=.45+cloud*1.05;
   float milk=texture(tNoise,mat2(.12,.04,-.21,.013)*(p+shift*.8)).r;
   al=mix(al,vec3(.26,.43,.49),smoothstep(.50,.86,milk*.62+cloud*.38)*(.22+.25*thick));
@@ -72,8 +72,8 @@ Ice iceSkin(vec2 p,vec2 shift,float h,float px,float soak,int layers){
   // Позёмка: снег лежит полосами вдоль ветра, у края тонкий и рваный.
   vec2 w=mat2(.90,.44,-.44,.90)*p;
   float drift=texture(tNoise,w*vec2(.013,.034)).r*.60+texture(tNoise,w*vec2(.050,.11)+.3).g*.27+texture(tNoise,w*vec2(.31,.62)).r*.13;
-  float snow=smoothstep(.54,.65,drift+(fine-.5)*.07+(grit-.5)*.05+(texture(tNoise,p*3.3).g-.5)*.05*(1.-smoothstep(.008,.05,px))),dust=smoothstep(.43,.51,drift)*.13*fine;
-  snow=max(snow*(.48+.18*fine+.16*grit),dust);
+  float snow=smoothstep(.480,.520,drift+(fine-.5)*.07+(grit-.5)*.05+(texture(tNoise,p*3.3).g-.5)*.05*(1.-smoothstep(.008,.05,px))),dust=smoothstep(.43,.51,drift)*.13*fine;
+  snow=max(snow*(.72+.25*fine+.28*grit),dust);
   vec2 ridge=texture(tWaves,w*vec2(.045,.16)).xy-.5;
   // Вода, выплеснутая из пролома, превращает снег в тёмную кашу.
   snow*=1.-.80*soak;al*=1.-.30*soak;

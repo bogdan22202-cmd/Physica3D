@@ -1,6 +1,6 @@
 import { WINTER_GLSL } from './winter.js';
 import { ICE_GLSL, CUT_GLSL } from './ice-look.js';
-import { SNOW_GLSL } from './snow-look.js';
+import { SNOW_GLSL, TRAIL_GLSL } from './snow-look.js';
 // Шейдеры сцены. Всё считается в линейном HDR, цвет в вид для экрана переводит post.js
 import { WORLD, SEA_DEPTH } from './island.js';
 import { SCALES } from './ocean.js';
@@ -64,7 +64,7 @@ vec3 entryWave(sampler2D heights,sampler2D flow,ivec2 cell,vec2 offset,vec4 h){
   float amp=hit*smoothstep(.28,.55,along)*(1.-smoothstep(.79,1.,length(offset)));
   float phase=16.*r-7.4*uFlowClock;
   return vec3(radial/max(r,.02)*sin(phase),cos(phase))*amp;
-} out vec3 vAt; out vec2 vQ; out float vH,vT; ${LS}${TSU}` : 'uniform sampler2D s1a,s1; out float vDrift; out vec4 vSurface,vFlow;'}
+} out vec3 vAt; out vec2 vQ; out float vH,vT; ${LS}${TSU}` : TRAIL_GLSL+'uniform sampler2D s1a,s1; out float vDrift; out vec4 vSurface,vFlow;'}
 // Покрытие считаем до интерполяции. Глубина реки не должна расширять её на сухой берег.
 // При переливе тонкий слой покрывает ячейку со стороны притока.
 // Равномерное мелководье, сухой грунт и стоячие лужи сохраняют прежнюю кромку.
@@ -129,7 +129,10 @@ void main(){ vec2 g=position.xz, w=aN.xy+g*aN.z; float d=length(vec3(w-uCam.xz,u
   vDrift=0.;
   if(uWinter>.5){
     vDrift=snowDepth(w,h.y,rawDepth,h.z);
-    vP.y+=vDrift;
+    vec2 tc=abs(w-uTrailCenter);
+    float nearTrail=1.-smoothstep(12.,15.5,max(tc.x,tc.y));
+    float dent=nearTrail>0.?trailAt(w)*nearTrail:0.;
+    vP.y+=vDrift-clamp(.13*dent,-.045,vDrift*.84);
   }`}
   gl_Position=projectionMatrix*viewMatrix*vec4(vP,1.); }`;
 

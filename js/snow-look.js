@@ -5,6 +5,22 @@ const smooth=(a,b,x)=>{const t=Math.max(0,Math.min(1,(x-a)/(b-a)));return t*t*(3
 // Отпечаток ботинка: пятка и подошва с чёткими стенками, вокруг выдавленный снег.
 export function bootprint(data,t,center){
   const {size,span,flat}=TRAIL,k=size/span,X=(t.x-center.x)*k+size/2,Z=(t.z-center.y)*k+size/2,R=.30*k;
+  if(t.kind){
+    const dx=t.bx-t.x,dz=t.bz-t.z,len=Math.hypot(dx,dz),pad=t.r+.12;
+    const x0=Math.max(0,Math.floor(X+(Math.min(0,dx)-pad)*k)),x1=Math.min(size,X+(Math.max(0,dx)+pad)*k);
+    const z0=Math.max(0,Math.floor(Z+(Math.min(0,dz)-pad)*k)),z1=Math.min(size,Z+(Math.max(0,dz)+pad)*k);
+    for(let j=z0;j<z1;j++)for(let i=x0;i<x1;i++){
+      const a=(i+.5-X)/k,b=(j+.5-Z)/k,u=Math.max(0,Math.min(1,(a*dx+b*dz)/Math.max(.00001,len*len)));
+      const d=Math.hypot(a-u*dx,b-u*dz)-t.r;
+      if(d>.11)continue;
+      const q=j*size+i,edge=d+.012*Math.sin(29*a+13*b)*Math.cos(33*b);
+      const dent=1-smooth(-t.r*.68,.018,edge),rim=smooth(.0,.025,edge)*(1-smooth(.025,.10,edge));
+      const grooves=t.kind==='trunk'?.92+.06*Math.sin(57*(a*dz-b*dx)/Math.max(.01,len)):1;
+      if(dent>.01)data[q]=Math.max(data[q],flat+(255-flat)*dent*grooves);
+      else if(data[q]<=flat)data[q]=Math.min(data[q],flat*(1-.76*rim));
+    }
+    return;
+  }
   const c=Math.cos(t.yaw),s=Math.sin(t.yaw);
   for(let j=Math.max(0,Math.floor(Z-R));j<Math.min(size,Z+R);j++)for(let i=Math.max(0,Math.floor(X-R));i<Math.min(size,X+R);i++){
     const a=(i+.5-X)/k,b=(j+.5-Z)/k,u=c*a-s*b,v=s*a+c*b;
@@ -12,14 +28,16 @@ export function bootprint(data,t,center){
     if(d>.09)continue;
     const ragged=.010*Math.sin(41*u+7*t.x)*Math.cos(37*v+5*t.z),hole=1-smooth(-.018,.014,d+ragged);
     const rim=smooth(.004,.022,d)*(1-smooth(.022,.085,d+3*ragged)),q=j*size+i;
-    if(hole>.02)data[q]=Math.max(data[q],flat+(255-flat)*hole);
-    else if(data[q]<=flat)data[q]=Math.min(data[q],flat*(1-.85*rim));
+    if(hole>.02)data[q]=Math.max(data[q],flat+(255-flat)*hole*(t.run?1:.78));
+    else if(data[q]<=flat)data[q]=Math.min(data[q],flat*(1-(t.run?.97:.72)*rim));
   }
 }
 // Подключать в LAND_F: нужны tMat, tNoise, uTier, amb, fireLit.
-export const SNOW_GLSL=`
+export const TRAIL_GLSL=`
 uniform sampler2D tTrail; uniform vec2 uTrailCenter;
 float trailAt(vec2 p){ return textureLod(tTrail,(p-uTrailCenter)/${TRAIL.span.toFixed(1)}+.5,0.).r*${(255/(255-TRAIL.flat)).toFixed(5)}-${(TRAIL.flat/(255-TRAIL.flat)).toFixed(5)}; }
+`;
+export const SNOW_GLSL=`${TRAIL_GLSL}
 vec4 snowTex(vec2 u,vec2 dx,vec2 dy){ return textureGrad(tMat,vec3(u,10.),dx,dy); }
 vec3 snowCover(vec3 c,float depth,float hx,float can,float dist,vec3 gn,vec3 V,vec3 gx,vec3 gy,float open,float sh,float ao){
   const mat2 W=mat2(.90,.44,-.44,.90); // ветер кладёт заструги в одну сторону
@@ -45,7 +63,8 @@ vec3 snowCover(vec3 c,float depth,float hx,float can,float dist,vec3 gn,vec3 V,v
   // Наклон самого сугроба поверх сглаженной нормали земли.
   vec3 face=cross(gx,gy);
   vec3 bank=face*sign(face.y)/max(length(face),1e-9);
-  vec3 n=normalize(mix(gn,bank,.72*close)+vec3(tilt.x,0.,tilt.y)*.68);
+  // На гребне свет рассеивается, в низине снег холоднее и плотнее.
+  vec3 n=normalize(mix(gn,bank,.62*close)+vec3(tilt.x,0.,tilt.y)*.48);
   float pit=clamp((mid.z-.42)*1.1+(fine.z-.42)*1.3*close,-.5,.5);
   // Свежий снег светлый и холодный, в ямках синеет, наст чуть темнее.
   vec3 al=mix(vec3(.47,.57,.72),vec3(.75,.80,.86),clamp(.58+pit*1.25+rim*.35,0.,1.));
@@ -54,11 +73,16 @@ vec3 snowCover(vec3 c,float depth,float hx,float can,float dist,vec3 gn,vec3 V,v
   float litter=can*smoothstep(.60,.78,fine.w+.25*(mid.w-.5))*close; al=mix(al,vec3(.10,.075,.045),litter*.75);
   float nl=dot(n,uSun),shade=sh*lit; vec3 blue=vec3(.80,.95,1.22);
   vec3 light=uSunC*(max(nl,0.)*shade*1.12+.045*open*blue)+amb(n)*blue*ao*(1.-.42*hole)*(.82+.6*pit)+fireLit(vP,n);
-  float damp=smoothstep(-.36,.0,vD)*(1.-smoothstep(.02,.22,depth));
+  // Влажность грунта убывает и после отлива. Глубокий снег сверху остаётся сухим.
+  float crust=smoothstep(.55,.98,vSurface.w)*(1.-smoothstep(.11,.60,depth));
+  float damp=max(.74*crust,smoothstep(-.27,.02,vD)*(1.-smoothstep(.025,.26,depth)));
   al*=mix(vec3(.72,.84,.98),vec3(.97,.98,1.),smoothstep(.08,.86,depth));
-  al=mix(al,vec3(.19,.32,.41),damp*.74);
+  al=mix(al,vec3(.23,.35,.44),damp*.63);
   float soft=pow(1.-clamp(dot(n,V),0.,1.),3.)*max(nl,0.)*shade;
-  vec3 r=al*light+uSunC*.08*soft*(1.-damp);
+  float plush=smoothstep(.14,.88,depth)*(1.-damp)*(1.-hole);
+  float fluff=pow(1.-clamp(dot(V,n),0.,1.),2.)*(.65+.35*fine.z);
+  vec3 r=al*light+uSunC*(.095*soft+.075*fluff*max(.0,nl)*shade)*plush;
+  r+=amb(n)*(.13*plush+.09*rim);
   // Искры: отдельные кристаллы вспыхивают, когда смотришь под нужным углом.
   if(uTier>0&&dist<26.&&shade>.05){ float px=max(length(gx.xz),length(gy.xz)),f=exp2(floor(-log2(max(px*2.4,.004)))); vec2 q=p*f,i=floor(q),o=fract(q)-.5; vec3 h=fract(vec3(i.xyx)*vec3(.1031,.1030,.0973)); h+=dot(h,h.yzx+33.33); h=fract((h.xxy+h.yzz)*h.zyx);
     vec3 m=normalize(n+(h*2.-1.)*.75); float s=pow(max(dot(m,normalize(V+uSun)),0.),260.)*step(.80,fract(h.x*17.+h.y*5.))*(1.-smoothstep(.15,.45,length(o))); r+=uSunC*shade*s*2.6*(1.-smoothstep(12.,26.,dist)); }

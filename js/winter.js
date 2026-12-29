@@ -10,8 +10,11 @@ export function snow(x,z,y,d,wet=1){
   const u=.90*x-.44*z,v=.44*x+.90*z;
   const ridge=.5+.5*Math.sin(.84*v+.93*Math.sin(.47*u)+.41*Math.cos(.83*u+.32*v));
   const field=.5+.5*Math.sin(.23*x+.14*z+.64*Math.cos(.29*z));
-  return (.14+.37*field+(.27+.68*field)*ridge*ridge+.09*Math.cos(.38*z-.1*x))
-    *smooth(0,1,y)*(1-smooth(.12,.52,wash));
+  const puff=.5+.5*Math.cos(1.85*v+1.12*Math.sin(1.36*u)+.34*Math.sin(2.8*v));
+  const lip=smooth(.12,.32,wash)*(1-smooth(.65,1,cover))*(1-smooth(.32,.53,wash));
+  return (.14+.37*field+(.27+.68*field)*ridge*ridge+.09*Math.cos(.38*z-.1*x)
+    +(.024+.066*(1.-ridge))*(puff-.46)*(.18+.82*field)+lip*(.10+.16*puff))
+    *smooth(0,1,y)*(1-smooth(.20,.535,wash));
 }
 export function ice(x,z,y,d,speed){
   // Дно ниже уровня моря это море: прибой поднимает воду выше 0.4 м, но солёная волна не замерзает.
@@ -32,8 +35,11 @@ float snowDepth(vec2 p,float y,float d,float wet){
   vec2 w=mat2(.90,.44,-.44,.90)*p;
   float ridge=.5+.5*sin(.84*w.y+.93*sin(.47*w.x)+.41*cos(.83*w.x+.32*w.y));
   float field=.5+.5*sin(.23*p.x+.14*p.y+.64*cos(.29*p.y));
-  return (.14+.37*field+(.27+.68*field)*ridge*ridge+.09*cos(.38*p.y-.1*p.x))
-    *smoothstep(0.,1.,y)*(1.-smoothstep(.12,.52,wash));
+  float puff=.5+.5*cos(1.85*w.y+1.12*sin(1.36*w.x)+.34*sin(2.8*w.y));
+  float lip=smoothstep(.12,.32,wash)*(1.-smoothstep(.65,1.,cover))*(1.-smoothstep(.32,.53,wash));
+  return (.14+.37*field+(.27+.68*field)*ridge*ridge+.09*cos(.38*p.y-.1*p.x)
+    +(.024+.066*(1.-ridge))*(puff-.46)*(.18+.82*field)+lip*(.10+.16*puff))
+    *smoothstep(0.,1.,y)*(1.-smoothstep(.20,.535,wash));
 }
 float iceDepth(vec2 p,float y,float d,float speed){
   if(y<.4||d<.08)return 0.;
@@ -62,6 +68,7 @@ export function hitPower(mass,v,h,len=0,r=.12){
 export class Winter {
   constructor(data,seed=Math.floor(Math.random()*4294967296)){
     this.rand=rng(seed);
+    this.snowContacts=new WeakMap();
     this.tracks=data?.tracks?.slice(-180)||[];
     this.sheet=Sheet.from(data?.ice?.sheet);
     this.holes=(data?.ice?.holes||[]).map(p=>this.hole(p));
@@ -88,13 +95,52 @@ export class Winter {
       wounds:this.wounds.map(w=>({...w})),floes:this.pieces.map(p=>({g:p.g.data(),x:n(p.x),z:n(p.z),y:n(p.y),level:n(p.level),h:n(p.h),yaw:n(p.yaw),
         x0:n(p.x0),z0:n(p.z0),yaw0:n(p.yaw0),vx:n(p.vx),vz:n(p.vz)}))}};
   }
-  stamp(x,z,yaw){
+  stamp(x,z,yaw,run=false){
     this.side*=-1;
-    this.tracks.push({x:x+.115*this.side*Math.cos(yaw),z:z-.115*this.side*Math.sin(yaw),yaw});
+    this.record({x:x+.115*this.side*Math.cos(yaw),z:z-.115*this.side*Math.sin(yaw),yaw,run});
+  }
+  record(t){
+    this.tracks.push(t);
     if(this.tracks.length>180)this.tracks.shift();
     this.revision++;
   }
-  packed(x,z){return this.tracks.some(t=>(x-t.x)**2+(z-t.z)**2<.105);}
+  // След от контакта хранится отрезком с закруглёнными концами.
+  press(x,z,bx,bz,r,kind){
+    if(![x,z,bx,bz,r].every(Number.isFinite))return;
+    this.record({x,z,bx,bz,r:clamp(r,.065,1.5),kind});
+  }
+  stoneMark(b,r,touch){
+    if(!touch){this.snowContacts.delete(b);return;}
+    const a=this.snowContacts.get(b),d=a?Math.hypot(b.x-a.x,b.z-a.z):Infinity;
+    if(d<Math.max(.06,.52*r))return;
+    this.press(d<2?a.x:b.x,d<2?a.z:b.z,b.x,b.z,r,'stone');
+    this.snowContacts.set(b,{x:b.x,z:b.z});
+  }
+  trunkMark(b,samples){
+    if(b.state!=='fallen'&&b.state!=='log'){this.snowContacts.delete(b);return;}
+    const last=this.snowContacts.get(b);
+    if(last&&Math.hypot(last.x-b.x,last.z-b.z)<Math.max(.08,b.radius*.64)&&Math.abs(last.yaw-b.yaw)<.04)return;
+    const p=timberPoints(b),fallen=b.state==='fallen',order=fallen?[0,1,2]:[1,0,2];
+    const h=fallen?Math.cos(b.angle):Math.sin(b.pitch||0);
+    const ok=order.map((j,i)=>{
+      const q=samples[j],d=q.roof?0:snow(p[j].x,p[j].z,q.g,q.d);
+      const y=b.y+(i-(fallen?0:1))*.5*b.length*h-(fallen?0:b.radius);
+      return d>.04&&q.d<.06&&y<=q.g+d+.04&&y>=q.g-.35;
+    });
+    let marked=false;
+    for(let i=0;i<2;i++){
+      if(!ok[i]||!ok[i+1])continue;
+      const a=p[order[i]],c=p[order[i+1]];
+      this.press(a.x,a.z,c.x,c.z,b.radius*1.12,'trunk');marked=true;
+    }
+    if(marked)this.snowContacts.set(b,{x:b.x,z:b.z,yaw:b.yaw});
+    else this.snowContacts.delete(b);
+  }
+  packed(x,z){return this.tracks.some(t=>{
+    if(!t.kind)return (x-t.x)**2+(z-t.z)**2<.105;
+    const u=t.bx-t.x,v=t.bz-t.z,k=clamp(((x-t.x)*u+(z-t.z)*v)/Math.max(.0001,u*u+v*v),0,1);
+    return (x-t.x-k*u)**2+(z-t.z-k*v)**2<t.r*t.r;
+  });}
   hole(poly){
     let x0=Infinity,z0=Infinity,x1=-Infinity,z1=-Infinity;
     for(const [x,z] of poly){x0=Math.min(x0,x);x1=Math.max(x1,x);z0=Math.min(z0,z);z1=Math.max(z1,z);}
@@ -123,7 +169,7 @@ export class Winter {
     if(last&&Math.hypot(x-last.x,z-last.z)<.5+.9*s)return;
     if(this.queue.filter(q=>q.rock).length>4)return;
     this.rocks.set(id,{x,z});if(this.rocks.size>400)this.rocks.delete(this.rocks.keys().next().value);
-    this.queue.push({rock:s,top,x,z,y:0,h:.12,vx:0,vz:0,v,span:clamp(1.6+1.5*s,1.8,6.5),age:0});
+    this.queue.push({rock:s,prev:last,top,x,z,y:0,h:.12,vx:0,vz:0,v,span:clamp(1.6+1.5*s,1.8,6.5),age:0});
   }
   // Ответ видеокарты про камень: есть ли здесь лёд и достаёт ли он до камня.
   meet(p){
@@ -132,6 +178,17 @@ export class Winter {
       const k=i*RINGS*4,[bed,d,vx,vz]=p.samples.slice(k,k+4),a=i*Math.PI/4,q=p.span/RINGS;
       const h=ice(p.x+q*Math.cos(a),p.z+q*Math.sin(a),bed+d,d,Math.hypot(vx,vz));
       if(h)L.push({h,y:bed+d,d,vx,vz});
+    }
+    if(!L.length&&p.samples){
+      let dry=0;
+      for(let i=0;i<RAYS;i++){
+        const k=i*RINGS*4;
+        if(snow(p.x,p.z,p.samples[k],p.samples[k+1])>.04)dry++;
+      }
+      if(dry>=6){
+        const a=p.prev&&Math.hypot(p.x-p.prev.x,p.z-p.prev.z)<4?p.prev:p;
+        this.press(a.x,a.z,p.x,p.z,s*.72,'stone');
+      }
     }
     if(L.length<4)return false;
     L.sort((a,b)=>a.d-b.d);const m=L[L.length>>1];
@@ -215,7 +272,13 @@ export class Winter {
   // Для брёвен целый лёд это твёрдая земля на уровне воды, а в полынье вода стоячая: лёд вокруг не даёт уплыть.
   ground(b,samples){
     const P=timberPoints(b),lake=samples.map((q,i)=>{const p=P[i],y=q.g+q.d;return {q,p,y,h:ice(p.x,p.z,y,q.d,Math.hypot(q.vx,q.vz))};});
-    if(!lake.some(l=>l.h))return samples;
+    if(!lake.some(l=>l.h)){
+      if(b.state==='carried')return samples;
+      return lake.map(({q,p})=>{
+        const depth=q.roof?0:snow(p.x,p.z,q.g,q.d);
+        return depth>.04?{...q,g:q.g+Math.max(0,depth-.12)}:q;
+      });
+    }
     // Лежачее дерево широкое и ветвистое: на битом льду оно остаётся наверху, чуть просев.
     if(b.state==='fallen'||b.state==='fall')return lake.map(l=>l.h?{g:l.y-(this.open(l.p.x,l.p.z)?.12:0),d:0,vx:0,vz:0}:l.q);
     const wet=l=>!l.h||this.open(l.p.x,l.p.z),afloat=wet(lake[0]);

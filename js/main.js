@@ -245,7 +245,7 @@ function moveWalk(dt) {
       w.travel=0;
       const kind=frozen?'ice':drift>.03?'snow':material(a,wood);
       sound.step(kind,impact ? 1 : running ? .8 : .58);
-      if(kind==='snow'){w.stamp(me.x,me.z,me.yaw);sim.edited=true;}
+      if(kind==='snow'){w.stamp(me.x,me.z,me.yaw,running||impact>0);sim.edited=true;}
     }
   } // в глубокой воде плывём
   if (me.y <= foot + 0.05) { const up = (foot - me.y) * Math.min(1, dt * 14); me.y += me.y >= ground - 0.05 ? Math.min(up, 5 * dt) : up; /* накрыло водой: всплываем, а не выскакиваем */ if (life && fell > 0 && depth < 1) life.land(fell); me.vy = !life?.dead && (keys.has('Space') || me.jump) ? 5.2 : 0; if (me.vy) me.y += 0.07; me.jump = false; } else me.vy -= 14 * dt;

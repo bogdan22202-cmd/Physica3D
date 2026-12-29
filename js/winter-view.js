@@ -112,8 +112,12 @@ export class WinterView{
     const moved=this.state!==w||Math.abs(cam.x-center.x)>6||Math.abs(cam.z-center.y)>6;
     if(moved||this.rev!==w.revision){
       // Новый след дорисовываем к прежним, всю карту собираем заново только на новом месте.
-      const fresh=moved||w.revision-this.rev>w.tracks.length||w.revision<this.rev?w.tracks:w.tracks.slice(this.rev-w.revision);
-      if(moved){center.set(cam.x,cam.z);this.data.fill(TRAIL.flat);}
+      // После вытеснения старого следа убираем и его рисунок.
+      const rebuild=moved||w.revision-this.rev>w.tracks.length||w.revision<this.rev||this.first!==w.tracks[0];
+      const fresh=rebuild?w.tracks:w.tracks.slice(this.rev-w.revision);
+      this.first=w.tracks[0];
+      if(moved)center.set(cam.x,cam.z);
+      if(rebuild)this.data.fill(TRAIL.flat);
       this.state=w;this.rev=w.revision;
       for(const t of fresh)bootprint(this.data,t,center);
       u.tTrail.value.needsUpdate=true;

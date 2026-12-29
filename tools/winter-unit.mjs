@@ -103,3 +103,37 @@ snd.hit=(...args)=>events.push(args);
 snd.step('snow',.7);
 assert(events.length===2&&events[1][2]>0);
 console.log('OK: снег, следы, сохранение, лёд, топор, осколки, материалы. Пролом 8 см за',slow,'с, с бревном за',fracture(60,.08,false,true),'с.');
+
+// Груз в руках, в полёте и над водой не оставляет след. При касании
+// остаётся колея, которая переживает сохранение и не растёт в покое.
+import {stepStone,fromRock} from '../js/stones.js';
+import {bootprint,TRAIL} from '../js/snow-look.js';
+{
+  const w=new Winter(undefined,7), ground={g:5,d:0,vx:0,vz:0};
+  const rock=fromRock({x:1,z:0,s:.28,sx:1,sy:1,sz:1,r:0},'a',8);
+  rock.state='carried';
+  stepStone(rock,.02,ground,{winter:w});
+  rock.state='move';rock.vx=1;
+  stepStone(rock,.02,ground,{winter:w});
+  assert.equal(w.tracks.length,0);
+  for(let i=0;i<200;i++)stepStone(rock,.02,ground,{winter:w});
+  assert(w.tracks.some(t=>t.kind==='stone'&&t.x!==t.bx));
+  const count=w.tracks.length;
+  for(let i=0;i<50;i++)stepStone(rock,.02,ground,{winter:w});
+  assert.equal(w.tracks.length,count);
+  const tree={state:'fallen',x:-2,z:2,y:5,angle:Math.PI/2,yaw:0,length:4,radius:.24};
+  w.trunkMark(tree,Array(3).fill({...ground,d:1}));
+  w.trunkMark({...tree,state:'carried'},Array(3).fill(ground));
+  w.trunkMark({...tree,state:'log',y:12},Array(3).fill(ground));
+  assert.equal(w.tracks.length,count);
+  w.trunkMark(tree,Array(3).fill(ground));
+  assert(w.tracks.some(t=>t.kind==='trunk'));
+  w.stamp(0,0,0);w.stamp(0,-1,0,true);
+  const copy=new Winter(w.save()), {size,span,flat}=TRAIL;
+  assert(copy.packed(-1,2)&&!copy.packed(-1,3));
+  const pixels=new Uint8Array(size*size).fill(flat);
+  for(const mark of copy.tracks)bootprint(pixels,mark,{x:0,y:0});
+  const at=(x,z)=>pixels[Math.floor(size/2+z*size/span)*size+Math.floor(size/2+x*size/span)];
+  assert(at(-1,2)>flat&&at(-1,3)===flat&&at(-1,2.31)<flat);
+  assert(at(.115,-1.06)>at(-.115,-.06)&&at(-.115,-.06)>flat);
+}
