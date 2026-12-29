@@ -17,7 +17,7 @@ uniform sampler2D tDepth;uniform vec4 uRes;uniform float uZN;
 void main(){
   float r=length(vU);if(r>1.)discard;
   float n=texture(tNoise,vU*.21+vQ.y).r*.62+texture(tNoise,vU*.55+vQ.y*3.1).g*.38;
-  float a=vQ.x*smoothstep(1.,.18,r+(n-.5)*1.15);
+  float a=vQ.x*smoothstep(1.,.18,r+(n-.5)*1.15)*smoothstep(1.,.66,r);
   float z=80000.*uZN/(40000.+uZN-(texture(tDepth,gl_FragCoord.xy*uRes.zw).r*2.-1.)*(40000.-uZN));
   a*=clamp((z-vZ)/max(vQ.w*.35,.05),0.,1.)*smoothstep(.25,1.4,vZ);
   if(a<.004)discard;

@@ -4,7 +4,7 @@ export const REACH=4.5, WALL_HEIGHT=2.2, MAX_HAND_CELL=8;
 export const treeKey=t=>Math.round(t.x*100)+':'+Math.round(t.z*100);
 export const treeYield=t=>Math.max(3,Math.round(t.s*5));
 export const wallCost=L=>Math.max(2,Math.ceil(L/2));
-const EMPTY={stick:0,flint:0,fish:0,cooked:0}; // ветки, осколки камня, сырая и жареная рыба
+const EMPTY={stick:0,flint:0,fish:0,cooked:0,snow:0}; // ветки, осколки камня, сырая и жареная рыба
 export const copyManual=(s={})=>({wood:Math.max(0,Math.floor(Number(s?.wood)||0)),felled:[...new Set(Array.isArray(s?.felled)?s.felled.filter(x=>typeof x==='string'):[])],timber:Array.isArray(s?.timber)?s.timber.map(b=>({...b})):[],parts:Array.isArray(s?.parts)?s.parts.map(({s:_,...p})=>p):[],
   stones:Array.isArray(s?.stones)?s.stones.map(({q:_,...b})=>b):[],taken:Array.isArray(s?.taken)?s.taken.slice():[],rooms:Array.isArray(s?.rooms)?s.rooms.map(r=>r.slice()):[],stock:{...EMPTY,...s?.stock},tools:{...s?.tools}});
 export function treeRay(t,o,d,base=t.b,reach=REACH){

@@ -82,7 +82,23 @@ function doorShape(p,box,col,trim){
   if(p.open)for(let i=0;i<4;i++)at(-.47,-.47,.03,2.0-.01*(i%2),.06,i%2?leaf:col.map(v=>v*.8),.05+i*.24,.05+i*.24+.225);
   else {for(let i=0;i<4;i++)at(-.47+i*.235,-.47+i*.235+.225,.03,2.0-.01*(i%2),.06,i%2?leaf:col.map(v=>v*.8));at(-.45,.45,.35,.47,.10,trim);at(-.45,.45,1.5,1.62,.10,trim);at(.30,.36,.98,1.1,.18,[.08,.08,.085]);}
 }
-export function hydroMesh(items,N,pending,uniforms,guide=false,parts=[]) {
+const SNOW=[1.42,1.49,1.58];
+// Стена и крыша из снежных кирпичей: ряды вразбежку, каждый чуть своей толщины. soft: сколько уже растаяло
+function snowBlocks(p,box,tint,out=()=>1){
+  const X=p.ax==='x',s=p.soft||0,r=n=>{const v=Math.sin(n*12.99+p.x*7.1+p.z*3.7)*4375.5;return v-Math.floor(v);};
+  if(p.kind==='deck'){
+    const E=out(1,0),W_=-out(-1,0),z0=-out(0,-1),z1=out(0,1),q=(z1-z0)/3;
+    for(let i=0;i<3;i++)for(let j=0;j<4;j++){const o=i%2?.25:0,a=j?-1+j*.5-o:W_,b=j===3?E:-.5+j*.5-o,z=p.z+z0+(i+.5)*q,k=.92+.08*r(i*9+j),t=.27-.12*s+.05*r(i+j*5);if(b-a>.04)box(p.x+a+.012,z,p.x+b-.012,z,p.y-.08,p.y-.08+t,q-.025,tint(SNOW.map(v=>v*k)),p.y-.08,p.y-.08+t,3);}
+    box(p.x-.99,p.z,p.x+.99,p.z,p.y-.06,p.y+.12-.08*s,1.97,tint([.80,.96,1.16]),p.y-.06,p.y+.12-.08*s,3);return;
+  }
+  const at=(u,v,y0,y1,w,c)=>X?box(p.x+u,p.z,p.x+v,p.z,p.y+y0,p.y+y1,w,c,p.y+y0,p.y+y1,3):box(p.x,p.z+u,p.x,p.z+v,p.y+y0,p.y+y1,w,c,p.y+y0,p.y+y1,3);
+  at(-1,1,-.25,2.18,.27*(1-.6*s),tint([.76,.92,1.14]));
+  for(let i=0;i<5;i++)for(let j=0;j<4;j++){
+    const o=i%2?.333:0,a=Math.max(-1,-1+j*.667-o),b=Math.min(1,-1+(j+1)*.667-o);if(b-a<.05)continue;
+    const k=.90+.10*r(i*7+j),w=(.33+.05*r(i*3+j*11))*(1-.6*s),q=.014;at(a+q,b-q,i*.44+q-(i?0:.25),i*.44+.44-q,w,tint(SNOW.map(v=>v*k)));
+  }
+}
+export function hydroMesh(items,N,pending,uniforms,guide=false,parts=[],look={ice:0,snow:0}) {
   const P=[],C=[],Wood=[],L=WORLD/N, toWorld=v=>v*L-WORLD/2;
   const box=(ax,az,bx,bz,bottom,top,width,color,by=bottom,ty=top,wood=0)=>{
     const dx=bx-ax,dz=bz-az,len=Math.hypot(dx,dz)||1,wx=-dz/len*width/2,wz=dx/len*width/2;
@@ -122,7 +138,23 @@ export function hydroMesh(items,N,pending,uniforms,guide=false,parts=[]) {
   const timber=guide?[.91,.64,.23]:[.42,.24,.105],trim=guide?[.97,.76,.35]:[.52,.31,.14];
   const Mix=parts.length&&guide?(parts[0].bad?[.95,.16,.08]:[.35,.85,.25]):null,tint=c=>Mix?c.map((v,i)=>v*.35+Mix[i]*.65):c; // зелёное можно ставить, красное нельзя
   const beamCol=tint(timber),trimCol=tint(trim);
+  // Сосульки висят по краю крыш и под брусьями, где под ними пусто
+  const decks=parts.filter(p=>p.kind==='deck'),over=p=>decks.some(q=>q!==p&&q.y>p.y+1.2&&Math.abs(q.x-p.x)<1.9&&Math.abs(q.z-p.z)<1.9);
+  const icicles=p=>{
+    if(look.ice<.05||p.kind!=='deck'||p.y-(p.g??p.y)<1.4)return;
+    for(const [x,z] of [[1,0],[-1,0],[0,1],[0,-1]]){
+      if(decks.some(q=>q!==p&&Math.abs(q.y-p.y)<.4&&Math.abs(q.x-p.x-2*x)<.3&&Math.abs(q.z-p.z-2*z)<.3))continue;
+      for(let i=0;i<9;i++){
+        const e=p.mat==='snow'?1.17:1.09,r=Math.abs(Math.sin((p.x*7.3+p.z*3.1+x*5.7+z*9.9+i*2.39)*43.7))%1,u=-.94+i*.23+.08*r,len=look.ice*(.10+.52*r*r),w=.018+.030*r*look.ice;if(r<.12)continue;
+        const X=p.x+x*e+z*u,Z=p.z+z*e+x*u,y=p.y-.07,at=[0,1,2,3,4].map(k=>[X+w*Math.cos(k*1.571),y,Z+w*Math.sin(k*1.571)]);
+        for(let k=0;k<4;k++){P.push(...at[k],...at[k+1],X+.004*x,y-len,Z);for(let j=0;j<3;j++){C.push(.62,.80,.92);Wood.push(4);}}
+      }
+    }
+  };
   for(const p of parts){
+    if(p.mat==='snow'){snowBlocks(p,box,tint,(x,z)=>decks.some(q=>q!==p&&Math.abs(q.y-p.y)<.4&&Math.abs(q.x-p.x-2*x)<.3&&Math.abs(q.z-p.z-2*z)<.3)?1:1.2);if(!guide)icicles(p);continue;}
+    if(p.kind==='deck'&&!guide&&look.snow>.05&&!over(p)){const h=.05+.13*look.snow;for(let i=0;i<4;i++){const u=.10*((i*7+p.x)%3)/3,z=p.z-.83+i*.553;box(p.x-1.10+u*.3,z,p.x+1.10-u*.3,z,p.y+.11,p.y+.12+h-u*.4,.555,SNOW,p.y+.11,p.y+.12+h-u*.3,3);}}
+    if(!guide)icicles(p);
     if(p.kind==='door'){doorShape(p,box,beamCol,trimCol);continue;}
     if(p.kind==='post'){box(p.x-.14,p.z,p.x+.14,p.z,p.y,p.y+2.2,.28,beamCol,p.y,p.y+2.2,2);box(p.x-.16,p.z,p.x+.16,p.z,p.y+2.12,p.y+2.2,.32,trimCol,p.y+2.12,p.y+2.2,2);}
     else if(p.kind==='beam')box(p.x,p.z,p.bx,p.bz,p.y-.12,p.y+.12,.22,beamCol,p.by-.12,p.by+.12,2);
@@ -137,7 +169,7 @@ export function hydroMesh(items,N,pending,uniforms,guide=false,parts=[]) {
   const g=new T.BufferGeometry();g.setAttribute('position',new T.BufferAttribute(new Float32Array(P),3));g.setAttribute('aColor',new T.BufferAttribute(new Float32Array(C),3));g.setAttribute('aWood',new T.BufferAttribute(new Float32Array(Wood),1));
   const m=new T.RawShaderMaterial({glslVersion:T.GLSL3,side:T.DoubleSide,uniforms,
     vertexShader:`precision highp float; uniform mat4 modelViewMatrix,projectionMatrix; in vec3 position,aColor; in float aWood; out vec3 col,vWorld; out float dist,vWood; void main(){vec4 p=modelViewMatrix*vec4(position,1.);dist=length(p.xyz);col=aColor;vWorld=position;vWood=aWood;gl_Position=projectionMatrix*p;}`,
-    fragmentShader:`precision highp float; uniform vec3 uSunC,uAmbT; uniform float uNight,uStorm; ${FIRE_GLSL} in vec3 col,vWorld; in float dist,vWood; out vec4 o; void main(){float wood=1.; if(vWood>.5){float long_=vWorld.x+vWorld.z;float grain=.91+.09*sin(vWorld.y*24.+sin(long_*.3)*2.)+.045*sin(vWorld.y*70.+long_*.5);float line=smoothstep(.035,.14,fract(vWorld.y/.42));float board=.91+.09*sin(floor(vWorld.y/.42)*7.1);wood=vWood<1.5?mix(.7,1.,line)*grain*board:.94+.07*sin(long_*13.+sin(vWorld.y*2.));}vec3 c=wood*col*(.25+uAmbT*.55+uSunC*.28+fireLit(vWorld,normalize(cross(dFdx(vWorld),dFdy(vWorld))))*.8);c=mix(c,vec3(.15,.26,.30),1.-exp(-dist*.00012));c=mix(c,uAmbT*1.08+uSunC*.05,1.-exp(-max(0.,dist-1.5)*uStorm*.032));o=vec4(c,1.);}`
+    fragmentShader:`precision highp float; uniform vec3 uSunC,uAmbT; uniform float uNight,uStorm; ${FIRE_GLSL} in vec3 col,vWorld; in float dist,vWood; out vec4 o; void main(){float wood=1.; if(vWood>3.5){ vec3 n=normalize(cross(dFdx(vWorld),dFdy(vWorld))); wood=.75+.9*pow(1.-abs(n.y),2.)*abs(n.x)+.35*sin(vWorld.y*60.)*abs(n.z)*.3; } else if(vWood>2.5){ vec3 q=vWorld*vec3(9.,13.,9.); wood=.95+.045*sin(q.x+sin(q.y*1.7+q.z))*sin(q.z*1.3+q.y)+.035*sin(vWorld.x*61.+vWorld.y*47.)*sin(vWorld.z*57.-vWorld.y*39.); wood*=.80+.20*smoothstep(-.2,.9,normalize(cross(dFdx(vWorld),dFdy(vWorld))).y+.35); } else if(vWood>.5){float long_=vWorld.x+vWorld.z;float grain=.91+.09*sin(vWorld.y*24.+sin(long_*.3)*2.)+.045*sin(vWorld.y*70.+long_*.5);float line=smoothstep(.035,.14,fract(vWorld.y/.42));float board=.91+.09*sin(floor(vWorld.y/.42)*7.1);wood=vWood<1.5?mix(.7,1.,line)*grain*board:.94+.07*sin(long_*13.+sin(vWorld.y*2.));}vec3 c=wood*col*(.25+uAmbT*.55+uSunC*.28+fireLit(vWorld,normalize(cross(dFdx(vWorld),dFdy(vWorld))))*.8);c=mix(c,vec3(.15,.26,.30),1.-exp(-dist*.00012));c=mix(c,uAmbT*1.08+uSunC*.05,1.-exp(-max(0.,dist-1.5)*uStorm*.032));o=vec4(c,1.);}`
   });
   const mesh=new T.Mesh(g,m);mesh.frustumCulled=false;mesh.renderOrder=2;return mesh;
 }

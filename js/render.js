@@ -187,7 +187,8 @@ export class View {
   }
   updateManualObjects(sim,preview){
     const remove=name=>{const m=this[name];if(m){this.scene.remove(m);m.geometry.dispose();m.material.dispose();this[name]=null;}};
-    if(this.timberSim!==sim||this.partsVersion!==sim.partsVersion){remove('partsMesh');this.partsMesh=hydroMesh([],sim.N,null,this.u,false,sim.parts);if(this.partsMesh)this.scene.add(this.partsMesh);this.partsVersion=sim.partsVersion;}
+    const Wn=sim.winter,look=Wn?.active?{ice:Math.round(Wn.icicle*8)/8,snow:Math.round(8*(1-Wn.melt))/8}:{ice:0,snow:0},lk=look.ice*100+look.snow;
+    if(this.timberSim!==sim||this.partsVersion!==sim.partsVersion||this.partsLook!==lk){this.partsLook=lk;remove('partsMesh');this.partsMesh=hydroMesh([],sim.N,null,this.u,false,sim.parts,look);if(this.partsMesh)this.scene.add(this.partsMesh);this.partsVersion=sim.partsVersion;}
     if(this.timberSim!==sim||this.partGuide!==preview){remove('partsGuide');this.partsGuide=preview?hydroMesh([],sim.N,null,this.u,true,[preview]):null;if(this.partsGuide)this.scene.add(this.partsGuide);this.partGuide=preview;}
     this.timberSim=sim;this.timberMeshes||=new Map();
     const active=new Set(sim.timber.map(b=>b.id));

@@ -6,7 +6,7 @@ cold.thaw();mild.thaw();
 for(let i=0;i<60;i++){cold.climate(.5,-11);mild.climate(.5,-3);}
 assert(cold.iceAt(0,0,7,1,0)>mild.iceAt(0,0,7,1,0));
 assert.equal(cold.iceAt(0,0,.3,1,0),0);
-cold.climate(60,5);assert.equal(cold.cold,0);
+const thick=cold.cold;cold.climate(60,5);assert(cold.cold<thick&&cold.cold>0,'В оттепель лёд тает постепенно');for(let i=0;i<10;i++)cold.climate(60,5);assert.equal(cold.cold,0);
 const r=new Float32Array(4*SIDE**2);
 function profile(speed){
  for(let i=0;i<SIDE**2;i++){

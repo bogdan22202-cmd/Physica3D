@@ -6,7 +6,8 @@ export const MAX_PARTS=300, H=2.2, REACH=6.2; // строить можно чу�
 const T_=.12, B_=.08, PAD=.14, SPAN=4; // верх и низ пола от его середины; полтолщины бруса; сколько деталей может висеть без опоры
 const clamp=(v,a,b)=>Math.min(b,Math.max(a,v)), near=v=>clamp(Math.round(v),-1,1), sign=v=>v<0?-1:1;
 export const plate=p=>p.kind==='panel'||p.kind==='door'; // стена и дверь стоят и держатся одинаково
-export const partCost=p=>p.kind==='deck'||plate(p)||p.kind==='fire'?3:1;
+export const snowy=p=>p.mat==='snow',snowCost=p=>snowy(p)?4:0; // снежные детали лепят из комьев, доски не нужны
+export const partCost=p=>snowy(p)?0:p.kind==='deck'||plate(p)||p.kind==='fire'?3:1;
 export const partBack=p=>p.kind==='fire'?Math.min(3,Math.floor((p.fuel||0)/FUEL)):partCost(p); // сгоревшие доски не вернуть
 export const partName={post:'Брус',beam:'Брус',deck:'Пол',panel:'Стена',door:'Дверь',fire:'Костёр'};
 export const boards=n=>`${n} ${n%10===1&&n%100!==11?'доска':n%10>1&&n%10<5&&(n%100<10||n%100>20)?'доски':'досок'}`;
@@ -16,7 +17,7 @@ export function partBox(p){
   if(p.kind==='post')return b(p.x-PAD,p.y,p.z-PAD,p.x+PAD,p.y+H,p.z+PAD);
   if(p.kind==='fire')return b(p.x-.5,p.y,p.z-.5,p.x+.5,p.y+.6,p.z+.5);
   if(p.kind==='deck')return b(p.x-1,p.y-B_,p.z-1,p.x+1,p.y+T_,p.z+1);
-  if(plate(p)){const x=p.ax==='x'?1:.08,z=p.ax==='x'?.08:1;return b(p.x-x,p.y,p.z-z,p.x+x,p.y+H,p.z+z);}
+  if(plate(p)){const w=snowy(p)?.17:.08,x=p.ax==='x'?1:w,z=p.ax==='x'?w:1;return b(p.x-x,p.y,p.z-z,p.x+x,p.y+H,p.z+z);}
   return b(Math.min(p.x,p.bx)-.11,Math.min(p.y,p.by)-T_,Math.min(p.z,p.bz)-.11,Math.max(p.x,p.bx)+.11,Math.max(p.y,p.by)+T_,Math.max(p.z,p.bz)+.11);
 }
 // Луч в коробку: расстояние и грань, в которую он попал
@@ -141,7 +142,9 @@ const hash=p=>{const v=Math.sin(p.x*12.9+p.z*78.2+(p.y||0)*37.7)*43758.5;return 
 export function wear(p,s,dt,box=partBox(p)){
   if(p.kind==='fire')return s.d>.22; // вода гасит и размывает
   const wet=clamp((s.g+s.d-box.lo.y)/(box.hi.y-box.lo.y),0,1),press=p.press>0&&!p.open?1.75*Math.sqrt(p.press):0; // press: на сколько метров вода снаружи выше, чем в доме
-  const v=Math.max(press,s.d<.15?0:Math.hypot(s.vx,s.vz)*Math.sqrt(wet)*(p.open?.6:1)),over=v/(HOLD[p.kind]*(.85+.3*hash(p)))-1;
+  const v=Math.max(press,s.d<.15?0:Math.hypot(s.vx,s.vz)*Math.sqrt(wet)*(p.open?.6:1)),over=v/(HOLD[p.kind]*(snowy(p)?.55:1)*(.85+.3*hash(p)))-1;
+  if(snowy(p)&&s.d>.12)p.soft=(p.soft||0)+dt*wet/40; // в воде снег расходится
+  if(p.soft>=1)return true;
   p.hurt=Math.max(0,(p.hurt||0)+(over>0?over*1.2:-.03)*dt);return p.hurt>1;
 }
 // Обломок: падает, плывёт, и его можно подобрать

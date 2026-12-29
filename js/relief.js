@@ -15,7 +15,7 @@ export class Relief{
   get(i,j){return this.cells.get(key(i,j))||0;}
   put(i,j,v){
     const k=key(i,j);
-    if(Math.abs(v)<.004)this.cells.delete(k);
+    if(!(Math.abs(v)>=.004))this.cells.delete(k);
     else{if(!this.cells.has(k)&&this.cells.size>=MAX_CELLS)this.cells.delete(this.cells.keys().next().value);this.cells.set(k,v);}
   }
   at(x,z){

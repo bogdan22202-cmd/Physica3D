@@ -16,7 +16,7 @@ import { copyManual, treeKey } from './manual.js';
 import { MAX_TIMBER, fallingTree, splitTree, timberPoints, stepTimber } from './timber.js';
 import { bars, updateRooms, flood, roomAt, bottom, shelter } from './house.js';
 import { MAX_STONES, stepStone, fromRock, radius, weight } from './stones.js';
-import { plate, partCost, partBack, partID, partBox, MAX_PARTS, hanging, wear, debris } from './build.js';
+import { snowy, snowCost, plate, partCost, partBack, partID, partBox, MAX_PARTS, hanging, wear, debris } from './build.js';
 
 // Цунами: стена воды идёт с моря по прямой, перед ней море отступает. uTs = направление, путь фронта, высота.
 // Эта же формула рисует волну за краем карты, поэтому она видна издалека и без стыков.
@@ -258,7 +258,7 @@ export class Sim {
   feed(dt, at) {
     if (!(dt > 0)) return; this.feedT = (this.feedT || 0) + dt; if (this.feedT < 1.5) return; const t = this.feedT; this.feedT = 0; this.soak ||= new Map(); const river = new Map();
     for (const s of this.springs) { const k = s.riv ?? s, r = at(s.x, s.z); river.set(k, Math.max(river.get(k) || 0, r)); } const turn = [];
-    for (const s of this.springs) { const want = this.rain > 0 && !s.own ? FEED * river.get(s.riv ?? s) : 0, was = this.soak.get(s) || 0, v = was + (want - was) * (1 - Math.exp(-t / (want > was ? 12 : 30))); if (Math.abs(v - was) > 0.004) turn.push(s); v > 0.01 ? this.soak.set(s, v) : this.soak.delete(s); }
+    for (const s of this.springs) { const want = s.own ? 0 : Math.max(this.rain > 0 ? FEED * river.get(s.riv ?? s) : 0, 1.6 * (this.meltwater || 0)), was = this.soak.get(s) || 0, v = was + (want - was) * (1 - Math.exp(-t / (want > was ? 12 : 30))); if (Math.abs(v - was) > 0.004) turn.push(s); v > 0.01 ? this.soak.set(s, v) : this.soak.delete(s); }
     if (turn.length) this.setSprings(turn);
   }
   setHydro() {
@@ -357,10 +357,16 @@ export class Sim {
   get carried(){return this.timber.find(b=>b.state==='carried');}
   get lifted(){return this.stones?.find(b=>b.state==='carried');}
   markManual(){this.changed=this.edited=true;}
-  createPart(p){const cost=partCost(p);if(this.wood<cost||this.parts.length>=MAX_PARTS||this.parts.some(q=>partID(q)===partID(p)))return false;this.wood-=cost;this.parts.push({...p});this.partsVersion++;this.markManual();return true;}
+  createPart(p){const cost=partCost(p),snow=snowCost(p);if(this.wood<cost||snow&&snow>(this.stock?.snow||0)||this.parts.length>=MAX_PARTS||this.parts.some(q=>partID(q)===partID(p)))return false;this.wood-=cost;if(snow)this.stock.snow-=snow;this.parts.push({...p});this.partsVersion++;this.markManual();return true;}
   // Деталь снята топором или сломана водой; всё, что держалось только на ней, падает
   removePart(p,s,save=false){const i=this.parts.indexOf(p);if(i<0)return 0;this.parts.splice(i,1);if(!save)this.wreck(p,s);this.settle();this.partsVersion++;this.markManual();return partBack(p);}
-  wreck(p,s){if(p.kind==='fire'){this.onBreak?.(p);return;}const own=this.timber.filter(b=>b.junk);if(own.length>=MAX_TIMBER/2)this.timber.splice(this.timber.indexOf(own[0]),1);if(this.timber.length<MAX_TIMBER){this.junk=(this.junk||0)+1;this.timber.push({...debris(p,`junk${Date.now()%1e7}.${this.junk}`,s||p.s),junk:true});}this.onBreak?.(p);}
+  wreck(p,s){if(p.kind==='fire'||snowy(p)){this.onBreak?.(p);return;}const own=this.timber.filter(b=>b.junk);if(own.length>=MAX_TIMBER/2)this.timber.splice(this.timber.indexOf(own[0]),1);if(this.timber.length<MAX_TIMBER){this.junk=(this.junk||0)+1;this.timber.push({...debris(p,`junk${Date.now()%1e7}.${this.junk}`,s||p.s),junk:true});}this.onBreak?.(p);}
+  // Снежные стены и крыши в оттепель тают: k какая доля за этот раз
+  soften(k){
+    const L=this.parts.filter(snowy);if(!L.length)return;let gone=false,step=false;
+    for(const p of L){const was=p.soft||0;p.soft=was+k*(.8+.4*Math.abs(Math.sin(p.x*3.1+p.z*1.7)));if(p.soft>=1){this.parts.splice(this.parts.indexOf(p),1);this.wreck(p);gone=true;}else if(Math.floor(was*8)!==Math.floor(p.soft*8))step=true;}
+    if(gone){this.settle();this.markManual();}if(gone||step)this.partsVersion++;
+  }
   settle(){for(;;){const l=hanging(this.parts);if(!l.length)return;this.parts=this.parts.filter(p=>!l.includes(p));for(const p of l)this.wreck(p);this.partsVersion++;this.markManual();}}
   // Вода бьёт по постройкам: samples приходят вместе с пробами брёвен
   strain(dt){

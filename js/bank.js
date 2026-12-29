@@ -73,6 +73,12 @@ export class Bank {
         }
       }
     }
+    // Ледоход: в оттепель течение разламывает подтаявший лёд кусками, начиная с быстрых мест
+    if(w.temp>0&&w.clock>=(this.nextRift||0)&&w.pieces.length<30&&w.queue.length<2){
+      this.nextRift=w.clock+2.2+2*w.rand();let best=null;
+      for(let k=0;k<40;k++){const p=a[Math.floor(w.rand()*count)];if(p.h>.03&&!w.open(p.x,p.z)&&(!best||p.speed>best.speed))best=p;}
+      if(best)w.strike({x:best.x,z:best.z,y:best.b+best.d,h:best.h,vx:best.vx,vz:best.vz,power:2.2+w.rand(),size:1.5+1.8*w.rand(),dir:w.rand()*6.28,deepen:1});
+    }
     if(candidate&&w.clock>=(this.nextBreak||0)&&w.pieces.length<36&&w.queue.length<3){
       const p=candidate;
       if(w.detach(p)){this.nextBreak=w.clock+3;}
