@@ -2,6 +2,16 @@
 // Подключать после COMMON: нужны sky, uAmbT, uSunC, uSun, tNoise, tWaves.
 export const ICE_GLSL=`
 // Мокрая снежная каша в воде мельче 8 см. Не служит опорой.
+vec3 snowRunoff(vec3 water,vec2 p,float load,vec3 light){
+  if(load<.002)return water;
+  vec2 drift=textureLod(tNoise,p*.12,0.).rg-.5;
+  vec2 q=p+drift*.22;
+  float clods=textureLod(tNoise,q*.46,0.).r*.64+textureLod(tNoise,q*1.32,0.).g*.36;
+  float grit=textureLod(tNoise,q*3.,0.).r;
+  float rim=.62-.17*smoothstep(.012,.47,load);
+  float cover=smoothstep(rim-.04,rim+.05,clods+.12*(grit-.5))*smoothstep(.008,.18,load);
+  return mix(water,vec3(.66,.78,.86)*light*(.66+.53*grit),cover*.94);
+}
 vec3 bankSlush(vec3 water,vec2 p,float d,float bed,float speed,float lit){
   if(d>=.08||bed<.4||speed>=3.85)return water;
   float grain=textureLod(tNoise,p*.16,0.).r*.67+textureLod(tNoise,p*1.6,0.).g*.33;

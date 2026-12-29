@@ -1,7 +1,6 @@
 // Камни в руках: тела на процессоре. Лежачий валун острова живёт на видеокарте (ROCK в sim.js),
 // а поднятый человеком навсегда становится отдельным телом: его можно нести, бросить и класть в кладку.
 import { WORLD } from './island.js';
-import { ice, snow } from './winter.js';
 import { floorAt, collideParts } from './build.js';
 export const MAX_STONES = 160, LIFT = 0.62; // LIFT: самый большой камень, который поднимет человек
 const DENS = 2600, clamp = (v, a, b) => Math.min(b, Math.max(a, v));
@@ -47,10 +46,10 @@ function broken(w, x, z, R) { if (!w.holes.length) return false; if (w.open(x, z
 export function stepStone(b, dt, s, { stones = [], parts = [], winter = null, on } = {}) {
   if (b.state === 'carried' || !s || !(dt > 0)) return false;
   const R = radius(b), H = half(b), at = (x, z) => s.g + clamp((s.gx || 0) * (x - (s.x ?? x)) + (s.gz || 0) * (z - (s.z ?? z)), -3, 3);
-  const drift=winter&&!s.roof&&s.d<.06?snow(b.x,b.z,s.g,s.d):0;
+  const drift=winter&&!s.roof&&s.d<.06?winter.snowAt(b.x,b.z,s.g,s.d):0;
   const lift=Math.max(0,drift-.12);
   const g0 = at(b.x, b.z)+lift, level = s.g + s.d, flow = Math.hypot(s.vx, s.vz); let g = g0, h = 0;
-  if (winter && s.d > 0.08) { h = ice(b.x, b.z, level, s.d, flow); if (h && !broken(winter, b.x, b.z, R) && b.y > level - 0.05) g = level; else h = 0; } // целый лёд держит камень, как земля
+  if (winter && s.d > 0.08) { h = winter.iceAt(b.x, b.z, level, s.d, flow); if (h && !broken(winter, b.x, b.z, R) && b.y > level - 0.05) g = level; else h = 0; } // целый лёд держит камень, как земля
   g = Math.max(g, floorAt(parts, { x: b.x, z: b.z, y: b.y - H - 0.4 }, g));
   if (b.state === 'rest') {
     const p = support(b, b.x, b.z, stones, g, b.y), need = 2.8 + 2.8 * Math.sqrt(b.s), wet = clamp((level - b.y + H) / (2 * H), 0, 1); b.g = g;

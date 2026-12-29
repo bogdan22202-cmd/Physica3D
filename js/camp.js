@@ -1,7 +1,6 @@
 // Костры и ягоды на кустах: то, чем живёт человек на острове
 import * as T from '../lib/three.min.js';
 import { WORLD } from './island.js';
-import { snow } from './winter.js';
 import { berryBush } from './life.js';
 const W = WORLD.toFixed(1), MAX = 6, PUFFS = 7, BERRIES = 22, BUSHES = 60;
 // Свет ближайшего костра: добавляется к освещению земли, растений и построек
@@ -41,7 +40,7 @@ export class Camp {
   // fires: детали «fire»; life: null в креативе, тогда ягод нет
   update(sim, cam, life, bushes, exposure) {
     const u = this.view.u, winter = sim.winter?.active, near = sim.parts.filter((p) => p.kind === 'fire').map((p) => ({ p, d: (p.x - cam.x) ** 2 + (p.z - cam.z) ** 2 })).filter((q) => q.d < 90000).sort((a, b) => a.d - b.d).slice(0, MAX); let n = 0, lit = null;
-    this.logs.forEach((m, i) => { const p = near[i]?.p; m.visible = !!p; if (!p) return; const y = (p.g ?? p.y) + (winter ? snow(p.x, p.z, p.g ?? p.y, 0) * 0.95 : 0), s = Math.min(1, 0.35 + p.fuel / 200); m.position.set(p.x, y, p.z); if (!(p.fuel > 0)) return; lit ||= { p, y, s }; for (let k = 0; k <= PUFFS; k++) { this.f.setXYZW(n, p.x, y, p.z, s); this.k.setX(n++, k); } });
+    this.logs.forEach((m, i) => { const p = near[i]?.p; m.visible = !!p; if (!p) return; const y = (p.g ?? p.y) + (winter ? sim.winter.snowAt(p.x, p.z, p.g ?? p.y, 0) * 0.95 : 0), s = Math.min(1, 0.35 + p.fuel / 200); m.position.set(p.x, y, p.z); if (!(p.fuel > 0)) return; lit ||= { p, y, s }; for (let k = 0; k <= PUFFS; k++) { this.f.setXYZW(n, p.x, y, p.z, s); this.k.setX(n++, k); } });
     this.flame.geometry.instanceCount = n; this.flame.visible = n > 0; this.f.needsUpdate = this.k.needsUpdate = n > 0; const t = u.uClock.value, K = 1 / Math.max(exposure, 1e-3);
     u.uFireK.value = 1.5 * K; if (lit) u.uFire.value.set(lit.p.x, lit.y + 0.75, lit.p.z, Math.min(2.6, 3.2 * K) * lit.s * (1 + 0.10 * Math.sin(t * 11) + 0.08 * Math.sin(t * 17.3 + 1))); else u.uFire.value.w = 0;
     const key = life ? `${Math.round(cam.x / 4)},${Math.round(cam.z / 4)},${life.eaten.size},${Math.floor(life.clock / 20)}` : ''; if (key === this.key) return; this.key = key; this.berry.visible = false; if (!life) return;

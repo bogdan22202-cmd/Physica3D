@@ -1,3 +1,4 @@
+import {SIDE} from './bank.js';
 import {MAX_CHIPS} from './winter.js';
 import {COMMON} from './shaders.js';
 import {ICE_GLSL,CUT_GLSL,CUTS} from './ice-look.js';
@@ -80,6 +81,9 @@ export class WinterView{
     const trail=new T.DataTexture(this.data,TRAIL.size,TRAIL.size,T.RedFormat,T.UnsignedByteType);
     trail.minFilter=trail.magFilter=T.LinearFilter;trail.needsUpdate=true;
     u.tTrail={value:trail};u.uTrailCenter={value:new T.Vector2()};
+    const field=new T.DataTexture(new Uint8Array(4*SIDE*SIDE),SIDE,SIDE,T.RGBAFormat,T.UnsignedByteType);
+    field.minFilter=field.magFilter=T.LinearFilter;field.needsUpdate=true;
+    u.tBank={value:field};u.uPatch={value:new T.Vector4()};
     u.uWinter={value:0};u.uFreeze={value:0};
     u.uFlex={value:new T.Vector4()};u.uTier??={value:view.tier??2};
     // Ближняя карта хранит линии, дальняя только полыньи.
@@ -106,6 +110,12 @@ export class WinterView{
     u.uWinter.value=Number(!!w?.active);u.uFreeze.value=freeze?u.uWinter.value:0;
     this.mesh.visible=!!(u.uFreeze.value&&(w.pieces.length||w.chips.length));
     if(!w?.active)return;
+    const b=w.bank;
+    if(this.bank!==b||this.bankRev!==b.rev){
+      this.bank=b;this.bankRev=b.rev;
+      u.tBank.value.image.data.set(b.bytes);u.tBank.value.needsUpdate=true;
+    }
+    u.uPatch.value.set(b.x,b.z,SIDE,w.cold);
     const f=w.flex;
     u.uFlex.value.set(f.x,f.z,f.depth,f.v);
     const center=u.uTrailCenter.value;

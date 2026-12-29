@@ -250,7 +250,7 @@ export class View {
     }
   }
   dispose() {
-    for (const s of [this.scene, this.wet, this.shade]) s.traverse((o) => { o.geometry?.dispose(); o.material?.dispose(); }); const u = this.u; for (const t of [this.winter.map, u.tTrail, u.tNoise, u.tWaves, u.tTrees, u.t3]) t.value?.dispose(); for (const t of [this.sh, this.shFar]) { t.depthTexture.dispose(); t.dispose(); }
+    for (const s of [this.scene, this.wet, this.shade]) s.traverse((o) => { o.geometry?.dispose(); o.material?.dispose(); }); const u = this.u; for (const t of [this.winter.map, u.tTrail, u.tBank, u.tNoise, u.tWaves, u.tTrees, u.t3]) t.value?.dispose(); for (const t of [this.sh, this.shFar]) { t.depthTexture.dispose(); t.dispose(); }
     this.timberMaterial?.dispose();this.post.free(); for (const m of [...Object.values(this.post.m), this.sky.m, this.mLit]) m.dispose(); for (const t of [this.lit, this.mats, ...this.sky.rt]) t.dispose(); this.ocean.dispose();
   }
   degrade() { // слабое устройство: убираем самое дорогое на ходу
