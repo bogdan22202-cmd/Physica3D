@@ -20,6 +20,7 @@
 <button id="act" hidden aria-label="Применить инструмент"></button>
 <button id="jump" class="chip" hidden>Прыжок</button>
 <button id="take" class="chip" hidden>Взять</button>
+<button id="ride" class="chip" hidden></button>
 <div id="aim" hidden><span id="handHint" role="status"></span><div id="handProgress" hidden><i></i></div></div>
 <div id="hands" hidden role="group" aria-label="Что в руках">
   <div id="handBuild" hidden role="group" aria-label="Что строить"><button data-part="bar">Брус<b></b></button><button data-part="deck">Пол<b></b></button><button data-part="panel">Стена<b></b></button><button data-part="door">Дверь<b></b></button><button data-part="wall">Запруда<b></b></button><button data-part="icewall">Стена льда<b></b></button><button data-part="snowwall">Стена снега<b></b></button><button data-part="snowroof">Крыша снега<b></b></button><button data-part="fire">Костёр<b></b></button></div>
@@ -29,6 +30,7 @@
     <button data-hand="dig" aria-pressed="false"><span>3</span><svg viewBox="0 0 24 24"><path d="M19 5 11 13M16.500 2.500l5 5M8.500 10.500l5 5-2.500 3.500c-2 2-5 2.500-8 2 0-3 .5-6 2-8z"/></svg>Лопата</button>
     <button data-hand="wall" aria-pressed="false"><span>4</span><svg viewBox="0 0 24 24"><path d="M4 21 14 9M10 6l4-3c3 0 5 2 6 5l-2 2-3-1-1 1z"/></svg>Строить<b id="woodStock" aria-label="Досок в запасе"></b></button>
     <button data-hand="rod" aria-pressed="false"><span>5</span><svg viewBox="0 0 24 24"><path d="M3 21 19 3M19 3c2 4 2 7 1.500 10M20.500 13v3a2 2 0 0 1-4 0"/></svg>Удочка</button>
+    <button data-hand="snow" aria-pressed="false" hidden><span>6</span><svg viewBox="0 0 24 24"><circle cx="12" cy="15" r="6"/><circle cx="12" cy="6.500" r="3.500"/><path d="M9.500 14h.01M14.500 14h.01"/></svg>Снег</button>
   </div>
 </div>
 

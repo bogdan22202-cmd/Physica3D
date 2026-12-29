@@ -237,4 +237,32 @@ vec3 iceCracks(vec2 p,vec2 shift,float px,int steps,bool rims){
   }
   return r;
 }
+// Вид снизу: лёд светится, снег на нём темнее, прорубь горит белым окном. V смотрит от поверхности к глазу (вниз).
+vec3 iceBelow(vec2 q,vec3 V,float h,float gap,float px,float li,float near){
+  vec3 L=uAmbT*.95+uSunC*max(uSun.y,.04)*(.30+.55*li);
+  // Солнце сквозь плиту: размытое пятно там, где луч преломился
+  vec3 D=-V,sd=normalize(vec3(uSun.x*.75,sqrt(max(1.-.5625*(1.-uSun.y*uSun.y),.05)),uSun.z*.75));float glow=pow(max(dot(D,sd),0.),14.),wide=pow(max(dot(D,sd),0.),3.);
+  float a=texture(tNoise,q*.061).r,b=texture(tNoise,q*.23+.31).g,m=texture(tNoise,q*.97+.13).r;
+  float snow=smoothstep(.40,.66,a*.6+b*.4),thick=exp(-h*2.6);
+  vec3 ice=mix(vec3(.045,.27,.38),vec3(.17,.55,.64),b)*(.50+.72*thick);ice=mix(ice,vec3(.035,.115,.19),snow*.70);
+  // Нижняя сторона волнистая: ямки ловят свет, у бугров тень
+  vec2 g=vec2(texture(tNoise,q*.41+vec2(.012,0.)).r-texture(tNoise,q*.41-vec2(.012,0.)).r,texture(tNoise,q*.41+vec2(0.,.012)).r-texture(tNoise,q*.41-vec2(0.,.012)).r);
+  ice*=.80+.45*m+1.6*dot(g,vec2(.6,.8));
+  vec3 k=near>0.?iceCracks(q,vec2(0.),px,2,false):vec3(0.);
+  ice=mix(ice,vec3(.62,.92,1.),min(.85,k.x*.75+k.y*.28));
+  float web=iceWeb(q,px)*near;ice=mix(ice,vec3(.50,.84,.94),web*.55);
+  // Пойманные пузыри воздуха: белые монеты под плитой
+  vec2 c=q*2.1,i=floor(c),f=fract(c)-.5;float r1=fract(sin(dot(i,vec2(12.98,78.23)))*43758.5),r2=fract(r1*57.3);float bub=step(.74,r1)*near*(1.-smoothstep(.75,1.,length(f-(vec2(r2,fract(r1*91.))-.5)*.5)/(.05+.16*r2)));
+  ice=mix(ice,vec3(.70,.93,.98),bub*.65);
+  vec3 col=ice*L*(.52+.55*wide*(1.-.6*snow))+uSunC*vec3(.45,.85,.95)*glow*(.34-.20*snow);
+  if(gap>.001){
+    // В проруби видно небо: вода собирает его в круглое окно
+    vec2 w=(texture(tWaves,q*.31+uClock*.03).xy+texture(tWaves,q*.83-uClock*.05).xy-1.)*.5;vec3 R=refract(D,normalize(vec3(w.x*.35,-1.,w.y*.35)),1.33);
+    // Под острым углом окна уже нет: прорубь просто светит рассеянным светом, рябь его ломает
+    float rip=.5+.5*dot(w,vec2(1.7,1.3))+.35*(m-.5);vec3 up=mix(vec3(.20,.56,.66),vec3(.62,.95,1.),clamp(rip,0.,1.))*L*1.25;
+    if(dot(R,R)>.1)up=mix(up,sky(normalize(vec3(R.x,max(-R.y,R.y),R.z)))*1.5+vec3(.10,.16,.18)*L*rip,.75);
+    col=mix(col,up,smoothstep(.12,.88,gap));col+=vec3(.55,.90,1.)*L*.55*smoothstep(.0,.35,gap)*(1.-smoothstep(.45,.95,gap));
+  }
+  return col;
+}
 `;

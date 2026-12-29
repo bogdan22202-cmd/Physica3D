@@ -6,7 +6,7 @@ const V = `precision highp float; in vec3 position,normal,color; uniform mat4 mo
 const F = `precision highp float; uniform vec3 uSunC,uAmbT,uAmbB,uSun; ${FIRE_GLSL} in vec3 vN,vC,vP; out vec4 o; void main(){ vec3 n=normalize(vN); if(!gl_FrontFacing) n=-n; o=vec4(vC*(mix(uAmbB,uAmbT,n.y*.5+.5)+uSunC*max(dot(n,uSun),0.)*.75+fireLit(vP,n)),1.); }`;
 const CHIP_V = `precision highp float; in vec3 position,aCol; in vec4 aG; uniform mat4 viewMatrix,projectionMatrix; out vec3 vC,vN,vP; void main(){ float a=aG.w*61.+aG.x*3.+aG.y*5., c=cos(a), s=sin(a); vec3 p=position; p.xy=mat2(c,s,-s,c)*p.xy; p.yz=mat2(c,-s,s,c)*p.yz; vC=aCol; vN=normalize(vec3(s,.6,c)); vP=aG.xyz+p*aG.w; gl_Position=projectionMatrix*viewMatrix*vec4(vP,1.); }`;
 
-function shape() {
+export function shape() {
   const P = [], N = [], C = [], tri = (a, b, c, col) => { const u = b.map((v, i) => v - a[i]), w = c.map((v, i) => v - a[i]), n = [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]], l = Math.hypot(...n) || 1; for (const p of [a, b, c]) { P.push(...p); N.push(...n.map((v) => v / l)); C.push(...col); } };
   const quad = (a, b, c, d, col) => { tri(a, b, c, col); tri(a, c, d, col); };
   // hull: сечения вдоль пути, в каждом свои полуоси
@@ -31,6 +31,7 @@ const MODELS = {
 };
 MODELS.rod = () => { const b = shape(); b.loft([[[0, 0, 0.26], 0.015], [[0, 0.01, -0.30], 0.012], [[0, 0.05, -0.95], 0.007], [[0, 0.13, -1.55], 0.003]], 6, WOOD); arm(b, 0, 0, 0.02, 1); arm(b, 0, 0, -0.20, -1); return b.done(); };
 MODELS.lift = () => { const b = shape(); arm(b, 0.24, 0, -0.10, 1); arm(b, -0.24, 0, -0.10, -1); return b.done(); }; // держит камень перед собой
+MODELS.snow = () => { const b = shape(); arm(b, 0, 0, 0.03, 1); return b.done(); }; // снежок в ладони рисует snow-view.js
 // В выживании лезвия каменные
 const rough = (make) => { const a = [...STEEL], b = [...EDGE]; STEEL.splice(0, 3, 0.17, 0.165, 0.155); EDGE.splice(0, 3, 0.31, 0.30, 0.28); try { return make(); } finally { STEEL.splice(0, 3, ...a); EDGE.splice(0, 3, ...b); } };
 const ROD_TIP = [0, 0.13, -1.55], CHIPS = 72, ease = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
@@ -59,7 +60,7 @@ export class Held {
   notch(t, k) { const c = this.cut; if (!t || !(k > 0)) { c.visible = false; return; } c.visible = true; c.position.set(t.x, t.y, t.z); c.quaternion.setFromUnitVectors(this.zz ||= new T.Vector3(0, 0, 1), (this.ax ||= new T.Vector3()).set(t.ax, t.ay, t.az).normalize()); c.scale.set(t.r * 1.05, t.r * 1.05, 0.05 + 0.20 * k); }
   // swing: null или доля взмаха 0..1; bob: шаг
   update(dt, cam, kind, swing, bob, carrying) {
-    if (kind !== this.kind) { this.kind = kind; this.draw = 0; } this.draw = Math.min(1, this.draw + dt * 4.5); for (const k in this.m) this.m[k].visible = k === kind;
+    if (kind !== this.kind) { this.kind = kind; this.draw = 0; } this.swing = swing; this.draw = Math.min(1, this.draw + dt * 4.5); for (const k in this.m) this.m[k].visible = k === kind;
     if (kind) {
       const m = this.m[kind] ||= this.add(kind.endsWith('Stone') ? rough(MODELS[kind.slice(0, -5)]) : MODELS[kind]()), life = kind.endsWith('Stone'); if (life) kind = kind.slice(0, -5); m.visible = true; const w = Math.min(0.30, Math.tan(cam.fov * Math.PI / 360) * cam.aspect * 0.46), t = swing ?? 0, up = ease(0, 0.36, t) * (1 - ease(0.36, 0.52, t)), hit = ease(0.36, 0.52, t) * (1 - ease(0.60, 1, t)), low = 1 - ease(0, 1, this.draw);
       let x = w, y = -0.27, z = -0.56, rx = 0.62, ry = 0.18, rz = 0.10;
@@ -68,6 +69,7 @@ export class Held {
       else if (kind === 'wall') { rx += up * 0.8 - hit * 0.95; y += up * 0.10; z -= hit * 0.14; x -= hit * w * 0.6; }
       else if (kind === 'hands') { x = 0; y = -0.40 + up * 0.05 + hit * 0.16; z = -0.46 + up * 0.10 - hit * 0.30; rx = 0.25; ry = rz = 0; m.scale.x = Math.min(1, w / 0.22); }
       else if (kind === 'rod') { rx = 0.30 + up * 0.75 - hit * 0.55; ry = 0.12; rz = 0; y = -0.30; z = -0.50; }
+      else if (kind === 'snow') { x = w * 0.92 - hit * w * 0.7; y = -0.25 + up * 0.17 + hit * 0.05; z = -0.46 + up * 0.17 - hit * 0.26; rx = 0.35 + up * 0.7 - hit * 0.9; ry = 0.12; rz = 0; }
       else if (kind === 'lift') { x = 0; y = -0.52; z = -0.50; rx = 0.35; ry = rz = 0; m.scale.x = Math.min(1, w / 0.24); }
       else { x = w * 1.02; y = -0.36; z = -0.50; rx = 0.5; ry = 0.1; }
       x += Math.cos(bob * 0.8) * 0.008; y += Math.sin(bob * 1.6) * 0.010 - low * 0.45; m.quaternion.setFromEuler((this.e ||= cam.rotation.clone()).set(rx, ry, rz, 'YXZ')).premultiply(cam.quaternion); m.position.set(x, y, z).applyQuaternion(cam.quaternion).add(cam.position);

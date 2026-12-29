@@ -6,7 +6,7 @@ export const treeYield=t=>Math.max(3,Math.round(t.s*5));
 export const wallCost=L=>Math.max(2,Math.ceil(L/2));
 const EMPTY={stick:0,flint:0,fish:0,cooked:0,snow:0}; // ветки, осколки камня, сырая и жареная рыба
 export const copyManual=(s={})=>({wood:Math.max(0,Math.floor(Number(s?.wood)||0)),felled:[...new Set(Array.isArray(s?.felled)?s.felled.filter(x=>typeof x==='string'):[])],timber:Array.isArray(s?.timber)?s.timber.map(b=>({...b})):[],parts:Array.isArray(s?.parts)?s.parts.map(({s:_,...p})=>p):[],
-  stones:Array.isArray(s?.stones)?s.stones.map(({q:_,...b})=>b):[],taken:Array.isArray(s?.taken)?s.taken.slice():[],rooms:Array.isArray(s?.rooms)?s.rooms.map(r=>r.slice()):[],stock:{...EMPTY,...s?.stock},tools:{...s?.tools}});
+  stones:Array.isArray(s?.stones)?s.stones.map(({q:_,...b})=>b):[],taken:Array.isArray(s?.taken)?s.taken.slice():[],rooms:Array.isArray(s?.rooms)?s.rooms.map(r=>r.slice()):[],balls:Array.isArray(s?.balls)?s.balls.map(b=>({...b,q:b.q?.slice()||[0,0,0,1]})):[],stock:{...EMPTY,...s?.stock},tools:{...s?.tools}});
 export function treeRay(t,o,d,base=t.b,reach=REACH){
   const dx=o.x-t.x,dz=o.z-t.z,r=Math.max(.35,t.s*.39),a=d.x*d.x+d.z*d.z;
   if(a<1e-6)return Infinity;

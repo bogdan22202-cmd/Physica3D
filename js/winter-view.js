@@ -23,6 +23,12 @@ out vec4 o;
 void main(){
   vec3 V=normalize(uCam-world),n=normalize(cross(dFdx(world),dFdy(world)));
   if(dot(n,V)<0.)n=-n;
+  if(uSub.w>0.&&uCam.y<world.y){ // льдина над головой: светится, как поле вокруг, рёбра светлее
+    vec2 w0=fwidth(home);float l0=texture(tLight,world.xz/${WORLD.toFixed(1)}+.5).x,flat_=smoothstep(.5,.9,abs(n.y));
+    vec3 u=iceBelow(home,V,brightness>1.?brightness-1.:.17,0.,max(w0.x,w0.y),l0,1.);
+    vec3 e=mix(vec3(.10,.38,.48),vec3(.55,.90,.98),clamp(brightness,0.,1.))*(uAmbT+uSunC*l0*.25);
+    o=vec4(fog(mix(e,u*.92,flat_),world),1.);return;
+  }
   if(under>.004&&hollow(world.xz+V.xz*under/max(V.y,.08))<.5)discard; // эту часть закрывает целый лёд
   float li=texture(tLight,world.xz/${WORLD.toFixed(1)}+.5).x;
   vec2 pw=fwidth(home);

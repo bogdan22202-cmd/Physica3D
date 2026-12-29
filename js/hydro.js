@@ -150,7 +150,7 @@ export function hydroMesh(items,N,pending,uniforms,guide=false,parts=[],look={ic
   for(const p of parts){
     if(p.mat==='ice'&&!guide)continue; // рисует ice-build.js после воды
     if(p.mat==='snow'){snowBlocks(p,box,tint,(x,z)=>decks.some(q=>q!==p&&Math.abs(q.y-p.y)<.4&&Math.abs(q.x-p.x-2*x)<.3&&Math.abs(q.z-p.z-2*z)<.3)?1:1.2);if(!guide)icicles(p);continue;}
-    if(p.kind==='deck'&&!guide&&look.snow>.05&&!over(p)){const h=.05+.13*look.snow;for(let i=0;i<4;i++){const u=.10*((i*7+p.x)%3)/3,z=p.z-.83+i*.553;box(p.x-1.10+u*.3,z,p.x+1.10-u*.3,z,p.y+.11,p.y+.12+h-u*.4,.555,SNOW,p.y+.11,p.y+.12+h-u*.3,3);}}
+    if(p.kind==='deck'&&!guide&&look.snow>.05&&!over(p)){const k=look.snow*(1-(p.slid||0)),h=k>.05?.05+.13*k:0;if(h)for(let i=0;i<4;i++){const u=.10*((i*7+p.x)%3)/3,z=p.z-.83+i*.553;box(p.x-1.10+u*.3,z,p.x+1.10-u*.3,z,p.y+.11,p.y+.12+h-u*.4,.555,SNOW,p.y+.11,p.y+.12+h-u*.3,3);}}
     if(!guide)icicles(p);
     if(p.kind==='door'){doorShape(p,box,beamCol,trimCol);continue;}
     if(p.kind==='post'){box(p.x-.14,p.z,p.x+.14,p.z,p.y,p.y+2.2,.28,beamCol,p.y,p.y+2.2,2);box(p.x-.16,p.z,p.x+.16,p.z,p.y+2.12,p.y+2.2,.32,trimCol,p.y+2.12,p.y+2.2,2);}

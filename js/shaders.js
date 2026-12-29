@@ -398,6 +398,11 @@ void main(){ if(vD<.004) discard; vec4 room=roomAt(vP.xz); if(room.a>.5&&vP.y>ro
     float steep=smoothstep(.42,.80,length(sl))*smoothstep(1.2,2.4,vBedFoam.x)*smoothstep(.03,.16,d)*(1.-vT)*smoothstep(.1,.35,vPack.x);
     if(steep>.01)c=iceFall(c,vP,sl,V,vPack.x,px,li,sp,steep);
   }
+  if(uSub.w>0.&&uCam.y<vP.y){ // смотрим из-под воды
+    float hb=uFreeze>.5?layerIce(vQ,vBedFoam.x+vBedFoam.z,vBedFoam.z,sp,vPack.x):0.;
+    c=iceBelow(vQ,V,max(hb,.02),hb>0.?hollow(vQ):1.,px,li,cutsNear(vQ)?1.:0.);
+    o=vec4(fog(c,vP),1.);return;
+  }
   c=fog(c,vP); o=vec4(mix(texture(tScene,suv).rgb,c,max(slab,smoothstep(.004,mix(.045,.15,smoothstep(1.,2.5,vBedFoam.x)),d))*fade),1.); }`;
 
 export const SKY_V = `in vec3 position; uniform mat4 viewMatrix,projectionMatrix; out vec3 vD_; void main(){ vD_=position; vec4 p=projectionMatrix*vec4(mat3(viewMatrix)*position,1.); gl_Position=p.xyww; }`;
