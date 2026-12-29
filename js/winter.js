@@ -5,21 +5,25 @@ const smooth=(a,b,x)=>{const t=Math.max(0,Math.min(1,(x-a)/(b-a)));return t*t*(3
 export function snow(x,z,y,d,wet=1){
   // Не размазываем глубину соседнего русла по сухому берегу.
   const cover=1+(wet-1)*smooth(.25,1.5,y);
-  const wash=cover*smooth(.006,.13,d/Math.max(.01,cover));
+  // Оба ограничения монотонны. При подъёме воды снег только оседает.
+  const wash=Math.min(cover,smooth(.006,.112,d));
   // Длинные надувы по ветру и короткие гребни со сдвигом фазы.
   const u=.90*x-.44*z,v=.44*x+.90*z;
   const ridge=.5+.5*Math.sin(.84*v+.93*Math.sin(.47*u)+.41*Math.cos(.83*u+.32*v));
   const field=.5+.5*Math.sin(.23*x+.14*z+.64*Math.cos(.29*z));
   const puff=.5+.5*Math.cos(1.85*v+1.12*Math.sin(1.36*u)+.34*Math.sin(2.8*v));
-  const lip=smooth(.12,.32,wash)*(1-smooth(.65,1,cover))*(1-smooth(.32,.53,wash));
   return (.14+.37*field+(.27+.68*field)*ridge*ridge+.09*Math.cos(.38*z-.1*x)
-    +(.024+.066*(1.-ridge))*(puff-.46)*(.18+.82*field)+lip*(.10+.16*puff))
-    *smooth(0,1,y)*(1-smooth(.20,.535,wash));
+    +(.024+.066*(1.-ridge))*(puff-.46)*(.18+.82*field))
+    *smooth(0,1,y)*(1-smooth(.10,.52,wash));
 }
 export function ice(x,z,y,d,speed){
   // Дно ниже уровня моря это море: прибой поднимает воду выше 0.4 м, но солёная волна не замерзает.
   if(y<.4 || d<.08)return 0;
-  const h=Math.min(d,.17+.065*Math.sin(.3*x)+.046*Math.cos(.42*z)+.034*(1-smooth(.08,.5,d)))*(1-smooth(.65,3,speed))*smooth(.05,.6,y-d);
+  // В мелкой прибрежной полосе лёд держится дольше. На порогах остаётся открытая вода.
+  const edge=.105*Math.sin(1.6*x+.82*z+.74*Math.sin(2.65*z))+.054*Math.sin(3.1*z-4.2*x);
+  const shelf=(1-smooth(.25,.94,d+edge*smooth(.12,.36,d)))*(1-smooth(3.05,4.25,speed));
+  const flow=speed*(1-.52*shelf);
+  const h=Math.min(d,.17+.065*Math.sin(.3*x)+.046*Math.cos(.42*z)+.034*(1-smooth(.08,.5,d)))*(1-smooth(.65,3,flow))*smooth(.05,.6,y-d);
   return h<.025?0:h;
 }
 export const WINTER_GLSL=`
@@ -31,19 +35,21 @@ float bow(vec2 p){
 }
 float snowDepth(vec2 p,float y,float d,float wet){
   float cover=mix(1.,wet,smoothstep(.25,1.5,y));
-  float wash=cover*smoothstep(.006,.13,d/max(.01,cover));
+  float wash=min(cover,smoothstep(.006,.112,d));
   vec2 w=mat2(.90,.44,-.44,.90)*p;
   float ridge=.5+.5*sin(.84*w.y+.93*sin(.47*w.x)+.41*cos(.83*w.x+.32*w.y));
   float field=.5+.5*sin(.23*p.x+.14*p.y+.64*cos(.29*p.y));
   float puff=.5+.5*cos(1.85*w.y+1.12*sin(1.36*w.x)+.34*sin(2.8*w.y));
-  float lip=smoothstep(.12,.32,wash)*(1.-smoothstep(.65,1.,cover))*(1.-smoothstep(.32,.53,wash));
   return (.14+.37*field+(.27+.68*field)*ridge*ridge+.09*cos(.38*p.y-.1*p.x)
-    +(.024+.066*(1.-ridge))*(puff-.46)*(.18+.82*field)+lip*(.10+.16*puff))
-    *smoothstep(0.,1.,y)*(1.-smoothstep(.20,.535,wash));
+    +(.024+.066*(1.-ridge))*(puff-.46)*(.18+.82*field))
+    *smoothstep(0.,1.,y)*(1.-smoothstep(.10,.52,wash));
 }
 float iceDepth(vec2 p,float y,float d,float speed){
   if(y<.4||d<.08)return 0.;
-  float h=min(d,.17+.065*sin(.3*p.x)+.046*cos(.42*p.y)+.034*(1.-smoothstep(.08,.5,d)))*(1.-smoothstep(.65,3.,speed))*smoothstep(.05,.6,y-d);
+  float edge=.105*sin(1.6*p.x+.82*p.y+.74*sin(2.65*p.y))+.054*sin(3.1*p.y-4.2*p.x);
+  float shelf=(1.-smoothstep(.25,.94,d+edge*smoothstep(.12,.36,d)))*(1.-smoothstep(3.05,4.25,speed));
+  float flow=speed*(1.-.52*shelf);
+  float h=min(d,.17+.065*sin(.3*p.x)+.046*cos(.42*p.y)+.034*(1.-smoothstep(.08,.5,d)))*(1.-smoothstep(.65,3.,flow))*smoothstep(.05,.6,y-d);
   return h<.025?0.:h;
 }`;
 export function material(a,wood){

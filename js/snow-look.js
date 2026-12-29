@@ -48,7 +48,11 @@ vec3 snowCover(vec3 c,float depth,float hx,float can,float dist,vec3 gn,vec3 V,v
   float close=1.-smoothstep(14.,46.,dist); vec4 fine=vec4(.5,.5,.42,.5);
   if(close>.01)fine=mix(fine,snowTex(p*.47,gx.xz*.47,gy.xz*.47),close);
   // Камни и корни торчат там, где снег тонкий или склон крутой.
-  float lay=smoothstep(.003,.084,depth+(mid.z-.42)*.04-(hx-.45)*.025)*smoothstep(.50,.72,gn.y+(mid.z-.42)*.45-(hx-.5)*.22);
+  // У самой воды на мокрой земле видны остатки снега без подъёма геометрии.
+  float shoreWet=smoothstep(-.32,-.025,vD)*(1.-smoothstep(-.01,.012,vD));
+  float dust=mix(.084,.018,shoreWet);
+  float lay=smoothstep(.002,dust,depth+(mid.z-.42)*.04-(hx-.45)*.025)*smoothstep(.50,.72,gn.y+(mid.z-.42)*.45-(hx-.5)*.22);
+  lay*=smoothstep(0.,.004,depth);
   if(lay<.004)return c;
   vec2 tilt=(big*vec2(.16,.30)+(mid.xy*2.-1.)*vec2(.45,.85))*W+(fine.xy*2.-1.)*.62*close;
   float hole=0.,rim=0.,lit=1.; vec2 tc=abs(p-uTrailCenter);

@@ -137,3 +137,21 @@ import {bootprint,TRAIL} from '../js/snow-look.js';
   assert(at(-1,2)>flat&&at(-1,3)===flat&&at(-1,2.31)<flat);
   assert(at(.115,-1.06)>at(-.115,-.06)&&at(-.115,-.06)>flat);
 }
+
+// Фронт воды проходит по одной точке. Даже на тонком снегу валик расти не должен.
+for(let x=-10;x<=10;x++)for(let z=-10;z<=10;z++)for(const depth of [.08,.2,.7,1.6]){
+  let last=snow(x,z,7,0,0);
+  for(let i=1;i<=80;i++){
+    const wet=i/80,now=snow(x,z,7,depth*wet,wet);
+    assert(now<=last+1e-9,'Набегающая вода подняла снег');
+    last=now;
+  }
+}
+assert(ice(0,0,7,.27,3.1)>.04,'У берега сохраняется лёд');
+assert.equal(ice(0,0,7,1.2,3.1),0,'Середина быстрой реки открыта');
+assert.equal(ice(0,0,7,.27,4.3),0,'Порог не замерзает');
+for(let k=0;k<100;k++){
+  const d=.08+k*.01;
+  assert(ice(k,-k,5,d,2.85)<=d);
+  assert.equal(ice(k,-k,.5,.8,2.85),0);
+}

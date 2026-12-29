@@ -226,7 +226,7 @@ function moveWalk(dt) {
     (sim.carried?1.65:1)*(running&&l>.02?1.45:1)*(w.cracked(me.x,me.z)?1.6:1),impact);
   const packed=drift>.03&&w.packed(me.x,me.z);
   const info=$('winterInfo'),label=h?(frozen?afloat?'Льдина '+Math.round(raft.mass)+' кг':'Лёд '+Math.round(100*h)+' см'+(w.cracked(me.x,me.z)?' · трещины':''):raft?'Льдина не держит':'Полынья'):
-    drift>.03?'Снег '+Math.round(drift*100)+' см':'';
+    drift>.03?'Под ногами · снег '+Math.round(drift*100)+' см':'';
   info.hidden=!label;if(info.textContent!==label)info.textContent=label;
   const sp = (running ? 11 : 5.5) * (drift>.03 ? Math.max(.19,.78-drift*(packed ? .25 : .56)) : 1) * (1 - swim * 0.55) * (sim.carried ? .7 : sim.lifted ? heavy(sim.lifted) : 1), s = Math.sin(me.yaw), c = Math.cos(me.yaw), push = clamp(depth / 0.9, 0, 1) * 0.85;
   const from={x:me.x,z:me.z};

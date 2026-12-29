@@ -1,6 +1,15 @@
 // Вид льда. Один и тот же рисунок у целого поля и у отколотых льдин, поэтому льдина сохраняет свой кусок узора.
 // Подключать после COMMON: нужны sky, uAmbT, uSunC, uSun, tNoise, tWaves.
 export const ICE_GLSL=`
+// Мокрая снежная каша в воде мельче 8 см. Не служит опорой.
+vec3 bankSlush(vec3 water,vec2 p,float d,float bed,float speed,float lit){
+  if(d>=.08||bed<.4||speed>=3.85)return water;
+  float grain=textureLod(tNoise,p*.16,0.).r*.67+textureLod(tNoise,p*1.6,0.).g*.33;
+  float wet=smoothstep(.0,.09,d+(grain-.5)*.09);
+  vec3 crust=mix(vec3(.29,.41,.53),vec3(.046,.10,.16),wet);
+  float amount=(1.-smoothstep(3.,3.85,speed))*(.36+.56*grain);
+  return mix(water,crust*(uAmbT+uSunC*max(.0,uSun.y)*lit),amount);
+}
 struct Ice{ vec3 al; vec2 slope; float snow; };
 // Насколько взгляд смещается вбок, пока проходит лёд насквозь.
 vec2 iceShift(vec3 V,float h){ return -V.xz*h*1.25/sqrt(max(.42,1.-.57*dot(V.xz,V.xz))); }
@@ -51,6 +60,10 @@ Ice iceSkin(vec2 p,vec2 shift,float h,float px,float soak,int layers){
   // Тонкий прозрачный лёд почти чёрный, толстый бирюзовый с молочными прослойками.
   vec3 al=mix(vec3(.009,.037,.062),vec3(.076,.204,.27),thick);
   al*=.45+cloud*1.05;
+  // Матовая кайма тонкой плиты. Пузырьки и трещины рисуются поверх неё.
+  float edgeIce=1.-smoothstep(.026,.085,h);
+  float frost=smoothstep(.32,.67,.48*mid+.30*fine+.22*grit);
+  al=mix(al,vec3(.23,.47,.59),edgeIce*(.34+.50*frost));
   float milk=texture(tNoise,mat2(.12,.04,-.21,.013)*(p+shift*.8)).r;
   al=mix(al,vec3(.26,.43,.49),smoothstep(.50,.86,milk*.62+cloud*.38)*(.22+.25*thick));
   float wob=(mid-.5)*3.2+(fine-.5)*.34;
@@ -76,6 +89,7 @@ Ice iceSkin(vec2 p,vec2 shift,float h,float px,float soak,int layers){
   snow=max(snow*(.72+.25*fine+.28*grit),dust);
   vec2 ridge=texture(tWaves,w*vec2(.045,.16)).xy-.5;
   // Вода, выплеснутая из пролома, превращает снег в тёмную кашу.
+  snow=max(snow,edgeIce*smoothstep(.42,.75,fine*.55+grit*.45)*.73);
   snow*=1.-.80*soak;al*=1.-.30*soak;
   // Зерно и наст: снег на льду не гладкая белая краска, а плотная корка с тенью в ямках.
   float crust=texture(tNoise,w*vec2(.55,1.25)).g,grain=mix(texture(tNoise,p*3.1).r,.5,smoothstep(.006,.05,px));
@@ -88,7 +102,8 @@ vec3 iceLight(Ice s,vec3 V,float li,vec3 mirror,float hit){
   vec3 c=s.al*(uAmbT+uSunC*li*max(0.,dot(n,uSun)));
   float nv=clamp(dot(n,V),0.,1.),F=.03+.72*pow(1.-nv,5.);
   vec3 R=reflect(-V,n);R.y=max(abs(R.y),.004);
-  c=mix(c,mix(sky(R),mirror,hit),F*(1.-.92*s.snow));
+  // При скользящем взгляде блик не должен закрывать всю фактуру плиты.
+  c=mix(c,mix(sky(R),mirror,hit),min(F,.44)*(1.-.92*s.snow));
   vec3 H=normalize(V+uSun);float nh=max(dot(n,H),0.);
   return c+uSunC*li*(1.-s.snow)*(pow(nh,900.)*2.6+pow(nh,70.)*.075);
 }
