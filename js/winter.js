@@ -136,7 +136,7 @@ export class Winter {
     const base=snow(x,z,y,d,wet),extra=this.relief.at(x,z);
     if(!base&&!extra)return 0;
     const [k,gone]=this.cover;
-    return Math.max(0,base*k-gone+extra*dryland(y,d,wet))*(1-this.bank.sample(x,z,'lost'));
+    return Math.max(0,base*k-gone+extra*dryland(y,d,wet))*(1-this.bank.sample(x,z,'lost'))*(1-smooth(.15,.70,this.washed||0)); // washed: снег здесь смыло цунами
   }
   // Сколько снега осталось на дереве: 1 полная шапка. После осыпания снегопад засыпает его снова.
   laden(id){const b=this.bare.get(id);return b?Math.min(1,b.left+(this.fall-b.fall)/.6):1;}

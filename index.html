@@ -74,8 +74,12 @@
   <label class="row creative">Длительность суток <select id="dayMinutes"><option value="30">30 мин</option><option value="60">60 мин</option><option value="90" selected>90 мин</option><option value="120">120 мин</option><option value="180">180 мин</option></select></label>
   <button id="clock" class="wide creative">Время идёт само</button>
   <button id="slide" class="wide creative">Спустить лавину</button>
+  <label class="row creative">Высота волны <b id="tsuHV"></b><input id="tsuH" type="range" min="8" max="80" step="2" value="24"></label>
+  <label class="row creative">Волн подряд <select id="tsuN"><option value="1">Одна</option><option value="2" selected>Две</option><option value="3">Три</option></select></label>
+  <label class="row creative">Откуда волна <select id="tsuFrom"><option value="near">С ближнего берега</option><option value="look">Оттуда, куда смотрю</option><option value="any">Случайно</option></select></label>
   <button id="tsu" class="wide creative">Пустить цунами</button>
   <button id="mega" class="wide creative">Пустить мегацунами</button>
+  <p id="tsuLast" class="creative" hidden></p>
   <button id="full" class="wide" hidden>Во весь экран</button>
   <button id="snd" class="wide">Выключить звук</button>
   <button id="fresh" class="wide">Новый остров</button>
