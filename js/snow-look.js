@@ -42,6 +42,7 @@ uniform sampler2D tTrail; uniform vec2 uTrailCenter;
 float trailAt(vec2 p){ return textureLod(tTrail,(p-uTrailCenter)/${TRAIL.span.toFixed(1)}+.5,0.).r*${(255/(255-TRAIL.flat)).toFixed(5)}-${(TRAIL.flat/(255-TRAIL.flat)).toFixed(5)}; }
 `;
 export const SNOW_GLSL=`${TRAIL_GLSL}
+in vec3 vRel;
 vec4 snowTex(vec2 u,vec2 dx,vec2 dy){ return textureGrad(tMat,vec3(u,10.),dx,dy); }
 vec3 snowCover(vec3 c,float depth,float hx,float can,float dist,vec3 gn,vec3 V,vec3 gx,vec3 gy,float open,float sh,float ao){
   const mat2 W=mat2(.90,.44,-.44,.90); // ветер кладёт заструги в одну сторону
@@ -68,6 +69,7 @@ vec3 snowCover(vec3 c,float depth,float hx,float can,float dist,vec3 gn,vec3 V,v
     if(hole>.02&&dist<30.){ vec2 sd=uSun.xz/max(length(uSun.xz),.05); float el=uSun.y/max(length(uSun.xz),.05);
       for(int k=1;k<=4;k++){ float s=.028*float(k); lit=min(lit,1.-smoothstep(-.01,.03,(t-trailAt(p+sd*s))*${TRAIL.depth.toFixed(3)}-s*el)); } }
   }
+  ao=mix(ao,1.,smoothstep(.03,.18,depth)); // тени травинок под снегом не видны
   // Наклон самого сугроба по формуле высоты. По граням сетки его не брать: вокруг следов видны треугольники.
   vec3 bank=gn;
   if(close>.01){
@@ -75,7 +77,7 @@ vec3 snowCover(vec3 c,float depth,float hx,float can,float dist,vec3 gn,vec3 V,v
     bank=normalize(gn-vec3(snowDepth(p+vec2(.08,0.),9.,0.,1.)-s0,0.,snowDepth(p+vec2(0.,.08),9.,0.,1.)-s0)*k);
   }
   // На гребне свет рассеивается, в низине снег холоднее и плотнее.
-  vec3 n=normalize(mix(gn,bank,.62*close)+vec3(tilt.x,0.,tilt.y)*.48);
+  vec3 n=normalize(mix(gn,bank,.62*close)-vec3(vRel.x,0.,vRel.y)+vec3(tilt.x,0.,tilt.y)*.48);
   float pit=clamp((mid.z-.42)*1.1+(fine.z-.42)*1.3*close,-.5,.5);
   // Свежий снег светлый и холодный, в ямках синеет, наст чуть темнее.
   vec3 al=mix(vec3(.47,.57,.72),vec3(.75,.80,.86),clamp(.58+pit*1.25+rim*.35,0.,1.));

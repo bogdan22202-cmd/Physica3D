@@ -22,6 +22,7 @@ export class Sound {
       grass:[2600,.52,.19,.39,92,.09], earth:[345,.86,.14,.61,84,.14],
       gravel:[2300,1.3,.17,.77,145,.08], sand:[940,.7,.23,.48,74,.08],
       splash:[1170,.44,.32,.83,310,.09], iceCrack:[3600,2,.34,1.25,810,.24],
+      creak:[640,5,.42,.62,205,.16], drip:[2600,9,.07,.42,1150,.13], flump:[420,.5,.5,.75,60,.16], slide:[2900,.9,.26,.42,0,0], roar:[95,.5,2.6,1.5,38,.7],
       iceGroan:[185,3,.92,.46,112,.21], shatter:[2150,.6,.64,1.65,122,.56],
       gulp: [520, 3, 0.16, 0.7, 250, 0.35], bite: [1900, 1.1, 0.08, 0.6, 0, 0], hurt: [210, 0.8, 0.22, 1, 92, 0.45], crackle: [2700, 1.6, 0.05, 0.5, 0, 0], chop: [1500, 1.2, 0.09, 0.9, 190, 0.5], crack: [900, 0.8, 0.5, 1, 90, 0.4], thud: [160, 0.7, 0.7, 1.6, 48, 0.9], push: [260, 0.8, 0.16, 0.6, 90, 0.25], stone: [700, 2, 0.14, 0.7, 120, 0.3], dig: [520, 0.7, 0.22, 0.8, 0, 0], build: [1900, 2, 0.07, 0.7, 260, 0.45], miss: [420, 0.6, 0.18, 0.18, 0, 0] }[kind], c = this.c, t = c.currentTime + delay, s = c.createBufferSource(), b = c.createBiquadFilter(), g = c.createGain();
     s.buffer = this.buf; s.playbackRate.value = 0.9 + Math.random() * 0.25; b.type = 'bandpass'; b.frequency.value = f; b.Q.value = q; g.gain.setValueAtTime(vol * k, t); g.gain.exponentialRampToValueAtTime(0.001, t + len); s.connect(b).connect(g).connect(this.out); s.start(t, Math.random() * 3, len + 0.05);

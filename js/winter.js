@@ -1,4 +1,5 @@
 import {Bank} from './bank.js';
+import {Relief} from './relief.js';
 import {timberPoints} from './timber.js';
 import {Sheet,strikeIce,rng,inside,measure,triangulate} from './fracture.js';
 // Metres, seconds. Keep the surface functions in sync with WINTER_GLSL.
@@ -17,6 +18,7 @@ export function snow(x,z,y,d,wet=1){
     +(.024+.066*(1.-ridge))*(puff-.46)*(.18+.82*field))
     *smooth(0,1,y)*(1-smooth(.10,.52,wash));
 }
+const dryland=(y,d,wet)=>smooth(0,1,y)*(1-smooth(.10,.52,Math.min(1+(wet-1)*smooth(.25,1.5,y),smooth(.006,.112,d))));
 export function ice(x,z,y,d,speed){
   // Дно ниже уровня моря это море: прибой поднимает воду выше 0.4 м, но солёная волна не замерзает.
   if(y<.4 || d<.08)return 0;
@@ -28,7 +30,8 @@ export function ice(x,z,y,d,speed){
   return h<.025?0:h;
 }
 export const WINTER_GLSL=`
-uniform float uWinter,uFreeze,uPile;
+uniform float uWinter,uFreeze;
+uniform vec2 uPile; // во сколько раз снега больше обычного и сколько метров стаяло
 uniform vec2 uGust; // путь позёмки в метрах и её сила
 uniform vec4 uFlex;
 float bow(vec2 p){
@@ -45,6 +48,11 @@ float snowDepth(vec2 p,float y,float d,float wet){
   return (.14+.37*field+(.27+.68*field)*ridge*ridge+.09*cos(.38*p.y-.1*p.x)
     +(.024+.066*(1.-ridge))*(puff-.46)*(.18+.82*field))
     *smoothstep(0.,1.,y)*(1.-smoothstep(.10,.52,wash));
+}
+// Где снег вообще может лежать: на море и в воде его нет. То же считает dryland в JS.
+float snowDry(float y,float d,float wet){
+  float wash=min(mix(1.,wet,smoothstep(.25,1.5,y)),smoothstep(.006,.112,d));
+  return smoothstep(0.,1.,y)*(1.-smoothstep(.10,.52,wash));
 }
 float iceDepth(vec2 p,float y,float d,float speed){
   if(y<.4||d<.08)return 0.;
@@ -81,7 +89,8 @@ export function hitPower(mass,v,h,len=0,r=.12){
 export class Winter {
   constructor(data,seed=Math.floor(Math.random()*4294967296)){
     this.bank=new Bank(data?.bank);this.temp=-7;this.cold=data?.cold??1;
-    this.pile=data?.pile??0;this.fall=data?.fall??0;
+    this.pile=data?.pile??0;this.fall=data?.fall??0;this.melt=data?.melt??0;
+    this.relief=new Relief(data?.relief);this.bare=new Map(); // bare: деревья, с которых снег осыпался
     this.rand=rng(seed);
     this.snowContacts=new WeakMap();
     this.tracks=data?.tracks?.slice(-180)||[];
@@ -111,7 +120,7 @@ export class Winter {
   reset(){this.flex={x:0,z:0,v:0,depth:0};this.dx=this.dz=this.travel=0;this.side=1;}
   save(){
     const n=v=>+v.toFixed(3);
-    return {cold:this.cold,pile:n(this.pile),fall:n(this.fall),bank:this.bank.save(),tracks:this.tracks.slice(),ice:{sheet:this.sheet.data(),holes:this.holes.map(h=>h.poly.map(p=>p.map(n))),
+    return {cold:this.cold,pile:n(this.pile),fall:n(this.fall),melt:n(this.melt),relief:this.relief.save(),bank:this.bank.save(),tracks:this.tracks.slice(),ice:{sheet:this.sheet.data(),holes:this.holes.map(h=>h.poly.map(p=>p.map(n))),
       wounds:this.wounds.map(w=>({...w})),floes:this.pieces.map(p=>({g:p.g.data(),x:n(p.x),z:n(p.z),y:n(p.y),level:n(p.level),h:n(p.h),yaw:n(p.yaw),
         x0:n(p.x0),z0:n(p.z0),yaw0:n(p.yaw0),vx:n(p.vx),vz:n(p.vz),drift:!!p.drift,over:this.pieces.indexOf(p.over),dx:n(p.dx),dz:n(p.dz),spin:n(p.spin)}))}};
   }
@@ -120,7 +129,22 @@ export class Winter {
     return h<.025?0:Math.min(d,h);
   }
   // pile: сколько намело метелью поверх обычного снега, 0..1. Тот же множитель стоит в GRID_V.
-  snowAt(x,z,y,d,wet=1){return snow(x,z,y,d,wet)*(1-this.bank.sample(x,z,'lost'))*(1+PILE*this.pile);}
+  get cover(){return [(1+PILE*this.pile)*(1-this.melt),.16*this.melt];}
+  snowAt(x,z,y,d,wet=1){
+    const base=snow(x,z,y,d,wet),extra=this.relief.at(x,z);
+    if(!base&&!extra)return 0;
+    const [k,gone]=this.cover;
+    return Math.max(0,base*k-gone+extra*dryland(y,d,wet))*(1-this.bank.sample(x,z,'lost'));
+  }
+  // Сколько снега осталось на дереве: 1 полная шапка. После осыпания снегопад засыпает его снова.
+  laden(id){const b=this.bare.get(id);return b?Math.min(1,b.left+(this.fall-b.fall)/.6):1;}
+  // Дерево тряхнули: k какая доля снега упала. Возвращает, сколько упало на самом деле.
+  shake(id,x,z,k){
+    const was=this.laden(id),drop=was*clamp(k,0,1);
+    this.bare.delete(id);this.bare.set(id,{x,z,left:was-drop,fall:this.fall});
+    if(this.bare.size>80)this.bare.delete(this.bare.keys().next().value);
+    return drop*(1-this.melt);
+  }
   // Насколько засыпан след: свежий 0, под новым снегом 1.
   filled(t){return clamp((this.fall-(t.f||0))/.5,0,1);}
   // fall: снегопад над человеком 0..1, wind: сила ветра. Снег прибывает минуты, оседает десятки минут, следы заносит и сухой позёмкой.

@@ -11,7 +11,7 @@ import { ROOM_GLSL } from './house-view.js';
 import { CELLS } from './weather.js';
 const W = WORLD.toFixed(1), HW = (WORLD / 2).toFixed(1);
 
-export const COMMON = `${PREC}${WINTER_GLSL}${FIRE_GLSL}uniform vec3 uCam,uSun,uSunC,uAmbT,uAmbB; uniform float uClock,uRainy,uSkyMix; uniform vec4 uSub; uniform sampler2D tNoise,tWaves,tSkyA,tSkyB;
+export const COMMON = `${PREC}${WINTER_GLSL}${FIRE_GLSL}uniform vec3 uCam,uSun,uSunC,uAmbT,uAmbB; uniform float uClock,uRainy,uSkyMix,uStorm; uniform vec4 uSub; uniform sampler2D tNoise,tWaves,tSkyA,tSkyB;
 vec2 skyUV(vec3 d){ return vec2(atan(d.z,d.x)*.15915494+.5, sqrt(clamp(d.y,.0000,1.))); }
 vec4 skyMap(vec3 d){ vec2 u=skyUV(d); return mix(textureLod(tSkyA,u,0.),textureLod(tSkyB,u,0.),uSkyMix); }
 vec3 sky(vec3 d){ return skyMap(d).rgb; }
@@ -19,10 +19,13 @@ float mud(float s){ return 1.-exp(-max(0.,s-.0012)*75.); } // мутность �
 vec3 amb(vec3 n){ return mix(uAmbB,uAmbT,n.y*.5+.5); }
 // камера под водой: всё тонет в толще, uSub = цвет воды и густота
 vec3 murk(vec3 c, float t, float up){ vec3 w=uSub.rgb*(uSunC*max(uSun.y,.08)*.5+uAmbT)*(.75+.5*up); return mix(w,c*mix(vec3(1.),uSub.rgb*3.+.25,min(uSub.w*8.,1.)),exp(-uSub.w*t)); }
+// Метель: белая мгла плывёт полосами, в порыве не видно и соседних деревьев
+vec3 whiteout(vec3 c, vec3 d, float t){ vec2 q=vec2(atan(d.z,d.x)*1.4,d.y*2.2); float n=textureLod(tNoise,q*.21+uGust.x*vec2(.012,.003),0.).r*.6+textureLod(tNoise,q*.63+uGust.x*vec2(.031,-.006),0.).g*.4;
+  float k=uStorm*(.016+.040*smoothstep(.30,.75,n)); return mix(c,uAmbT*(1.02+.16*n)+uSunC*.05,1.-exp(-max(0.,t-1.5)*k)); }
 vec3 fog(vec3 c, vec3 p){ vec3 v=p-uCam; float t=length(v); vec3 d=v/t; if(uSub.w>0.) return murk(c,t,d.y);
   float hh=max(uCam.y,0.), dy=v.y, k=1./70.; float low=exp(-hh*k)*(abs(dy)>.5?(1.-exp(-dy*k))/(dy*k):1.);
   float od=t*(mix(.000045,.00055,uRainy)+mix(.00016,.0011,uRainy)*clamp(low,0.,3.))+t*t*2.4e-8; vec3 h=normalize(vec3(d.x,.0,d.z)); h.y=mix(.035,.002,smoothstep(3000.,10000.,t));
-  vec3 f=sky(normalize(h)); f=mix(f,dot(f,vec3(.3,.5,.2))*vec3(.82,.98,1.20),.35); return min(max(mix(c,f,(1.-exp(-od))),vec3(0.)),vec3(80.)); }
+  vec3 f=sky(normalize(h)); f=mix(f,dot(f,vec3(.3,.5,.2))*vec3(.82,.98,1.20),.35); c=min(max(mix(c,f,(1.-exp(-od))),vec3(0.)),vec3(80.)); return uStorm>.002?whiteout(c,d,t):c; }
 float ign(vec2 p){ return fract(52.9829189*fract(dot(p,vec2(.06711056,.00583715)))); }
 `;
 export const SHADOW = `
@@ -65,7 +68,7 @@ vec3 entryWave(sampler2D heights,sampler2D flow,ivec2 cell,vec2 offset,vec4 h){
   float amp=hit*smoothstep(.28,.55,along)*(1.-smoothstep(.79,1.,length(offset)));
   float phase=16.*r-7.4*uFlowClock;
   return vec3(radial/max(r,.02)*sin(phase),cos(phase))*amp;
-} out vec3 vAt; out vec2 vQ; out float vH,vT; ${LS}${TSU}` : TRAIL_GLSL+'uniform sampler2D s1a,s1; out float vDrift,vRawDepth; out vec4 vSurface,vFlow;'}
+} out vec3 vAt; out vec2 vQ; out float vH,vT; ${LS}${TSU}` : TRAIL_GLSL+'uniform sampler2D s1a,s1,tRelief; uniform vec4 uRelief; out vec3 vRel; out float vDrift,vRawDepth; out vec4 vSurface,vFlow;'}
 // Покрытие считаем до интерполяции. Глубина реки не должна расширять её на сухой берег.
 // При переливе тонкий слой покрывает ячейку со стороны притока.
 // Равномерное мелководье, сухой грунт и стоячие лужи сохраняют прежнюю кромку.
@@ -135,9 +138,18 @@ void main(){ vec2 g=position.xz, w=aN.xy+g*aN.z; float d=length(vec3(w-uCam.xz,u
   vRawDepth=vSurface.y;
   vSurface.yz*=shore;
   vP=vec3(w.x,h.y,w.y); vD=edgeDepth;
-  vDrift=0.;
+  vDrift=0.;vRel=vec3(0.);
   if(uWinter>.5){
-    vDrift=snowDepth(w,h.y,vRawDepth,h.z)*(1.-localBank.r)*uPile;
+    float extra=0.;
+    if(uRelief.w>.5){ // наметённое, выкопанное и принесённое лавиной
+      vec2 t=w-uRelief.xy;float edge=min(min(t.x,t.y),uRelief.z-.5-max(t.x,t.y));
+      if(edge>0.){
+        float k=smoothstep(0.,6.,edge)*snowDry(h.y,vRawDepth,h.z),u=uRelief.z;t=(t+.25)/u;float e=.5/u;
+        extra=textureLod(tRelief,t,0.).r*k;
+        vRel=vec3(textureLod(tRelief,t+vec2(e,0.),0.).r-textureLod(tRelief,t-vec2(e,0.),0.).r,textureLod(tRelief,t+vec2(0.,e),0.).r-textureLod(tRelief,t-vec2(0.,e),0.).r,0.)*k;vRel.z=extra;
+      }
+    }
+    vDrift=max(0.,snowDepth(w,h.y,vRawDepth,h.z)*uPile.x-uPile.y+extra)*(1.-localBank.r);
     vec2 tc=abs(w-uTrailCenter);
     float nearTrail=1.-smoothstep(12.,15.5,max(tc.x,tc.y));
     float dent=nearTrail>0.?trailAt(w)*nearTrail:0.;
@@ -146,9 +158,9 @@ void main(){ vec2 g=position.xz, w=aN.xy+g*aN.z; float d=length(vec3(w-uCam.xz,u
   gl_Position=projectionMatrix*viewMatrix*vec4(vP,1.); }`;
 
 // Смытые деревья на воде и на берегу; tL: место, поворот, состояние
-export const LOG_V = `${PREC} in vec3 position,normal,color,aE; in vec4 aG; uniform mat4 viewMatrix,projectionMatrix; uniform sampler2D tH,tLogs,tTrees_; uniform int N; uniform float uClock; uniform vec3 uCam; out vec3 vP,vN,vC; out vec3 vE; out float vY;
+export const LOG_V = `${PREC} in vec3 position,normal,color,aE; in vec4 aG; uniform mat4 viewMatrix,projectionMatrix; uniform sampler2D tH,tLogs,tTrees_; uniform int N; uniform float uClock; uniform vec3 uCam; out vec3 vP,vN,vC; out vec3 vE; out float vY,vLoad;
 uniform sampler2D tHa,tLogB; uniform float uMix; vec4 one(sampler2D t, vec2 p){ vec2 q=(p/${W}+.5)*float(N)-.5; ivec2 i=ivec2(floor(q)); vec2 f=q-vec2(i); return mix(mix(texelFetch(t,i,0),texelFetch(t,i+ivec2(1,0),0),f.x),mix(texelFetch(t,i+ivec2(0,1),0),texelFetch(t,i+1,0),f.x),f.y); } vec4 hb(vec2 p){ return mix(one(tHa,p),one(tH,p),uMix); }
-void main(){ ivec2 c=ivec2(gl_InstanceID%${LOGS},gl_InstanceID/${LOGS}); vec4 S=texelFetch(tLogs,c,0); if(S.w<.5||S.w>2.6||distance(S.xy,uCam.xz)>900.){ gl_Position=vec4(2.,2.,2.,1.); return; } vec4 T=texelFetch(tTrees_,c,0), B=texelFetch(tLogB,c,0); if(T.z<=0.){gl_Position=vec4(2.,2.,2.,1.);return;}
+void main(){ vLoad=0.; ivec2 c=ivec2(gl_InstanceID%${LOGS},gl_InstanceID/${LOGS}); vec4 S=texelFetch(tLogs,c,0); if(S.w<.5||S.w>2.6||distance(S.xy,uCam.xz)>900.){ gl_Position=vec4(2.,2.,2.,1.); return; } vec4 T=texelFetch(tTrees_,c,0), B=texelFetch(tLogB,c,0); if(T.z<=0.){gl_Position=vec4(2.,2.,2.,1.);return;}
   float k=T.z*(aE.z>.5?1.:1.05), s=sin(S.z), o=cos(S.z); vec2 d=vec2(o,s); vec4 a=hb(S.xy+d*2.4*k), b=hb(S.xy-d*2.4*k); float g0=(a.y+b.y)*.5, fl=smoothstep(.3,1.4,B.x-g0), t=uClock*.8+T.x;
   float roll=fl*sin(t)*.25+T.y, cr=cos(roll), sr=sin(roll); vec3 p=vec3(position.x,position.y*cr-position.z*sr,position.y*sr+position.z*cr)*k, n=vec3(normal.x,normal.y*cr-normal.z*sr,normal.y*sr+normal.z*cr); if(aE.z>.5) p*=T.w>.5?.55:1.;
   float tg=clamp((a.y-b.y)/(4.8*k),-1.1,1.1), tw=clamp((a.x-b.x)/(4.8*k),-.22,.22)+.09*sin(t*1.3)+clamp(B.y*.05,-.35,.35), tl=mix(tg,tw,fl); // на земле лежит по склону, в воде покачивается
@@ -225,7 +237,7 @@ void main(){ vec3 gx=dFdx(vP),gy=dFdy(vP); vec2 uv=vP.xz/${W}+.5; float dist=len
   if(uWinter>.5){
     // Полоса у воды, где снег подтаял и осел: рваная корка вместо голой земли, у самой кромки в ней больше просветов.
     if(house<1.5&&vD<.14&&vP.y>.32&&vDrift<.30&&dist<260.){
-      float want=(1.-smoothstep(.10,.30,vDrift))*smoothstep(.40,.70,gn.y)*mix(.93,.66,smoothstep(-.45,.0,vD))*(1.-.30*smoothstep(.9,3.2,length(g.xy)));
+      float want=(1.-smoothstep(.10,.30,vDrift))*smoothstep(.40,.70,gn.y)*mix(.93,.66,smoothstep(-.45,.0,vD))*(1.-.30*smoothstep(.9,3.2,length(g.xy)))*smoothstep(-.35,-.08,vRel.z)*smoothstep(.05,.6,uPile.x);
       if(want>.05){ vec4 k=shoreCrust(vP.xz,want,amb(gn)+uSunC*max(0.,dot(normalize(gn+vec3(n.x-gn.x,0.,n.z-gn.z)*.5),uSun))*sh); c=mix(c,k.rgb,k.a); }
     }
     c=snowCover(c,vDrift*(house>1.5?0.:1.),hx,can,dist,gn,V,gx,gy,li.x,sh,ao);
@@ -385,17 +397,23 @@ void main(){ if(vD<.004) discard; vec4 room=roomAt(vP.xz); if(room.a>.5&&vP.y>ro
 export const SKY_V = `in vec3 position; uniform mat4 viewMatrix,projectionMatrix; out vec3 vD_; void main(){ vD_=position; vec4 p=projectionMatrix*vec4(mat3(viewMatrix)*position,1.); gl_Position=p.xyww; }`;
 export const SKY_F = `${COMMON} uniform float uNight; in vec3 vD_;
 float stars(vec3 d){ vec3 a=abs(d); vec2 u=a.y>a.x&&a.y>a.z?d.xz/a.y:a.x>a.z?d.yz/a.x+3.:d.xy/a.z+7.; u*=46.; vec2 i=floor(u), f=fract(u)-.5; float h=fract(sin(dot(i,vec2(12.98,78.23)))*43758.5), k=fract(h*91.7); vec2 o=(vec2(fract(h*17.3),fract(h*53.1))-.5)*.7; float r=length(f-o); return step(.74,h)*smoothstep(.10,.015,r)*(.15+k*k*k*2.2)*(.75+.25*sin(uClock*(2.+4.*k)+h*90.)); }
- out vec4 o; void main(){ vec3 d=normalize(vD_); d.y=max(d.y,0.); vec4 s=skyMap(d); float m=dot(d,uSun); vec3 c=s.rgb; if(uNight>.01) c+=stars(d)*vec3(.75,.85,1.)*.20*uNight*s.a*(1.-uRainy)*smoothstep(.02,.25,d.y)+vec3(.9,.95,1.)*s.a*(1.-uRainy)*uNight*smoothstep(.99972,.99980,m)*(.75+.25*texture(tNoise,d.xy*9.).r); c+=uSunC*s.a*(1.-uRainy)*(1.-uNight*.8)*(smoothstep(.99990,.99996,m)*22.+.05*pow(max(m,0.),900.)); if(uSub.w>0.) c=murk(c,300.,vD_.y/length(vD_)); o=vec4(c,1.); }`;
+ out vec4 o; void main(){ vec3 d=normalize(vD_); d.y=max(d.y,0.); vec4 s=skyMap(d); float m=dot(d,uSun); vec3 c=s.rgb; if(uNight>.01) c+=stars(d)*vec3(.75,.85,1.)*.20*uNight*s.a*(1.-uRainy)*smoothstep(.02,.25,d.y)+vec3(.9,.95,1.)*s.a*(1.-uRainy)*uNight*smoothstep(.99972,.99980,m)*(.75+.25*texture(tNoise,d.xy*9.).r); c+=uSunC*s.a*(1.-uRainy)*(1.-uNight*.8)*(smoothstep(.99990,.99996,m)*22.+.05*pow(max(m,0.),900.)); if(uStorm>.002) c=whiteout(c,d,mix(400.,70.,smoothstep(.0,.8,d.y))); if(uSub.w>0.) c=murk(c,300.,vD_.y/length(vD_)); o=vec4(c,1.); }`;
 
 /* ---------- деревья, кусты, валуны ---------- */
 // aE: u, v, вид. 0 кора, 1 еловая лапа, 2 пальмовый лист, 3 листва, 4 дальняя ель
 export const TREE_V = (sh) => `${PREC}
-in vec3 position,normal,color,aE; in vec4 aT; in float aB; uniform mat4 viewMatrix,projectionMatrix,uShM; uniform sampler2D tH,tG,tGa,tWind,tNoise; uniform float uMixG; uniform vec4 uTs; uniform vec4 uWind; uniform vec2 uGO; uniform float uClock; uniform int N; uniform vec3 uCam;
-out vec3 vP,vN,vC; out vec3 vE; out float vY;
+in vec3 position,normal,color,aE; in vec4 aT; in float aB; uniform mat4 viewMatrix,projectionMatrix,uShM; uniform sampler2D tH,tG,tGa,tWind,tNoise; uniform float uMixG; uniform vec4 uTs; uniform vec4 uWind; uniform vec2 uGO; uniform float uClock; uniform int N; uniform vec3 uCam; uniform float uWinter,uLoad; uniform vec3 uBare[8]; uniform int uBareN;
+out vec3 vP,vN,vC; out vec3 vE; out float vY,vLoad;
 void main(){ ivec2 c=ivec2((aT.xy/${W}+.5)*float(N)); vec4 h=texelFetch(tH,c,0);
   float lost=aB-h.y, lean=smoothstep(.7,2.,abs(lost)); float dead=mix(texelFetch(tGa,c,0).z,texelFetch(tG,c,0).z,uMixG), fall=smoothstep(.02,.72,dead); fall*=fall; float gone=1.-max(smoothstep(3.2,4.4,abs(lost)),smoothstep(.80,.98,dead)); // вода валит деревья по ходу волны и уносит
   float s=sin(aT.w),k=cos(aT.w); vec3 p=position*aT.z*gone, n=normal; p.xz*=.85+.3*fract(aT.w*3.7);
   vec2 wv=textureLod(tWind,aT.xy/${W}+.5,0.).xy*uWind.z; float ws=length(wv), gu=textureLod(tNoise,(aT.xy-uGO)*.0062,0.).r, gust=min(.35+ws*(.35+gu*.9),2.6);
+  vLoad=0.;
+  if(uWinter>.5&&aE.z>.5){ // снег на ветках: порывы его сдувают, осыпавшееся дерево стоит зелёным, лапа без груза поднимается
+    vLoad=uLoad*(1.-.24*smoothstep(1.4,3.,ws))*(.82+.36*fract(aT.w*9.1));
+    for(int i=0;i<8;i++){ if(i>=uBareN)break; if(distance(uBare[i].xy,aT.xy)<.2)vLoad*=uBare[i].z; }
+    p.y-=(aE.z<1.5?aE.x*aE.x*.30:aE.z<2.5?aE.y*aE.y*.35:.06)*vLoad*aT.z;
+  }
   if(aE.z>.5) p.y+=(aE.z>2.5&&aE.z<3.5?.5:aE.x)*sin(uClock*2.3+position.x*2.+position.z*3.+aT.x)*.06*gust;
   float hy=max(p.y,0.), a=lean*1.45, sa=sin(a), ca=cos(a); p.xy=vec2(p.x*ca+p.y*sa,p.y*ca-p.x*sa); n.xy=vec2(n.x*ca+n.y*sa,n.y*ca-n.x*sa);
   p.xz=vec2(p.x*k+p.z*s,p.z*k-p.x*s); n.xz=vec2(n.x*k+n.z*s,n.z*k-n.x*s);
@@ -408,13 +426,29 @@ float leafA(vec3 e, float y, out float q){ q=.6; if(e.z<.5) return 1.;
   if(e.z<2.5){ float f=abs(fract(e.y*17.-e.x*1.7)-.5)*2.; q=.35+.5*f*(1.-e.x*.5); return e.x<.10?1.:1.45-e.x*.62-f; }
   if(e.z<3.5){ vec4 l=texture(tMat,vec3(e.xy,6.)); q=l.z*.6+l.w*.45; return (l.z-.30)*5.+.5; }
   float n=texture(tMat,vec3(e.y*.9,e.x*.35+y*.05,2.)).z; q=n; return e.x>.55?1.05-(e.x-.55)*2.4+(n-.35)*1.6:1.; }`;
-export const TREE_F = `${COMMON}${SHADOW}${LEAF} in vec3 vP,vN,vC; in vec3 vE; in float vY; out vec4 o; uniform sampler2D tLight; uniform int uMS;
-void main(){ float dist=length(vP-uCam); vec3 V=(uCam-vP)/dist, n=normalize(vN+vec3(0.,1e-3,0.)), al=vC; float q, a=leafA(vE,vY,q); float cut=.5-smoothstep(30.,260.,dist)*.28;
+export const TREE_F = `${COMMON}${SHADOW}${LEAF} in vec3 vP,vN,vC; in vec3 vE; in float vY,vLoad; out vec4 o; uniform sampler2D tLight; uniform int uMS;
+void main(){ float dist=length(vP-uCam); vec3 V=(uCam-vP)/dist, n=normalize(vN+vec3(0.,1e-3,0.)), al=vC; float q, a=leafA(vE,vY,q);
+  // Шапка снега закрывает просветы между иголками и лежит комками, края лапы остаются зелёными.
+  float cap=0.,lump=.5,lift=0.;
+  if(vLoad>.01){
+    vec2 k=vP.xz+vP.y*vec2(.43,.31);float n1=texture(tNoise,k*.33).r,n2=texture(tNoise,k*1.15).g;lump=n1*.55+n2*.45;
+    float rim=vE.z<1.5?1.05*((1.-vE.x)*.86+.10-abs(vE.y))-.10:vE.z<2.5?.34-.42*abs(vE.x):vE.z<3.5?.08:.12;
+    lift=lump+min(rim,.30)+.30*(n.y-.6)+(vLoad-1.)*.62;
+    cap=smoothstep(.47,.56,lift);
+    if(vE.z<1.5||vE.z>3.5)a=max(a,smoothstep(.50,.62,lift)*step(-.02,rim));
+  }
+  float cut=.5-smoothstep(30.,260.,dist)*.28;
   if(uMS>0){ a=clamp((a-cut)/max(fwidth(a),.02)+.5,0.,1.); if(a<.04) discard; } else { if(a<cut) discard; a=1.; }
   float ao=1., tr=0.;
   if(vE.z<.5){ vec4 b=texture(tMat,vec3(vE.x,vY*.35,4.)); al*=.45+.95*b.z; vec3 t=normalize(vec3(n.z,0.,-n.x)); n=normalize(n+t*(b.x*2.-1.)*.9+vec3(0.,(b.y*2.-1.)*.6,0.)); ao=.5+.5*smoothstep(-.2,1.4,vY); }
   else { al*=.50+.95*q; tr=vE.z<1.5?.45:vE.z<2.5?.9:vE.z<3.5?.85:.25; ao=vE.z<1.5?.55+.6*vE.x:vE.z<2.5?.95:vE.z<3.5?.50+.65*smoothstep(.0,1.1,length(vN)):.7+.45*vE.x; }
-  if(uWinter>.5&&vE.z>.5)al=mix(al,vec3(.60,.70,.82)*(.72+.45*q),smoothstep(.30,.95,n.y+.45*q)*.92);
+  if(cap>.01){
+    // Толщина комка видна по свету: верх светлый, кромка синеет.
+    float body=smoothstep(.50,.80,lift);vec2 g=vec2(dFdx(lift),dFdy(lift));
+    al=mix(al,mix(vec3(.40,.50,.66),vec3(.76,.81,.88),body)*(.80+.40*lump),cap);
+    n=normalize(mix(n,normalize(vec3((lump-.5)*2.2,1.15,(texture(tNoise,vP.zx*.9).g-.5)*2.2)+n*.45),cap*.85));
+    tr*=1.-.8*cap;ao=mix(ao,.72+.40*body,cap*.7);
+  }
   float li=texture(tLight,vP.xz/${W}+.5).x; if(li>.01) li*=treeShadow(vP,n*.6,2.5); float nl=dot(n,uSun), dif=vE.z<.5?max(nl,0.):max(nl*.68+.32,0.); float back=pow(max(dot(-V,uSun),0.),3.)*tr;
   vec3 c=al*(uSunC*dif*li+(amb(n)+uSunC*vec3(.050,.060,.022))*ao*1.25+fireLit(vP,n)); c+=al*vec3(1.25,1.15,.45)*uSunC*back*li*.9;
   if(vE.z>.5){ vec3 H_=normalize(V+uSun); c+=uSunC*li*pow(max(dot(n,H_),0.),18.)*.035+sky(vec3(0.,1.,0.))*pow(1.-clamp(dot(n,V),0.,1.),4.)*.03*ao; } else c*=1.;
@@ -459,19 +493,22 @@ void main(){ vec3 V=normalize(uCam-vP); vec4 n1=texture(tNoise,vP.xz*.0117), n2=
   vec3 c=g*(uSunC*(max(dot(n,uSun),0.)*.9+back)*sh+(amb(n)+uSunC*vec3(.035,.045,.016))*li.y*(1.-.25*can)*(.35+.65*vT)*mix(.74,1.,sh)); c+=uSunC*sh*pow(max(dot(n,normalize(V+uSun)),0.),24.)*.05*vT; o=vec4(fog(c,vP),1.); }`;
 
 /* ---------- дождь и чайки ---------- */
-export const RAIN_V = `${PREC}${ROOM_GLSL} in vec3 position; in vec4 aG; uniform mat4 viewMatrix,projectionMatrix; uniform vec3 uCam; uniform float uClock; uniform vec2 uGO; uniform vec4 uWind; out float vA; uniform float uWinter; out vec2 vSnow;
+export const RAIN_V = `${PREC}${ROOM_GLSL} in vec3 position; in vec4 aG; uniform mat4 viewMatrix,projectionMatrix; uniform vec3 uCam; uniform float uClock; uniform vec2 uGO; uniform vec4 uWind; out float vA; uniform float uWinter,uStorm; uniform vec2 uFlake; out vec2 vSnow;
 void main(){
   vSnow=vec2(position.x,position.y*2.-1.);
   if(uWinter>.5){
     vec3 box=vec3(22.,15.,22.);
     vec3 pos=aG.xyz*box;
     pos.y-=uClock*(.9+1.1*aG.w);
-    pos.xz+=uGO*.32+.43*sin(vec2(1.,1.32)*uClock+aG.zx*32.);
+    pos.xz+=uFlake*(.75+.5*aG.w)+.43*sin(vec2(1.,1.32)*uClock+aG.zx*32.);
     pos=mod(pos-uCam+box*.5,box)-box*.5+uCam;
     float dist=distance(pos,uCam);
     vA=smoothstep(.35,1.4,dist)*(1.-smoothstep(7.,11.,dist)); vec4 R=roomAt(pos.xz); if(R.a>1.5&&pos.y<R.g+.2) vA=0.; // под крышей сухо
     vec4 local=viewMatrix*vec4(pos,1.);
-    local.xy+=vSnow*(.009+.015*aG.w+.001*dist);
+    // В метель хлопья мельче и вытянуты в штрихи по ветру.
+    vec3 fly=mat3(viewMatrix)*normalize(vec3(uWind.x*uWind.z,-.22,uWind.y*uWind.z));
+    vec2 along=fly.xy/max(length(fly.xy),.05);
+    local.xy+=vSnow*(.009+.015*aG.w+.001*dist)*(1.-.25*uStorm)+along*vSnow.y*uStorm*(.05+.09*aG.w)*length(fly.xy);
     gl_Position=projectionMatrix*local;return;
   }
  const vec3 B=vec3(26.,18.,26.); vec3 p=vec3(aG.x,aG.y-uClock*(.95+.25*aG.w),aG.z)*B; p.xz+=uGO*.42; p=mod(p-uCam+B*.5,B)-B*.5+uCam; vec3 d=normalize(vec3(-uWind.x*.22*uWind.z,1.,-uWind.y*.22*uWind.z)), v=normalize(cross(d,uCam-p)); vec3 q=p+d*position.y*.55+v*position.x*.0038*(1.+.12*distance(p,uCam)); vA=(1.-smoothstep(8.,13.,distance(p,uCam)))*smoothstep(.6,2.,distance(p,uCam)); vec4 R=roomAt(p.xz); if(R.a>1.5&&p.y<R.g+.2) vA=0.; gl_Position=projectionMatrix*viewMatrix*vec4(q,1.); }`;

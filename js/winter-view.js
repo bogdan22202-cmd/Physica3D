@@ -1,7 +1,8 @@
 import {SIDE} from './bank.js';
-import {MAX_CHIPS,PILE} from './winter.js';
+import {MAX_CHIPS} from './winter.js';
 import {COMMON} from './shaders.js';
 import {ICE_GLSL,CUT_GLSL,CUTS} from './ice-look.js';
+import {CELL,SPAN,Relief} from './relief.js';
 import {TRAIL,GUST,bootprint} from './snow-look.js';
 import {WORLD} from './island.js';
 import * as T from '../lib/three.min.js';
@@ -84,7 +85,11 @@ export class WinterView{
     const field=new T.DataTexture(new Uint8Array(4*SIDE*SIDE),SIDE,SIDE,T.RGBAFormat,T.UnsignedByteType);
     field.minFilter=field.magFilter=T.LinearFilter;field.needsUpdate=true;
     u.tBank={value:field};u.uPatch={value:new T.Vector4()};
-    this.view=view;u.uPile={value:0};u.uGust={value:new T.Vector2()};
+    this.view=view;u.uPile={value:new T.Vector2(1,0)};
+    const heap=this.heap=new T.DataTexture(new Uint16Array(SPAN*SPAN),SPAN,SPAN,T.RedFormat,T.HalfFloatType);
+    heap.minFilter=heap.magFilter=T.LinearFilter;heap.needsUpdate=true;u.tRelief={value:heap};u.uRelief={value:new T.Vector4(0,0,0,0)};
+    u.uStorm={value:0};u.uFlake={value:new T.Vector2()};u.uLoad={value:0};u.uBare={value:Array.from({length:8},()=>new T.Vector3())};u.uBareN={value:0};
+    u.uGust={value:new T.Vector2()};
     u.uWinter={value:0};u.uFreeze={value:0};
     u.uFlex={value:new T.Vector4()};u.uTier??={value:view.tier??2};
     // Ближняя карта хранит линии, дальняя только полыньи.
@@ -110,14 +115,15 @@ export class WinterView{
   update(w,u,cam,freeze,dt=1/60){
     u.uWinter.value=Number(!!w?.active);u.uFreeze.value=freeze?u.uWinter.value:0;
     this.mesh.visible=!!(u.uFreeze.value&&(w.pieces.length||w.chips.length));
-    if(!w?.active)return;
+    if(!w?.active){u.uStorm.value=0;return;}
+    this.surface(w,u,cam,dt);
     const b=w.bank;
     if(this.bank!==b||this.bankRev!==b.rev){
       this.bank=b;this.bankRev=b.rev;
       u.tBank.value.image.data.set(b.bytes);u.tBank.value.needsUpdate=true;
     }
     u.uPatch.value.set(b.x,b.z,SIDE,w.cold);
-    u.uPile.value=1+PILE*w.pile;
+    u.uPile.value.set(...w.cover);
     // Позёмка бежит только при заметном ветре и порывами.
     const wind=this.view?.weather?.vec;
     if(wind){
@@ -144,6 +150,23 @@ export class WinterView{
     for(let i=0;i<4;i++){const h=w.hits[i];h?u.uHits.value[i].set(h.x,h.z,h.age,h.r):u.uHits.value[i].set(0,0,99,0);}
     if(u.uFreeze.value)this.chart(w,u,cam);
     if(this.mesh.visible)this.draw(w.pieces.concat(w.chips));
+  }
+  // Метель вокруг камеры, наметённый снег и шапки на деревьях
+  surface(w,u,cam,dt){
+    const W=this.view?.weather,v=W?.vec;
+    if(v){
+      const goal=W.at(cam.x,cam.z)*Math.min(1,Math.max(0,(v.z-1.05)/.75))*(1-Math.min(1,Math.max(0,(cam.y-260)/300)));
+      u.uStorm.value+=(goal-u.uStorm.value)*(1-Math.exp(-dt*.8));
+      const s=2.2+7*u.uStorm.value,f=u.uFlake.value;f.x=(f.x+v.x*v.z*s*dt)%2200;f.y=(f.y+v.y*v.z*s*dt)%2200;
+    }
+    u.uLoad.value=(1-w.melt)*(.80+.20*w.pile);
+    const L=[...w.bare].filter(([,b])=>Math.abs(b.x-cam.x)<90&&Math.abs(b.z-cam.z)<90).map(([id,b])=>({b,d:Math.hypot(b.x-cam.x,b.z-cam.z),k:w.laden(id)})).filter(q=>q.k<.98).sort((a,b)=>a.d-b.d).slice(0,8);
+    L.forEach((q,i)=>u.uBare.value[i].set(q.b.x,q.b.z,q.k));u.uBareN.value=L.length;
+    const R=w.relief,q=u.uRelief.value,half=SPAN*CELL/2;
+    if(!R?.cells.size){q.w=0;return;}
+    const x=Math.round(cam.x/8)*8-half,z=Math.round(cam.z/8)*8-half;
+    if(q.w&&this.seenRelief===R&&this.reliefRev===R.rev&&q.x===x&&q.y===z)return;
+    this.seenRelief=R;this.reliefRev=R.rev;q.set(x,z,SPAN*CELL,1);R.fill(this.heap.image.data,x,z);this.heap.needsUpdate=true;
   }
   chart(w,u,cam){
     const c=this.center,far=Math.hypot(cam.x-c.x,cam.z-c.z)>4;
