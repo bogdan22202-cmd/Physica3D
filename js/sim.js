@@ -16,7 +16,7 @@ import { copyManual, treeKey } from './manual.js';
 import { MAX_TIMBER, fallingTree, splitTree, timberPoints, stepTimber } from './timber.js';
 import { bars, updateRooms, flood, roomAt, bottom, shelter } from './house.js';
 import { MAX_STONES, stepStone, fromRock, radius, weight } from './stones.js';
-import { snowy, snowCost, plate, partCost, partBack, partID, partBox, MAX_PARTS, hanging, wear, debris } from './build.js';
+import { icy, iceCost, snowy, snowCost, plate, partCost, partBack, partID, partBox, MAX_PARTS, hanging, wear, debris } from './build.js';
 
 // Цунами: стена воды идёт с моря по прямой, перед ней море отступает. uTs = направление, путь фронта, высота.
 // Эта же формула рисует волну за краем карты, поэтому она видна издалека и без стыков.
@@ -269,7 +269,7 @@ export class Sim {
   }
   // Дамбы, стены домов и кладка из камней лежат в одной карте граней. Меняем только те клетки, где что-то построили
   setBars(){
-    const N=this.N,F=new Map(this.damFaces);for(const [k,[top,part]] of bars(this.parts,this.stones,N)){const o=F.get(k);F.set(k,o?[Math.max(o[0],top),Math.max(o[1],part)]:[top,part]);}
+    const N=this.N,F=new Map(this.damFaces);for(const [k,[top,part]] of bars(this.parts.filter(p=>!p.onIce),this.stones,N)){const o=F.get(k);F.set(k,o?[Math.max(o[0],top),Math.max(o[1],part)]:[top,part]);}
     this.u.uBarriers.value=F.size?1:0;if(!F.size&&!this.barrierTex){this.barrierTex=new T.DataTexture(new Float32Array(4),1,1,T.RGBAFormat,T.FloatType);this.barrierTex.needsUpdate=true;}
     if(F.size&&!this.faces){this.barrierTex?.dispose();this.barrierTex=new T.DataTexture(new Float32Array(N*N*4),N,N,T.RGBAFormat,T.FloatType);this.barrierTex.needsUpdate=true;this.faces=new Map();}
     this.u.tBarrier.value=this.barrierTex;if(!this.faces)return;
@@ -357,21 +357,27 @@ export class Sim {
   get carried(){return this.timber.find(b=>b.state==='carried');}
   get lifted(){return this.stones?.find(b=>b.state==='carried');}
   markManual(){this.changed=this.edited=true;}
-  createPart(p){const cost=partCost(p),snow=snowCost(p);if(this.wood<cost||snow&&snow>(this.stock?.snow||0)||this.parts.length>=MAX_PARTS||this.parts.some(q=>partID(q)===partID(p)))return false;this.wood-=cost;if(snow)this.stock.snow-=snow;this.parts.push({...p});this.partsVersion++;this.markManual();return true;}
+  createPart(p){const cost=partCost(p),snow=snowCost(p),ice=iceCost(p);if(this.wood<cost||snow&&snow>(this.stock?.snow||0)||ice&&ice>(this.stock?.ice||0)||this.parts.length>=MAX_PARTS||this.parts.some(q=>partID(q)===partID(p)))return false;this.wood-=cost;if(snow)this.stock.snow-=snow;if(ice)this.stock.ice-=ice;this.parts.push({...p});this.partsVersion++;this.markManual();return true;}
   // Деталь снята топором или сломана водой; всё, что держалось только на ней, падает
   removePart(p,s,save=false){const i=this.parts.indexOf(p);if(i<0)return 0;this.parts.splice(i,1);if(!save)this.wreck(p,s);this.settle();this.partsVersion++;this.markManual();return partBack(p);}
-  wreck(p,s){if(p.kind==='fire'||snowy(p)){this.onBreak?.(p);return;}const own=this.timber.filter(b=>b.junk);if(own.length>=MAX_TIMBER/2)this.timber.splice(this.timber.indexOf(own[0]),1);if(this.timber.length<MAX_TIMBER){this.junk=(this.junk||0)+1;this.timber.push({...debris(p,`junk${Date.now()%1e7}.${this.junk}`,s||p.s),junk:true});}this.onBreak?.(p);}
+  wreck(p,s){if(p.kind==='fire'||snowy(p)||icy(p)){this.onBreak?.(p);return;}const own=this.timber.filter(b=>b.junk);if(own.length>=MAX_TIMBER/2)this.timber.splice(this.timber.indexOf(own[0]),1);if(this.timber.length<MAX_TIMBER){this.junk=(this.junk||0)+1;this.timber.push({...debris(p,`junk${Date.now()%1e7}.${this.junk}`,s||p.s),junk:true});}this.onBreak?.(p);}
   // Снежные стены и крыши в оттепель тают: k какая доля за этот раз
   soften(k){
-    const L=this.parts.filter(snowy);if(!L.length)return;let gone=false,step=false;
-    for(const p of L){const was=p.soft||0;p.soft=was+k*(.8+.4*Math.abs(Math.sin(p.x*3.1+p.z*1.7)));if(p.soft>=1){this.parts.splice(this.parts.indexOf(p),1);this.wreck(p);gone=true;}else if(Math.floor(was*8)!==Math.floor(p.soft*8))step=true;}
+    const L=this.parts.filter(p=>snowy(p)||icy(p));if(!L.length)return;let gone=false,step=false;
+    for(const p of L){const was=p.soft||0;p.soft=was+k*(icy(p)?.4:1)*(.8+.4*Math.abs(Math.sin(p.x*3.1+p.z*1.7)));if(p.soft>=1){this.parts.splice(this.parts.indexOf(p),1);this.wreck(p);gone=true;}else if(Math.floor(was*8)!==Math.floor(p.soft*8))step=true;}
     if(gone){this.settle();this.markManual();}if(gone||step)this.partsVersion++;
   }
   settle(){for(;;){const l=hanging(this.parts);if(!l.length)return;this.parts=this.parts.filter(p=>!l.includes(p));for(const p of l)this.wreck(p);this.partsVersion++;this.markManual();}}
   // Вода бьёт по постройкам: samples приходят вместе с пробами брёвен
+  // Крепкий лёд под деталью держит её как земля. Сломали или растаял: под ней снова вода, и постройка рушится.
+  onIce(p){
+    const s=p.s,w=this.winter,y=s.g+s.d,b=p.y-(p.kind==='deck'?.25:0);
+    p.onIce=!!(w?.active&&!this.tsu&&!(this.flood>0)&&s.d>.08&&b>y-.6&&w.iceAt(p.x,p.z,y,s.d,Math.hypot(s.vx,s.vz))>=.07&&[[0,0],[.35,0],[-.35,0],[0,.35],[0,-.35]].filter(([a,b])=>w.open(p.x+a,p.z+b)).length<2);
+    return p.onIce?{...s,g:y,d:0,vx:0,vz:0}:s;
+  }
   strain(dt){
     if(!this.partsNew)return;const T=Math.min(1,this.strainT+dt);this.strainT=0;this.partsNew=false;let low=false;
-    const gone=this.parts.filter(p=>{if(!p.s)return false;const g=p.s.g;if(p.g===undefined||Math.abs(g-p.g)>.05){p.g=g;low=true;}return wear(p,p.kind==='fire'?this.indoor(p.x,p.z,p.y,p.s):p.s,T);});
+    const gone=this.parts.filter(p=>{if(!p.s)return false;const s=this.onIce(p),g=s.g;if(p.g===undefined||Math.abs(g-p.g)>.05){p.g=g;low=true;}return wear(p,p.kind==='fire'?this.indoor(p.x,p.z,p.y,s):s,T);});
     for(const p of gone){this.parts.splice(this.parts.indexOf(p),1);this.wreck(p,p.s);}
     if(gone.length){this.partsVersion++;this.markManual();}if(gone.length||low)this.settle();if(low)this.sunk=(this.sunk||0)+1;
     const dams=this.hydro.filter(w=>w.hand&&w.s?.some(s=>wear(w.w||=({kind:'dam',x:w.a.x,z:w.a.z}),s,T/2,{lo:{y:w.crest-2.2},hi:{y:w.crest}})));

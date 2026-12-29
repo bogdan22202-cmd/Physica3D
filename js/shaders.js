@@ -352,7 +352,7 @@ void main(){ if(vD<.004) discard; vec4 room=roomAt(vP.xz); if(room.a>.5&&vP.y>ro
       float gap=hollow(vQ);
       if(close)rim=cutAt(vQ);
       // Кромку даёт точная линия, а дальше от неё карта полыней.
-      bool edge=rim.code>.6&&abs(rim.d)<.032;
+      bool edge=rim.code>.8&&abs(rim.d)<.032;
       bool hole=edge?rim.d>0.:gap>.5;
       float soak=0.;vec2 ring=vec2(0.);
       for(int j=0;j<4;j++){
@@ -389,8 +389,14 @@ void main(){ if(vD<.004) discard; vec4 room=roomAt(vP.xz); if(room.a>.5&&vP.y>ro
         face*=.60+.80*texture(tNoise,vec2(vQ.x+vQ.y,wall*.12)*1.7).r;
         face=mix(face,vec3(.82,.94,1.),lip);
         c=mix(c,face*lightIce,max(lip,smoothstep(.0,.06,wall)));
+        float young=clamp((1.-gap)/.45,0.,1.);
+        if(young>.01&&!(edge&&rim.d<.002))c=youngIce(c,vQ,shift,V,young,h,px,layers,li,rc);
       }
     }
+  }
+  if(uFreeze>.5&&dist<1200.){
+    float steep=smoothstep(.42,.80,length(sl))*smoothstep(1.2,2.4,vBedFoam.x)*smoothstep(.03,.16,d)*(1.-vT)*smoothstep(.1,.35,vPack.x);
+    if(steep>.01)c=iceFall(c,vP,sl,V,vPack.x,px,li,sp,steep);
   }
   c=fog(c,vP); o=vec4(mix(texture(tScene,suv).rgb,c,max(slab,smoothstep(.004,mix(.045,.15,smoothstep(1.,2.5,vBedFoam.x)),d))*fade),1.); }`;
 

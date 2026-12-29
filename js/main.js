@@ -1,3 +1,4 @@
+import { Icicles, aimIcicle, hangs } from './icicles.js';
 import {Winter,material,snow as snowBase} from './winter.js';
 import { Relief } from './relief.js';
 import * as T from '../lib/three.min.js';
@@ -10,7 +11,7 @@ import { KINDS, advanceHour } from './weather.js';
 import { validHydro, planHydro, wallEdges, wallWidth } from './hydro.js';
 import { MAX_TIMBER, timberRay } from './timber.js';
 import { Avalanche, pick as pickSlope } from './avalanche.js';
-import { snowy, snowCost, plate, plan, rayParts, partID, partName, partCost, boards, floorAt, collideParts } from './build.js';
+import { icy, iceCost, snowy, snowCost, plate, plan, rayParts, partID, partName, partCost, boards, floorAt, collideParts } from './build.js';
 import { Life, berryBush, lived, DAY_MINUTES, FUEL, FUEL_MAX, WHY, CRAFT, canCraft, craft, wearTool } from './life.js';
 import { MAX_STONES, LIFT, radius, half, heavy, throwSpeed, rayStones, place, stoneFloor, blockStones } from './stones.js';
 import { shelter, bottom } from './house.js';
@@ -98,7 +99,7 @@ async function newIsland(seed, saved) {
   old?.dispose(); if (!saved) { $('msg').textContent = 'Пускаю реки к морю'; if (N >= 512) await flow((k) => { bar.style.width = 15 + 45 * k + '%'; }); }
   // Прежние каменные русла получают рыхлый грунт: высота земли та же, меняется только то, из чего она сложена
   if (saved?.gen === 7) { const A = saved.data, B = island.data; for (let k = 0; k < A.length; k += 4) if (A[k] > 0 && A[k + 3] < B[k + 3] && Math.abs(A[k] - B[k]) < 1.5) A[k + 3] = B[k + 3]; }
-  sim = new Sim(renderer, N, island, saved); sim.winter=new Winter(saved?.winter); if(!saved)sim.winter.cold=.38; sim.winter.active=winterMode; if (saved?.moved || saved?.changed === false) sim.ground = saved.data; /* сменилась точность: деревья встают на новую сетку */ sim.plant(island.trees); sim.boulders(island.rocks, saved?.rocks); indexTrees(); indexBushes(); if (mode === 'survival' && saved && sim.fresh) sim.tools = { axe: CRAFT.axe.uses, dig: CRAFT.dig.uses }; /* в прежних играх инструменты были сразу: не отнимаем */ twigs.clear(); sim.onStone = onStone; sim.onPick = onProbe; sim.onBreak = (p) => { const near = clamp(1 - Math.hypot(p.x - me.x, p.z - me.z) / 90, 0, 1); if (near > 0) sound.hit(snowy(p) ? 'flump' : 'crack', near); view.held.burst(p.x, p.y + 1, p.z, snowy(p) ? SNOW : CHIP, snowy(p) ? 40 : 14, 3, 0.05, p.y - 1); }; hits.clear(); dead.clear(); slide = null; sim.onThud = (b) => { const near = clamp(1 - Math.hypot(b.x - me.x, b.z - me.z) / 40, 0, 1), c = Math.cos(b.yaw), s = Math.sin(b.yaw); sound.hit('thud', near); if (S.walk) kick(0.03 * near); for (const k of [0.55, 0.75, 0.95]) view.held.burst(b.x + c * b.length * k, b.y + 0.7, b.z + s * b.length * k, LEAVES, 9, 2.4, 0.06, b.y + 0.05); }; view.setIsland(sim, island);
+  sim = new Sim(renderer, N, island, saved); sim.winter=new Winter(saved?.winter); if(!saved)sim.winter.cold=.38; sim.winter.active=winterMode; sim.icicles=new Icicles(); if (saved?.moved || saved?.changed === false) sim.ground = saved.data; /* сменилась точность: деревья встают на новую сетку */ sim.plant(island.trees); sim.boulders(island.rocks, saved?.rocks); indexTrees(); indexBushes(); if (mode === 'survival' && saved && sim.fresh) sim.tools = { axe: CRAFT.axe.uses, dig: CRAFT.dig.uses }; /* в прежних играх инструменты были сразу: не отнимаем */ twigs.clear(); sim.onStone = onStone; sim.onPick = onProbe; sim.onBreak = (p) => { const near = clamp(1 - Math.hypot(p.x - me.x, p.z - me.z) / 90, 0, 1); if (near > 0) sound.hit(icy(p) ? 'shatter' : snowy(p) ? 'flump' : 'crack', near); view.held.burst(p.x, p.y + 1, p.z, icy(p) ? ICE : snowy(p) ? SNOW : CHIP, snowy(p) || icy(p) ? 40 : 14, 3, 0.05, p.y - 1); }; hits.clear(); dead.clear(); slide = null; sim.onThud = (b) => { const near = clamp(1 - Math.hypot(b.x - me.x, b.z - me.z) / 40, 0, 1), c = Math.cos(b.yaw), s = Math.sin(b.yaw); sound.hit('thud', near); if (S.walk) kick(0.03 * near); for (const k of [0.55, 0.75, 0.95]) view.held.burst(b.x + c * b.length * k, b.y + 0.7, b.z + s * b.length * k, LEAVES, 9, 2.4, 0.06, b.y + 0.05); }; view.setIsland(sim, island);
   if (saved) { sim.springs.forEach((s) => { s.q = s.own ? s.q || 9 : S.gen < 3 ? 14 : s.q; }); sim.setSprings(); } enterMode(seed); weather(0);
   $('msg').textContent = saved ? 'Возвращаю твой остров' : 'Пускаю реки к морю';
   const total = saved ? 24 : +(params.get('warm') || (N >= 512 ? 140 : 700)), ero = sim.erosion; sim.erosion = 0.15; let t0 = performance.now();
@@ -153,7 +154,7 @@ function weather(dt) { // погода, время суток и всё, что 
 }
 function tick(dt, elapsed=dt) {
   flight(dt); S.walk ? moveWalk(dt) : moveOrbit(dt); rumble(dt); view.cam.updateMatrixWorld();
-  aim(); sim.pick(O, D, S.tool === 3 || (handActive() && S.hand === 'rod') || (life && handActive() && S.hand === 'hands' && !sim.lifted) || (winterMode&&handActive()&&S.hand==='axe'&&!sim.carried));
+  aim(); sim.pick(O, D, S.tool === 3 || (handActive() && S.hand === 'rod') || (life && handActive() && S.hand === 'hands' && !sim.lifted) || (winterMode&&handActive()&&S.hand!=='dig'&&!sim.carried&&!sim.lifted));
   manualTick(dt);
   if (S.down && S.tool >= 1 && S.tool <= 3) { sim.brush(S.tool, S.size, dt * power(), S.fresh, S.tool === 2 ? MATS[S.mat] : null); S.fresh = false; if (S.tap && (S.tapT -= dt) <= 0) use(false); }
   const physicsDt = sim.advance(elapsed * S.speed);
@@ -165,7 +166,7 @@ function tick(dt, elapsed=dt) {
     sim.winter.climate(physicsDt,air);
     sim.winter.snowfall(physicsDt,view.weather.at(S.walk?me.x:orb.x,S.walk?me.z:orb.z),view.weather.vec.z);
     if(sim.winter.cold!==beforeCold)sim.edited=true;
-    snowWorld(physicsDt);thawWorld(physicsDt,air);slideWorld(physicsDt);
+    snowWorld(physicsDt);thawWorld(physicsDt,air);slideWorld(physicsDt);icicleWorld(physicsDt,air);
     sim.winter.stress(physicsDt,(event,site)=>{
       iceEvent(event,site);
     });
@@ -203,6 +204,8 @@ function moveOrbit(dt) {
   orb.lift = Math.max(0, (orb.lift || 0) + (Math.max(inside ? g : 0, 0) + 2.2 + view.waves * 0.5 * (inside && sim.ready ? clamp((sim.vals[9] - 3) / 6, 0, 1) : 1) - c.position.y - (orb.lift || 0)) * Math.min(1, dt * 12)); c.position.y += orb.lift;
   c.rotation.set(-Math.atan2(c.position.y - orb.y, k * orb.dist), orb.yaw, 0);
 }
+// Стоит ли человек на корке, а не в воде
+const frozenOver = (w, level) => { const h = w.holeAt(me.x, me.z); return !h || h.young >= 0.34 && me.y > level - 0.32; };
 // Человек ушёл под лёд: холод, брызги и бревно из рук
 function plunge(level) { S.climb = 0; sound.hit('splash'); sound.hit('shatter', 0.5); iceBurst(me.x, level, me.z); kick(0.05); navigator.vibrate?.([80, 40, 80]); if (sim.carried) putLog(); if (sim.lifted) putStone(); if (life) { life.warm = clamp(life.warm - 12, 0, 100); tip('Ты провалился под лёд! Плыви к краю и выбирайся, вода отнимает тепло'); } else tip('Лёд провалился. Плыви к краю и держись вперёд'); }
 // Край льда: человек упирается в него и вытягивает себя, пока держит вперёд
@@ -244,6 +247,7 @@ function moveWalk(dt) {
   if(water>.75&&me.y<level-.32&&(hollow||!h)&&!raft)S.free={x:me.x,z:me.z,t:performance.now()};
   const under=h>0&&!hollow&&water>.75&&me.y!==0&&me.y<level-.32&&S.free&&Math.hypot(S.free.x-me.x,S.free.z-me.z)<3;
   if(hollow&&water>.75&&S.wasIce&&!under)plunge(level);
+  if(winter&&water>.05&&!frozenOver(w,level)&&me.y<level-.05)w.stir(me.x,me.z);
   S.wasIce=h>0&&!hollow&&!under;
   const frozen=!under&&(afloat||(h>0&&!hollow)),depth=frozen||wood||(bank&&a[43]<=.52)?0:water,swim=clamp((depth-.5)/.9,0,1),fell=-me.vy;
   me.depth=depth;me.flow=Math.hypot(vx,vz);me.run=running&&l>.02;
@@ -370,8 +374,8 @@ function blockWalls(from){for(const seg of getWalls())collideWall(from,me,seg);}
 const HANDS = ['hands', 'axe', 'dig', 'wall', 'rod'], ACT = { hands: 'Толкнуть', axe: 'Рубить', dig: 'Копать', wall: 'Поставить', rod: 'Забросить' }, SWING = { hands: 0.42, axe: 0.55, dig: 0.70, wall: 0.45, rod: 0.62 };
 const twigs = new Map(), angler = new Angler(); // сколько веток отломано от дерева; удочка
 const BARK = [0.24, 0.15, 0.08], CHIP = [0.62, 0.43, 0.22], LEAVES = [0.10, 0.19, 0.05], DIRT = [0.20, 0.13, 0.07], GRAB = 3.6;
-const SNOWY = { snowwall: 'panel', snowroof: 'deck' }, SNOW = [1.35, 1.42, 1.5], lumps = (n) => `${n} ${n % 10 === 1 && n % 100 !== 11 ? 'ком' : n % 10 > 1 && n % 10 < 5 && (n % 100 < 10 || n % 100 > 20) ? 'кома' : 'комьев'} снега`;
-const PRICE = { snowwall: () => 4, snowroof: () => 4, fire: () => 3, bar: () => 1, deck: () => 3, panel: () => 3, door: () => 3, wall: () => sim ? wallCost(sim.L) : 3 }, POOR = (c) => `не хватает досок, есть ${sim.wood} из ${c}. ${life && !sim.tools.axe ? 'Сделай топор в рюкзаке' : sim.timber.some((b) => b.state === 'log') ? 'Расколи бревно топором' : 'Сруби дерево топором'}`;
+const SNOWY = { snowwall: 'panel', snowroof: 'deck', icewall: 'panel' }, matOf = (k) => k === 'icewall' ? 'ice' : 'snow', ICE = [0.62, 0.86, 1], blocks = (n) => `${n} ${n % 10 === 1 && n % 100 !== 11 ? 'льдина' : n % 10 > 1 && n % 10 < 5 && (n % 100 < 10 || n % 100 > 20) ? 'льдины' : 'льдин'}`, SNOW = [1.35, 1.42, 1.5], lumps = (n) => `${n} ${n % 10 === 1 && n % 100 !== 11 ? 'ком' : n % 10 > 1 && n % 10 < 5 && (n % 100 < 10 || n % 100 > 20) ? 'кома' : 'комьев'} снега`;
+const PRICE = { icewall: () => 3, snowwall: () => 4, snowroof: () => 4, fire: () => 3, bar: () => 1, deck: () => 3, panel: () => 3, door: () => 3, wall: () => sim ? wallCost(sim.L) : 3 }, POOR = (c) => `не хватает досок, есть ${sim.wood} из ${c}. ${life && !sim.tools.axe ? 'Сделай топор в рюкзаке' : sim.timber.some((b) => b.state === 'log') ? 'Расколи бревно топором' : 'Сруби дерево топором'}`;
 const handActive = () => S.walk && !$('dock').classList.contains('open') && !S.tool && !life?.dead;
 const hits = new Map(), dead = new Map(); // сколько ударов получил ствол; что вода сделала с деревом
 function stopHand() { S.handDown = S.queue = S.handSnapshot = false; S.swing = null; angler.state = ''; S.target = S.take = S.deed = S.grab = S.place = null; S.handPreview = S.handPreviewKey = S.handTree = S.partGuide = S.partGuideKey = null; }
@@ -379,7 +383,7 @@ function handUI() {
   const on = handActive(), load = !!sim?.carried || !!sim?.lifted; $('hands').hidden = $('aim').hidden = !on; $('handBuild').hidden = !(on && S.hand === 'wall'); $('take').hidden = !(on && touch); document.body.classList.toggle('handBuildMode', on && S.hand === 'wall');
   for (const b of document.querySelectorAll('#handTools button')) { const k = b.dataset.hand === S.hand; b.classList.toggle('on', k); b.setAttribute('aria-pressed', k); const C = life && CRAFT[b.dataset.hand], n = C ? sim?.tools[b.dataset.hand] || 0 : 0; b.classList.toggle('none', !!C && !n); b.style.setProperty('--use', C && n ? n / C.uses * 100 + '%' : '0%'); }
   for (const b of document.querySelectorAll('#handBuild button')) { const k = b.dataset.part === S.buildKind; b.classList.toggle('on', k); b.setAttribute('aria-pressed', k); }
-  $('act').hidden = !(S.walk && touch && (on || S.tool > 0 && S.tool < 8)); $('act').textContent = on ? load ? 'Бросить' : ACT[S.hand] : NAMES[S.tool]; takeUI(); $('woodStock').textContent = sim?.wood || (on && S.hand === 'wall' ? '0' : ''); for (const b of document.querySelectorAll('#handBuild button')) { const c = PRICE[b.dataset.part](); const s_ = SNOWY[b.dataset.part]; b.hidden = !!s_ && !winterMode; b.classList.toggle('poor', ((s_ ? sim?.stock.snow : sim?.wood) || 0) < c); b.querySelector('b').textContent = c; } if (!on) $('cross').classList.remove('handOK');
+  $('act').hidden = !(S.walk && touch && (on || S.tool > 0 && S.tool < 8)); $('act').textContent = on ? load ? 'Бросить' : ACT[S.hand] : NAMES[S.tool]; takeUI(); $('woodStock').textContent = sim?.wood || (on && S.hand === 'wall' ? '0' : ''); for (const b of document.querySelectorAll('#handBuild button')) { const c = PRICE[b.dataset.part](); const s_ = SNOWY[b.dataset.part]; b.hidden = !!s_ && !winterMode; b.classList.toggle('poor', ((s_ ? sim?.stock[matOf(b.dataset.part)] : sim?.wood) || 0) < c); b.querySelector('b').textContent = c; } if (!on) $('cross').classList.remove('handOK');
 }
 function takeUI() { const t = sim?.carried || sim?.lifted ? 'Положить' : S.deed?.label || 'Взять'; if ($('take').textContent !== t) $('take').textContent = t; if (S.hand === 'rod' && handActive()) { const a = angler.state ? 'Тянуть' : ACT.rod; if ($('act').textContent !== a) $('act').textContent = a; $('act').classList.toggle('bite', angler.state === 'bite'); } else { $('act').classList.remove('bite'); if (life && S.hand === 'hands' && handActive() && !sim.carried && !sim.lifted) { const a = S.target?.twig ? 'Ломать' : S.target?.id === 'осколок' ? 'Отбить' : ACT.hands; if ($('act').textContent !== a) $('act').textContent = a; } } }
 function selectHand(kind) { if (!ACT[kind] || !S.walk || !sim) return; if (life && CRAFT[kind] && !sim.tools[kind]) { pack(true); return tip(`${CRAFT[kind].name}: сделай в рюкзаке`); } stopHand(); if (sim.carried && kind !== 'hands') { putLog(); } if (sim.lifted && kind !== 'hands') putStone(); S.hand = kind; editor(false); handUI(); }
@@ -407,7 +411,7 @@ const SAY = { part: 'Разобрать: доски вернутся', tree: 'Р
 // Чистая вода у прицела: льдины плавают в полынье, поэтому берём ближайший просвет
 function openWater(w, p) { if (!w.holes.length) return null; for (const R of [0, 0.2, 0.4, 0.65, 0.9]) for (let i = 0; i < (R ? 8 : 1); i++) { const x = p.x + R * Math.cos(i * 0.785), z = p.z + R * Math.sin(i * 0.785); if (w.open(x, z) && !w.floeAt(x, z)) return { x, y: p.y, z }; } return null; }
 function aimHand() { // что будет, если ударить сейчас: S.target
-  const v = sim.vals, p = { x: v[16], y: v[17], z: v[18] }; let wall = Infinity; for (const seg of getWalls()) wall = Math.min(wall, wallRay(seg, O, D)); const gd = Math.hypot(p.x - O.x, p.y - O.y, p.z - O.z), hit = sim.ready && v[19] > .5 && nearPoint(p, O, D) && gd < wall ? p : null, limit = Math.min(wall, hit ? gd + 0.35 : Infinity), log = aimBody('log', limit), pick = (...a) => a.filter(Boolean).sort((a, b) => a.d - b.d)[0] || null;
+  const v = sim.vals, p = { x: v[16], y: v[17], z: v[18] }; if (winterMode && S.hand === 'wall' && v[40] > 0.05 && (sim.winter.open(p.x, p.z) || !(sim.winter.iceAt(p.x, p.z, p.y, v[40], Math.hypot(v[41], v[42])) >= 0.07))) p.y -= v[40]; /* на крепком льду строим, как на земле */ let wall = Infinity; for (const seg of getWalls()) wall = Math.min(wall, wallRay(seg, O, D)); const gd = Math.hypot(p.x - O.x, p.y - O.y, p.z - O.z), hit = sim.ready && v[19] > .5 && nearPoint(p, O, D) && gd < wall ? p : null, limit = Math.min(wall, hit ? gd + 0.35 : Infinity), log = aimBody('log', limit), pick = (...a) => a.filter(Boolean).sort((a, b) => a.d - b.d)[0] || null;
   const load = sim.carried || sim.lifted, SR = load ? null : rayStones(sim.stones, O, D, Math.min(limit, GRAB)), R0 = load ? null : aimRock(limit), grab = SR && (!R0 || SR.t < R0.d) ? { b: SR.b, d: SR.t, s: SR.b.s } : R0 && { i: R0.i, t: R0.t, d: R0.d, s: R0.t.s }; S.grab = grab && grab.s <= LIFT && (!log || grab.d < log.d) ? grab : null; if (!S.grab && !load && !log && !grab) { const n = aimRock(Infinity, 0.35) || hit && gd < GRAB && rockAt(hit); if (n) S.grab = { i: n.i, t: n.t, d: n.d, s: n.t.s }; } /* пальцем точно не прицелишься */ S.place = null;
   S.take = load ? null : S.grab ? null : log?.b || nearLog(); let T_ = null, say = '', guide = null, wallKey = null; S.handTree = null;
   if (sim.carried) { T_ = { kind: 'throw' }; say = touch ? '' : 'ЛКМ бросить бревно, E положить'; }
@@ -425,8 +429,8 @@ function aimHand() { // что будет, если ударить сейчас:
     else if (hit && hit.y > -3) { T_ = { kind: 'dig', p: hit, snow: deep > 0.09 ? deep : 0 }; if (T_.snow) say = `Набрать снега, есть ${sim.stock.snow || 0}`; }
   }
   else if (S.buildKind !== 'wall') {
-    const far = v[19] > .5 && gd < 14 && gd < wall ? p : null, R = plan(SNOWY[S.buildKind] || S.buildKind, far, sim.parts, O, D, me); if (R.part && SNOWY[S.buildKind]) R.part.mat = 'snow'; if (R.part?.kind === 'fire' && v[40] > 0.2) R.why = 'В воде костёр не разжечь'; const cost = R.part && partCost(R.part); // дальше руки показываем, но объясняем, что надо подойти
-    if (R.part) { const sn = snowCost(R.part), have = sim.stock.snow || 0, poor = sn ? have < sn : sim.wood < cost, name = (sn ? 'Снежная ' : '') + (sn ? R.part.kind === 'deck' ? 'крыша' : 'стена' : partName[R.part.kind]); guide = { ...R.part, bad: !!R.why || poor }; if (R.why) say = R.why; else if (poor) say = `${name}: ${sn ? `нужно ${lumps(sn)}, есть ${have}. Набери лопатой` : POOR(cost)}`; else { T_ = { kind: 'part', part: R.part, p: { x: O.x + D.x * 2.4, y: O.y + D.y * 2.4, z: O.z + D.z * 2.4 } }; say = `${name}, ${R.say}: ${sn ? lumps(sn) : boards(cost)}`; } } else say = R.why;
+    const far = v[19] > .5 && gd < 14 && gd < wall ? p : null, R = plan(SNOWY[S.buildKind] || S.buildKind, far, sim.parts, O, D, me); if (R.part && SNOWY[S.buildKind]) R.part.mat = matOf(S.buildKind); if (R.part?.kind === 'fire' && v[40] > 0.2) R.why = 'В воде костёр не разжечь'; const cost = R.part && partCost(R.part); // дальше руки показываем, но объясняем, что надо подойти
+    if (R.part) { const ic = iceCost(R.part), sn = snowCost(R.part) || ic, have = sim.stock[ic ? 'ice' : 'snow'] || 0, poor = sn ? have < sn : sim.wood < cost, name = (ic ? 'Ледяная ' : sn ? 'Снежная ' : '') + (sn ? R.part.kind === 'deck' ? 'крыша' : 'стена' : partName[R.part.kind]); guide = { ...R.part, bad: !!R.why || poor }; if (R.why) say = R.why; else if (poor) say = `${name}: ${ic ? `нужно ${blocks(ic)}, есть ${have}. Расколи лёд топором и вытащи куски` : sn ? `нужно ${lumps(sn)}, есть ${have}. Набери лопатой` : POOR(cost)}`; else { T_ = { kind: 'part', part: R.part, p: { x: O.x + D.x * 2.4, y: O.y + D.y * 2.4, z: O.z + D.z * 2.4 } }; say = `${name}, ${R.say}: ${ic ? blocks(ic) : sn ? lumps(sn) : boards(cost)}`; } } else say = R.why;
   } else if (sim.L > MAX_HAND_CELL) say = 'Для запруды повысь точность воды в меню'; else if (!hit || hit.y < -2) say = 'Наведи на землю или мелководье';
   else { const s = planHandWall(hit, D, sim.L), d = segmentDistance(me, s.a, s.b), cost = wallCost(sim.L), err = validHydro(sim.hydro, s, sim.N); if (err) say = err; else if (d < .85 || d > REACH) say = 'Подбери место рядом, не под ногами'; else { wallKey = [s.a.x, s.a.z, s.b.x, s.b.z, s.crest].join(':'); if (S.handPreviewKey !== wallKey) S.handPreview = s; if (sim.wood < cost) say = `Запруда: ${POOR(cost)}`; else { T_ = { kind: 'wall', s, cost }; say = `Запруда, держит воду: ${boards(cost)}`; } } }
   S.handPreviewKey = wallKey; if (!wallKey) S.handPreview = null; const gk_ = guide ? partID(guide) + guide.bad : null; if (gk_ !== S.partGuideKey) S.partGuide = guide; S.partGuideKey = gk_; if (!guide) S.partGuide = null;
@@ -439,7 +443,8 @@ function aimHand() { // что будет, если ударить сейчас:
       say='Расколоть лёд · '+Math.round(h*100)+' см';
     }
   }
-  S.deed = load ? null : aimDoor(limit) || (life ? aimDeed(hit, log || S.grab) : null); if (S.deed) { const d = S.deed; if (d.act) S.take = S.grab = null; if (S.hand === 'rod' && !d.act && say); else if (S.hand !== 'wall' || d.door) say = say && T_ ? touch || !d.act ? say : `${say}. E: ${d.say}` : touch || !d.act ? d.say : `E: ${d.say}`; } takeUI();
+  if (winterMode && !load && S.hand !== 'wall' && S.hand !== 'rod' && (!T_ || T_.kind === 'ice' || T_.kind === 'part')) { const q = aimIcicle(sim.parts, sim.winter.icicle, O, D, Math.min(wall, GRAB)); if (q && (!T_ || q.d < (T_.kind === 'part' ? T_.d : gd))) { T_ = { kind: 'icicle', p: q.p, h: q.h }; say = 'Сбить сосульки'; } }
+  S.deed = load ? null : aimDoor(limit) || aimFloe(hit, gd) || (life ? aimDeed(hit, log || S.grab) : null); if (S.deed) { const d = S.deed; if (d.act) S.take = S.grab = null; if (S.hand === 'rod' && !d.act && say); else if (S.hand !== 'wall' || d.door) say = say && T_ ? touch || !d.act ? say : `${say}. E: ${d.say}` : touch || !d.act ? d.say : `E: ${d.say}`; } takeUI();
   S.target = T_; hud(say, !!T_ || S.hand !== 'wall' && (!!S.take || !!S.grab || !!S.deed?.act), T_?.need ? T_.n / T_.need : 0); $('take').classList.toggle('on', !!S.take || !!S.grab || !!S.deed?.act || !!load);
 }
 function press(on) { S.handDown = on; if (!on) { S.handSnapshot = false; return; } sound.start(); if (S.hand === 'rod' && angler.state) { if (angler.state !== 'fly') { reel(); S.swing = { t: 0, done: true }; } return; } if (!S.swing) S.swing = { t: 0, done: false }; else if (S.swing.t > 0.4) S.queue = true; } // одно нажатие, один удар
@@ -457,6 +462,7 @@ function strike() { // удар дошёл до цели
   if (T_.kind === 'throwStone') { const b = sim.lifted, v = throwSpeed(b); if (!b) return; S.handSnapshot = false; sim.dropStone({ x: O.x + D.x * 0.7, y: O.y + D.y * 0.7 - 0.12, z: O.z + D.z * 0.7 }, { x: D.x * v, y: D.y * v + 1.7, z: D.z * v }); sound.hit('miss'); kick(0.006); handUI(); return; }
   if (T_.kind === 'cast') { angler.cast(T_.p.x, T_.p.z, T_.p.y, T_); sound.hit('miss'); return; } if (T_.kind === 'reel') return;
   if (life && (S.hand === 'axe' || S.hand === 'dig')) useTool(S.hand);
+  if (T_.kind === 'icicle') { knockIcicles(T_.p, T_.h); kick(0.006); return; }
   if(T_.kind==='ice'){
     const {p,h:thickness,vx,vz}=T_;
     // Лезвие смотрит вдоль взгляда: поворачиваясь, можно вырубить кусок любой формы.
@@ -475,6 +481,7 @@ function strike() { // удар дошёл до цели
     const n = T_.n + 1; hits.set(T_.id, n); S.mark = { id: T_.id, y: T_.kind === 'tree' ? S.mark?.id === T_.id ? S.mark.y : clamp(at.y, T_.y + 0.5, T_.y + 1.5) : 0 }; h.burst(at.x - D.x * 0.12, at.y, at.z - D.z * 0.12, n % 3 ? CHIP : BARK, 12, 2.6, 0.032, me.y); if (T_.kind === 'tree') h.burst(T_.t.x + (Math.random() - 0.5), T_.y + 4.2 * T_.t.s, T_.t.z + (Math.random() - 0.5), LEAVES, 6, 1, 0.05, me.y); if (T_.kind === 'tree') shedTree(T_.t, 0.55); sound.hit('chop'); kick(0.010); navigator.vibrate?.(18);
     if (n < T_.need) return; hits.delete(T_.id); S.handSnapshot = false; once(); let got = 0;
     if (T_.kind === 'tree') { shedTree(T_.t, 1); if (sim.fellTree(T_.t, T_.y, Math.atan2(T_.t.z - me.z, T_.t.x - me.x))) { sim.lightDirty = 2; sound.hit('crack'); } }
+    else if (T_.kind === 'part' && icy(T_.p)) { sim.removePart(T_.p, null, true); sim.stock.ice = Math.min(40, (sim.stock.ice || 0) + 2); sound.hit('shatter', 0.7); h.burst(at.x, at.y, at.z, ICE, 30, 2.6, 0.04, me.y); tip(`Стена разобрана: ${blocks(2)} уцелело`); packUI(); handUI(); }
     else if (T_.kind === 'part') { got = sim.removePart(T_.p, null, true); sim.wood += got; sound.hit('crack'); tip(got ? `Разобрано: ${boards(got)} вернулось` : 'Костёр разобран, доски сгорели'); handUI(); }
     else if (T_.kind === 'log') { got = sim.sawLog(T_.b); if (got) tip(`Доски: +${got}`); }
     else if (T_.kind === 'trunk' ? sim.cutTrunk(T_.b) : sim.cutLying(T_.t, T_.kind === 'swept' ? T_.y : T_.y, T_.yaw, T_.kind === 'swept')) { if (T_.kind === 'swept') { const c = sim.timber.slice(-3).filter((b) => b.id.startsWith(T_.id + '/')), mx = c.reduce((a, b) => a + b.x, 0) / c.length, mz = c.reduce((a, b) => a + b.z, 0) / c.length; for (const b of c) { b.x += T_.x - mx; b.z += T_.z - mz; } } h.burst(at.x, at.y, at.z, CHIP, 26, 3.2, 0.04, me.y); tip('Ствол разделан. Бревно можно взять на плечо'); }
@@ -494,10 +501,10 @@ function strike() { // удар дошёл до цели
   if (T_.kind === 'snowpart') { once(); const n = Math.min(40 - (sim.stock.snow || 0), 3); sim.removePart(T_.part, null, true); sim.stock.snow = (sim.stock.snow || 0) + Math.max(0, n); h.burst(T_.p.x, T_.p.y, T_.p.z, SNOW, 26, 2.4, 0.04, me.y); sound.hit('flump', 0.8); kick(0.004); packUI(); handUI(); return; }
   if (T_.kind === 'dig' && T_.snow) {
     const w = sim.winter, [k, gone] = w.cover, y = T_.p.y, got = -w.relief.add(T_.p.x, T_.p.z, 0.95, -0.30, (x, z, q) => Math.max(q, Math.min(w.relief.at(x, z), gone - snowBase(x, z, y, 0) * k))), n = clamp(Math.round(got / 0.11), 1, 3), was = sim.stock.snow || 0;
-    sim.stock.snow = Math.min(40, was + n); sim.markManual(); h.burst(T_.p.x, T_.p.y + T_.snow, T_.p.z, SNOW, 22, 2.4, 0.035, T_.p.y); sound.hit('snow'); sound.hit('flump', 0.35, 0.12); kick(0.004); if (was < 4 && sim.stock.snow >= 4) tip('Снега хватает на стену: «Строить», потом «Снежная стена»'); packUI(); return;
+    sim.stock.snow = Math.min(40, was + n); sim.markManual(); h.burst(T_.p.x, T_.p.y + T_.snow, T_.p.z, SNOW, 22, 2.4, 0.035, T_.p.y); sound.hit('snow'); sound.hit('flump', 0.35, 0.12); kick(0.004); if (was < 4 && sim.stock.snow >= 4) tip('Снега хватает на стену: «Строить», потом «Стена снега»'); packUI(); return;
   }
   if (T_.kind === 'dig') { once(); sim.brush(1, sim.L * 1.05, .22, true, null, REACH); h.burst(T_.p.x, T_.p.y + 0.1, T_.p.z, DIRT, 16, 2.6, 0.045, T_.p.y); sound.hit('dig'); kick(0.004); return; }
-  S.handSnapshot = false; once(); if (T_.kind === 'part') { if (sim.createPart(T_.part.kind === 'fire' ? { ...T_.part, fuel: 3 * FUEL } : T_.part) && T_.part.base) sim.trample(T_.part.x, T_.part.z); } else if (sim.wood >= T_.cost && !validHydro(sim.hydro, T_.s, sim.N)) { sim.wood -= T_.cost; sim.hydro.push(T_.s); hydroChanged(); } const sn_ = T_.part && snowy(T_.part); sound.hit(sn_ ? 'flump' : 'build', sn_ ? 0.7 : 1); if (T_.p) h.burst(T_.p.x, T_.p.y, T_.p.z, sn_ ? SNOW : CHIP, sn_ ? 18 : 8, 1.4, 0.03, me.y); S.handSnapshot = false; handUI(); doSave();
+  S.handSnapshot = false; once(); if (T_.kind === 'part') { if (sim.createPart(T_.part.kind === 'fire' ? { ...T_.part, fuel: 3 * FUEL } : T_.part) && T_.part.base) sim.trample(T_.part.x, T_.part.z); } else if (sim.wood >= T_.cost && !validHydro(sim.hydro, T_.s, sim.N)) { sim.wood -= T_.cost; sim.hydro.push(T_.s); hydroChanged(); } const ic_ = T_.part && icy(T_.part), sn_ = T_.part && snowy(T_.part); sound.hit(ic_ ? 'stone' : sn_ ? 'flump' : 'build', sn_ ? 0.7 : 1); if (T_.p) h.burst(T_.p.x, T_.p.y, T_.p.z, ic_ ? ICE : sn_ ? SNOW : CHIP, sn_ ? 18 : 8, 1.4, 0.03, me.y); S.handSnapshot = false; handUI(); doSave();
 }
 function putLog() { const b = sim.carried; if (!b) return; const f = { x: -Math.sin(me.yaw), z: -Math.cos(me.yaw) }; Object.assign(b, { x: me.x + f.x * 1.25, z: me.z + f.z * 1.25, y: me.y + 0.7, yaw: Math.atan2(f.x, -f.z), pitch: 0 }); sim.dropLog(); sound.hit('push'); }
 function carryStone(b) { const k = 0.62 + b.s * 1.15, y = -0.40 - b.s * 0.74, l = Math.hypot(D.x, D.z) || 1, dx = D.x / l, dz = D.z / l; Object.assign(b, { x: O.x + dx * k, z: O.z + dz * k, y: O.y + y + clamp(D.y, -0.5, 0.4) * 0.25 + Math.sin(me.bob * 1.6) * 0.012, r: b.r0 + me.yaw, vx: 0, vy: 0, vz: 0 }); }
@@ -508,6 +515,24 @@ function onStone(e, b, k, o) { // камень ударился, упал в в�
   const near = clamp(1 - Math.hypot(b.x - me.x, b.z - me.z) / 40, 0, 1); if (!near) return; if (e === 'splash') { sound.hit('splash', near * (0.4 + k)); view.held.burst(b.x, o.y + 0.05, b.z, [0.72, 0.84, 0.90], 22, 2.4 + 2.4 * k, 0.026, o.y); return; }
   const f = clamp(k / 6, 0.15, 1); sound.hit(o?.h ? 'iceCrack' : 'stone', near * f); if (e === 'land' && k > 2) { sound.hit('thud', near * f * 0.35); view.held.burst(b.x, b.y - half(b) * 0.7, b.z, o?.h ? [0.8, 0.92, 1] : DIRT, 12, 2, 0.03, b.y - half(b)); }
 }
+// Небольшую льдину можно вытащить из воды: из льдин складывают прозрачные стены
+function aimFloe(hit, gd) {
+  if (!winterMode || !hit || gd > 3.4 || S.hand !== 'hands' && S.hand !== 'axe') return null; const w = sim.winter, f = w.floeAt(hit.x, hit.z); if (!f || f === w.floeAt(me.x, me.z)) return null;
+  if (f.mass > 150) return S.hand === 'hands' ? { say: `Льдина ${Math.round(f.mass)} кг, тяжело. Расколи её топором` } : null; if (f.held) return S.hand === 'hands' ? { say: 'Льдина вмёрзла, выруби её топором' } : null;
+  const n = clamp(Math.round(f.mass / 26), 1, 5), have = sim.stock.ice || 0; if (have >= 40) return { say: 'Больше льдин не унести' };
+  return { label: 'Вытащить', say: `вытащить льдину, ${Math.round(f.mass)} кг`, act: () => { const i = w.pieces.indexOf(f); if (i < 0) return; w.pieces.splice(i, 1); for (const p of w.pieces) if (Math.hypot(p.x - f.x, p.z - f.z) < p.r + f.r + 0.4) p.still = 0; w.hits.push({ x: f.x, z: f.z, age: 0, k: 0.5, r: f.r }); if (w.hits.length > 4) w.hits.shift(); w.iceRev++; const was = have; sim.stock.ice = Math.min(40, have + n); sim.markManual(); sound.hit('splash', 0.7); sound.hit('stone', 0.5, 0.12); view.held.burst(f.x, f.level + 0.08, f.z, [0.72, 0.84, 0.90], 26, 2.2, 0.024, f.level); kick(0.008); packUI(); handUI(); tip(was < 3 && sim.stock.ice >= 3 ? 'Льдин хватает на стену: «Строить», потом «Стена льда»' : `Льдин в запасе: ${sim.stock.ice}`); } };
+}
+// Сосульки: сбить самому, задеть камнем, а в оттепель они срываются сами
+let growT = 0, looseT = 2;
+function knockIcicles(p, from) { const n = sim.icicles.knock(p, sim.parts.filter((q) => q.kind === 'deck'), sim.winter.icicle, from); if (!n) return 0; sim.partsVersion++; sim.markManual(); sound.hit('crack', 0.5 * clamp(1.1 - Math.hypot(p.x - me.x, p.z - me.z) / 40, 0, 1)); return n; }
+function icicleWorld(dt, air) {
+  if (!(dt > 0)) return; const I = sim.icicles, w = sim.winter; if ((growT += dt) > 1) { if (I.grow(sim.parts, growT, air)) sim.partsVersion++; growT = 0; }
+  if (w.icicle > 0.15) for (const b of sim.stones) if (b.state === 'move' && Math.hypot(b.vx, b.vy, b.vz) > 1.5) { const p = sim.parts.find((q) => hangs(q) && !(q.bare > 0.5) && b.y < q.y + 0.1 && b.y > q.y - 0.8 && Math.max(Math.abs(b.x - q.x), Math.abs(b.z - q.z)) < 1.3 && Math.max(Math.abs(b.x - q.x), Math.abs(b.z - q.z)) > 0.8); if (p) knockIcicles(p, b); }
+  if (air > 0 && w.icicle > 0.3 && (looseT -= dt) < 0) { looseT = 2.5 + 5 * Math.random(); const L = sim.parts.filter((p) => hangs(p) && !(p.bare > 0) && Math.hypot(p.x - me.x, p.z - me.z) < 45); if (L.length) knockIcicles(L[Math.random() * L.length | 0]); }
+  I.step(dt, (d) => { if (d.floor !== undefined) return d.floor; const g = slideGround(d.x, d.z); return d.floor = floorAt(sim.parts, { x: d.x, z: d.z, y: d.y - 0.8 }, g + (w.snowAt(d.x, d.z, g, 0) || 0)); }, (e, d) => {
+    if (e === 'pass') { if (S.walk && !d.hit && Math.hypot(d.x - me.x, d.z - me.z) < 0.34 && d.y - d.len < me.y + 1.75 && d.y > me.y) { d.hit = d.dead = true; view.held.burst(d.x, me.y + 1.7, d.z, ICE, 12, 2, 0.02, me.y); sound.hit('shatter', 0.5); kick(0.03); if (life && d.len > 0.16) { life.hurt(5 + 16 * d.len, 'icicle'); tip('Сосулька попала в голову! Не стой под крышей в оттепель'); } } return; }
+    const near = clamp(1 - Math.hypot(d.x - me.x, d.z - me.z) / 26, 0, 1); view.held.burst(d.x, d.y + 0.04, d.z, ICE, Math.round(4 + 14 * d.len), 1.4 + 1.6 * d.len, 0.014 + 0.02 * d.len, d.y); if (near > 0 && Math.random() < 0.6) sound.hit('iceCrack', near * (0.25 + d.len * 0.7)); });
+}
 // Дверь под прицелом открывается той же кнопкой «Взять»
 function aimDoor(limit) { const h = rayParts(sim.parts, O, D, Math.min(limit, 3)); if (h?.p.kind !== 'door') return null; const p = h.p; return { door: true, label: p.open ? 'Закрыть' : 'Открыть', say: p.open ? 'закрыть дверь' : p.press > 0.25 ? `открыть дверь. Снаружи вода выше на ${p.press.toFixed(1).replace('.', ',')} м` : 'открыть дверь', act: () => { p.open = !p.open; sim.partsVersion++; sim.markManual(); sound.hit('build', 0.7); sound.hit('push', 0.8, 0.06); if (p.open && p.press > 0.25) sound.hit('splash', 1, 0.1); } }; }
 function useTool(kind) { if (!wearTool(kind, sim.tools)) { sim.markManual(); if ((sim.tools[kind] || 0) % 5 === 0) handUI(); return; } sound.hit('crack'); tip(`${CRAFT[kind].name}: сломался инструмент. Сделай новый в рюкзаке`); S.queue = false; setTimeout(() => { if (S.hand === kind && sim && !sim.tools[kind]) selectHand('hands'); }, 300); packUI(); handUI(); }
@@ -515,7 +540,7 @@ function reel() { // вытянуть удочку
   const { x, z, y } = angler, got = angler.pull(); view.held.burst(x, y + 0.05, z, [0.72, 0.84, 0.90], got ? 24 : 8, got ? 3 : 1.6, 0.022, y); sound.hit('splash', got ? 0.8 : 0.3); if (!got) return tip('Пусто. Тяни, когда поплавок уходит под воду'); sim.stock.fish++; sim.markManual(); navigator.vibrate?.(30); packUI(); tip(life ? `Рыба! Поймано: ${sim.stock.fish}. Пожарь её на костре` : `Рыба! Поймано: ${sim.stock.fish}`); if (life) useTool('rod'); }
 function angle(dt) { // поплавок
   if (!angler.state) return; if (!handActive() || S.hand !== 'rod' || Math.hypot(angler.x - me.x, angler.z - me.z) > LINE + 3) { angler.state = ''; return; }
-  const e = angler.update(dt); if (e === 'plop') { sound.hit('splash', 0.3); view.held.burst(angler.x, angler.y, angler.z, [0.72, 0.84, 0.90], 8, 1.4, 0.016, angler.y); } else if (e === 'nibble') sound.hit('gulp', 0.35); else if (e === 'bite') { sound.hit('gulp', 1); sound.hit('splash', 0.5, 0.05); navigator.vibrate?.([60, 40, 60]); view.held.burst(angler.x, angler.y, angler.z, [0.72, 0.84, 0.90], 12, 1.8, 0.018, angler.y); } else if (e === 'lost') tip('Сорвалась. Жди следующую');
+  if (winterMode) sim.winter.stir(angler.x, angler.z); /* пока ловим, прорубь не затягивает */ const e = angler.update(dt); if (e === 'plop') { sound.hit('splash', 0.3); view.held.burst(angler.x, angler.y, angler.z, [0.72, 0.84, 0.90], 8, 1.4, 0.016, angler.y); } else if (e === 'nibble') sound.hit('gulp', 0.35); else if (e === 'bite') { sound.hit('gulp', 1); sound.hit('splash', 0.5, 0.05); navigator.vibrate?.([60, 40, 60]); view.held.burst(angler.x, angler.y, angler.z, [0.72, 0.84, 0.90], 12, 1.8, 0.018, angler.y); } else if (e === 'lost') tip('Сорвалась. Жди следующую');
 }
 function take() { // быстро взять то, что рядом, или положить то, что несёшь
   if (!S.ready || !handActive() || !sim) return; sound.start();
@@ -602,7 +627,7 @@ function lifeUI() {
 /* ---------- рюкзак: ветки и осколки, инструменты, еда ---------- */
 function pack(on) { on &&= !!life && !life.dead; $('pack').hidden = !on; $('bag').classList.toggle('on', on); if (!on) return; use(false); $('menu').hidden = true; document.exitPointerLock?.(); packUI(); }
 function packUI() {
-  if ($('pack').hidden || !sim) return; const s = sim.stock; $('packHave').textContent = `Ветки ${s.stick}, осколки камня ${s.flint}, доски ${sim.wood}${s.snow ? `, снег ${s.snow}` : ''}`; $('packHow').hidden = !!(sim.tools.axe && sim.tools.dig && sim.tools.rod);
+  if ($('pack').hidden || !sim) return; const s = sim.stock; $('packHave').textContent = `Ветки ${s.stick}, осколки камня ${s.flint}, доски ${sim.wood}${s.snow ? `, снег ${s.snow}` : ''}${s.ice ? `, льдины ${s.ice}` : ''}`; $('packHow').hidden = !!(sim.tools.axe && sim.tools.dig && sim.tools.rod);
   for (const b of document.querySelectorAll('#pack [data-craft]')) { const C = CRAFT[b.dataset.craft], n = sim.tools[b.dataset.craft] || 0, full = n >= C.uses; b.disabled = full || !canCraft(b.dataset.craft, s); b.querySelector('b').textContent = n ? `${C.name}, прочность ${Math.ceil(n / C.uses * 100)}%` : C.name; b.querySelector('span').textContent = full ? 'Новый' : `Ветки ${s.stick}/${C.stick}${C.flint ? `, осколки ${s.flint}/${C.flint}` : ''}. Чтобы ${C.why}`; }
   for (const [k, id] of [['cooked', 'eatCooked'], ['fish', 'eatRaw']]) { $(id).disabled = !s[k]; $(id).querySelector('span').textContent = s[k] ? `Осталось: ${s[k]}` : 'Нет'; }
 }

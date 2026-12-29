@@ -1,5 +1,6 @@
 // Гидротехнические сооружения. Координаты хранятся в метрах, а не в клетках:
 // при смене точности воды стенки и насосы заново привязываются к сетке.
+import {hangers} from './icicles.js';
 import * as T from '../lib/three.min.js';
 import { WORLD } from './island.js';
 import { FIRE_GLSL } from './camp.js';
@@ -141,17 +142,13 @@ export function hydroMesh(items,N,pending,uniforms,guide=false,parts=[],look={ic
   // Сосульки висят по краю крыш и под брусьями, где под ними пусто
   const decks=parts.filter(p=>p.kind==='deck'),over=p=>decks.some(q=>q!==p&&q.y>p.y+1.2&&Math.abs(q.x-p.x)<1.9&&Math.abs(q.z-p.z)<1.9);
   const icicles=p=>{
-    if(look.ice<.05||p.kind!=='deck'||p.y-(p.g??p.y)<1.4)return;
-    for(const [x,z] of [[1,0],[-1,0],[0,1],[0,-1]]){
-      if(decks.some(q=>q!==p&&Math.abs(q.y-p.y)<.4&&Math.abs(q.x-p.x-2*x)<.3&&Math.abs(q.z-p.z-2*z)<.3))continue;
-      for(let i=0;i<9;i++){
-        const e=p.mat==='snow'?1.17:1.09,r=Math.abs(Math.sin((p.x*7.3+p.z*3.1+x*5.7+z*9.9+i*2.39)*43.7))%1,u=-.94+i*.23+.08*r,len=look.ice*(.10+.52*r*r),w=.018+.030*r*look.ice;if(r<.12)continue;
-        const X=p.x+x*e+z*u,Z=p.z+z*e+x*u,y=p.y-.07,at=[0,1,2,3,4].map(k=>[X+w*Math.cos(k*1.571),y,Z+w*Math.sin(k*1.571)]);
-        for(let k=0;k<4;k++){P.push(...at[k],...at[k+1],X+.004*x,y-len,Z);for(let j=0;j<3;j++){C.push(.62,.80,.92);Wood.push(4);}}
-      }
+    for(const {x:X,y,z:Z,len,w,nx} of hangers(p,decks,look.ice)){
+      const at=[0,1,2,3,4].map(k=>[X+w*Math.cos(k*1.571),y,Z+w*Math.sin(k*1.571)]);
+      for(let k=0;k<4;k++){P.push(...at[k],...at[k+1],X+.004*nx,y-len,Z);for(let j=0;j<3;j++){C.push(.62,.80,.92);Wood.push(4);}}
     }
   };
   for(const p of parts){
+    if(p.mat==='ice'&&!guide)continue; // рисует ice-build.js после воды
     if(p.mat==='snow'){snowBlocks(p,box,tint,(x,z)=>decks.some(q=>q!==p&&Math.abs(q.y-p.y)<.4&&Math.abs(q.x-p.x-2*x)<.3&&Math.abs(q.z-p.z-2*z)<.3)?1:1.2);if(!guide)icicles(p);continue;}
     if(p.kind==='deck'&&!guide&&look.snow>.05&&!over(p)){const h=.05+.13*look.snow;for(let i=0;i<4;i++){const u=.10*((i*7+p.x)%3)/3,z=p.z-.83+i*.553;box(p.x-1.10+u*.3,z,p.x+1.10-u*.3,z,p.y+.11,p.y+.12+h-u*.4,.555,SNOW,p.y+.11,p.y+.12+h-u*.3,3);}}
     if(!guide)icicles(p);

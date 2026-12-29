@@ -13,7 +13,7 @@ export const canCraft = (kind, stock) => stock.stick >= CRAFT[kind].stick && sto
 export function craft(kind, stock, tools) { if (!canCraft(kind, stock) || tools[kind] >= CRAFT[kind].uses) return false; stock.stick -= CRAFT[kind].stick; stock.flint -= CRAFT[kind].flint; tools[kind] = CRAFT[kind].uses; return true; }
 // Удар инструментом. true: он только что сломался
 export function wearTool(kind, tools) { if (!(tools[kind] > 0)) return false; if (--tools[kind] > 0) return false; delete tools[kind]; return true; }
-export const WHY = { cold: 'Ты замёрз', thirst: 'Ты умер от жажды', hunger: 'Ты умер от голода', fall: 'Ты разбился', flow: 'Тебя убил поток', slide: 'Тебя накрыла лавина' };
+export const WHY = { cold: 'Ты замёрз', thirst: 'Ты умер от жажды', hunger: 'Ты умер от голода', fall: 'Ты разбился', icicle: 'Тебя убила сосулька', flow: 'Тебя убил поток', slide: 'Тебя накрыла лавина' };
 
 // Градусы, которые чувствует человек. fire: метры до горящего костра
 export function feels({ winter, hour, y = 0, wind = 0, rain = 0, roof = false, depth = 0, fire = Infinity, run = false, shelter = 0, hearth = false }) {

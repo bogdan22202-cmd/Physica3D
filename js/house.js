@@ -61,6 +61,7 @@ export function flood(rooms, dt) {
   const inner = (w) => own.get(w)?.length === 2;
   for (const [d, two] of own) if (two.length === 2 && d.open && two.every((r) => r.level !== null)) { const [a, b] = two, head = a.level - b.level, wet = clamp(Math.max(a.level, b.level) - Math.max(bottom(a), bottom(b)), 0, H); if (wet > 0) { const V = Math.min(Math.abs(head) / (1 / a.area + 1 / b.area), 0.9 * wet * 0.6 * Math.sqrt(19.6 * Math.abs(head)) * dt) * Math.sign(head); a.level -= V / a.area; b.level += V / b.area; } }
   return rooms.filter((r) => {
+    r.ice = r.walls.some((w) => w.onIce); if (r.ice) { r.level = null; return true; } // дом на льду: пол это лёд, воды внутри нет
     const G = r.walls.filter((w) => w.g !== undefined); if (!G.length) return true; r.g = r.floor ?? G.reduce((s, w) => s + w.g, 0) / G.length; const low = bottom(r), out = outside(r, inner), was = r.level;
     if (r.level === null) r.level = r.breach ? low : out !== null && out > low + 0.05 && !r.dry ? out : low; // построил в воде: вода осталась внутри
     const o = Math.max(out ?? low, low); let gate = 0.0016 * r.walls.length; r.pour = 0;

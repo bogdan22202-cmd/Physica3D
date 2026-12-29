@@ -144,6 +144,48 @@ vec3 iceLight(Ice s,vec3 V,float li,vec3 mirror,float hit){
   vec3 H=normalize(V+uSun);float nh=max(dot(n,H),0.);
   return c+uSunC*li*(1.-s.snow)*(pow(nh,900.)*2.6+pow(nh,70.)*.075);
 }
+// Замёрзший водопад: сросшиеся ледяные столбы на крутой воде, в щелях между ними ещё бежит струя.
+// g: наклон воды, вторая ось узора это высота, поэтому на отвесной стене он не растягивается.
+float fallRelief(float u,float y){
+  float a=texture(tNoise,vec2(u*.083,y*.0045)).r,b=texture(tNoise,vec2(u*.31+a*.12,y*.013+.3)).g,c=texture(tNoise,vec2(u*1.27,y*.05)).r;
+  // Уступы: столбы местами прерываются наплывами.
+  return a*.46+b*.34+c*.20+.05*(texture(tNoise,vec2(u*.052+.7,y*.10)).g-.5);
+}
+vec3 iceFall(vec3 c,vec3 p,vec2 g,vec3 V,float cold,float px,float li,float speed,float mask){
+  vec2 q=g*g/max(dot(g,g),1e-4);q=smoothstep(.36,.64,q);q/=q.x+q.y;
+  float w=.05+px*1.5,H=q.x*fallRelief(p.z,p.y)+q.y*fallRelief(p.x,p.y);
+  float hx=(fallRelief(p.x+w,p.y)-fallRelief(p.x-w,p.y))/(2.*w)*q.y,hz=(fallRelief(p.z+w,p.y)-fallRelief(p.z-w,p.y))/(2.*w)*q.x;
+  float thr=mix(.58,.375,clamp(cold,0.,1.1))+.030*clamp(speed-3.,0.,3.);
+  float cover=smoothstep(thr-.03,thr+.015,H)*mask;
+  if(cover<.004)return c;
+  float round_=clamp((H-thr)/.18,0.,1.),knob=texture(tNoise,vec2((p.x*q.y+p.z*q.x)*.23,p.y*.11)).g,fine=texture(tNoise,vec2((p.x*q.y+p.z*q.x)*2.1,p.y*.34)).r;
+  // Толстый столб белый от пузырей, тонкий край прозрачный и бирюзовый: сквозь него просвечивает вода.
+  vec3 al=mix(vec3(.13,.37,.46),vec3(.52,.74,.82),smoothstep(0.,.45,round_));
+  al=mix(al,vec3(.80,.89,.95),smoothstep(.35,.95,round_*.75+knob*.45));
+  al*=.80+.30*fine;al*=mix(.55,1.,smoothstep(0.,.28,round_));
+  vec3 n=normalize(vec3(-g.x,1.,-g.y));n=normalize(n-vec3(hx,(knob-.5)*.25,hz)*mix(1.5,.6,smoothstep(.02,.3,px)));
+  float nl=max(dot(n,uSun),0.),back=pow(max(dot(-V,uSun),0.),3.);
+  vec3 L=al*(uAmbT*(.72+.28*n.y)+uSunC*li*(nl*.85+.15+.35*back*(1.-round_)));
+  vec3 R=reflect(-V,n);R.y=abs(R.y)+.01;float F=.03+.5*pow(1.-clamp(dot(n,V),0.,1.),5.);
+  L=mix(L,sky(R),F*.55);L+=uSunC*li*pow(max(dot(n,normalize(V+uSun)),0.),160.)*1.1*(.4+.6*fine);
+  return mix(c,L,cover*mix(.80,.98,round_));
+}
+// Молодая корка на полынье: от первых игл до чистого тёмного льда. young: доля старой толщины.
+vec3 youngIce(vec3 c,vec2 p,vec2 shift,vec3 V,float young,float h,float px,int layers,float li,vec3 mirror){
+  // Иглы: вытянутый шум в случайных направлениях, поэтому корка схватывается перьями.
+  float a=floor(texture(tNoise,p*.05).r*9.)*.7,s=sin(a),k=cos(a);vec2 q=mat2(k,-s,s,k)*p;
+  float n=texture(tNoise,q*vec2(.09,1.1)).r*.45+texture(tNoise,q.yx*vec2(.13,1.7)+.4).g*.33+texture(tNoise,p*.4).r*.22;
+  float grow=young*3.1,cover=smoothstep(n-.05,n+.03,grow*.8),front=cover*(1.-smoothstep(n+.02,n+.20,grow*.8));
+  Ice skin=iceSkin(p+vec2(31.7,12.3),shift*young,max(h*young,.012),px,1.,layers);
+  // Чистый лёд без снега: сквозь него видна тёмная вода.
+  vec3 clear=mix(vec3(.010,.040,.058),vec3(.045,.135,.18),young)*(.7+.6*texture(tNoise,p*.11).r);
+  clear=mix(clear,vec3(.50,.70,.78),iceBubbles(p,shift*.6,px,1)*.55*young);
+  float vein=smoothstep(.055,.0,abs(texture(tNoise,q*vec2(.21,2.3)).r-.5))*(1.-smoothstep(.01,.07,px));
+  clear=mix(clear,vec3(.34,.50,.58),vein*.35*(1.-.6*young)+front*.55);
+  float mature=smoothstep(.62,1.,young);
+  skin.al=mix(clear,skin.al,mature);skin.snow*=mature;skin.slope=mix((texture(tWaves,p*.12).xy-.5)*.03+(n-.5)*.05*(1.-young),skin.slope,mature);
+  return mix(c,iceLight(skin,V,li,mirror,.4),cover*mix(.72,1.,smoothstep(.1,.5,young)));
+}
 `;
 
 // Карта трещин: сторона ближней карты в метрах, её точки, дальняя карта (сторона и точки), ширина полосы вокруг линии.
@@ -171,6 +213,11 @@ float hollow(vec2 p){
 vec3 iceCracks(vec2 p,vec2 shift,float px,int steps,bool rims){
   if(!cutsNear(p))return vec3(0.);
   Cut c=cutAt(p);vec3 r=vec3(0.);
+  if(c.code>.6&&c.code<.8){ // царапина: белёсая полоса из штрихов вдоль пути камня
+    float w=.035+.5*(c.code-.66),a=dot(p,vec2(-c.n.y,c.n.x)),b=c.d;
+    float q=textureLod(tNoise,vec2(b*6.+c.n.x,a*.13),0.).r*.6+textureLod(tNoise,vec2(b*17.,a*.5+c.n.y),0.).g*.4;
+    r.x=(1.-smoothstep(w*.5,w,abs(b)))*smoothstep(.36,.54,q)*.85;r.z=(1.-smoothstep(w*.4,w*1.5,abs(b)))*.6;return r;
+  }
   if(c.code>.01&&(c.code<.6||rims)){
     float deep=clamp(c.code/.48,0.,1.),w=.0016+.0042*deep*(.5+textureLod(tNoise,p*.43,0.).r),e=max(px*.75,.0012);
     r.x=(1.-smoothstep(w*.6,w*.6+e*1.25,abs(c.d)))*min(1.,(w*2.+.002)/e)*(.45+.55*deep);

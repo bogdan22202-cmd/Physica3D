@@ -44,7 +44,7 @@ export class HouseView {
   }
   update(sim, cam, dt) {
     this.ghost(this.view.ghost, sim.lifted);
-    const u = this.view.u, w = this.view.weather, near = sim.rooms.length ? sim.rooms.filter((r) => Math.hypot(r.x - cam.x, r.z - cam.z) < 44).sort((a, b) => Math.hypot(a.x - cam.x, a.z - cam.z) - Math.hypot(b.x - cam.x, b.z - cam.z)).slice(0, ROOMS) : []; w.put(u.uCells.value); u.uRainFall.value = Math.min(1, w.wet * 1.4); this.curtain.visible = w.cells.length > 0 && !this.view.sub;
+    const u = this.view.u, w = this.view.weather, near = sim.rooms.length ? sim.rooms.filter((r) => !r.ice && Math.hypot(r.x - cam.x, r.z - cam.z) < 44).sort((a, b) => Math.hypot(a.x - cam.x, a.z - cam.z) - Math.hypot(b.x - cam.x, b.z - cam.z)).slice(0, ROOMS) : []; w.put(u.uCells.value); u.uRainFall.value = Math.min(1, w.wet * 1.4); this.curtain.visible = w.cells.length > 0 && !this.view.sub;
     if (sim.stones.length || this.had) { const key = sim.stonesVersion; if (key !== this.stonesKey || sim.stones.some((b) => b.state !== 'rest') || this.simWas !== sim) { this.stonesKey = key; this.stones(sim.stones); } this.had = sim.stones.length > 0; } this.simWas = sim;
     const X = Math.round(cam.x / 8) * 8 - M / 2, Z = Math.round(cam.z / 8) * 8 - M / 2, sig = near.length ? `${X},${Z}|` + near.map((r) => `${r.x},${r.z},${r.area},${r.roof},${r.breach},${bottom(r).toFixed(2)},${(r.level ?? -99).toFixed(3)}`).join('|') : ''; if (sig === this.sig) return; this.sig = sig;
     u.uRoomC.value.set(X, Z, near.length); this.pool.visible = false; if (!near.length) return; const A = u.uRoomBits.value; A.fill(0); const P = [];

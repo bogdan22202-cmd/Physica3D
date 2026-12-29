@@ -76,6 +76,8 @@ export function material(a,wood){
   return a[33]>.4?'sand':'earth';
 }
 export const MAX_CHIPS=140,MAX_FLOES=110,PILE=.45;
+// Доля толщины плиты: с CRUST корка не пускает в воду, с GRIP держит льдины на месте.
+const CRUST=.34,GRIP=.22;
 const ICE=917,WATER=1000,RAYS=8,RINGS=5;
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 // Обычный размер куска: толстый лёд ломается крупнее (длина изгиба растёт как h в степени 3/4).
@@ -95,7 +97,7 @@ export class Winter {
     this.snowContacts=new WeakMap();
     this.tracks=data?.tracks?.slice(-180)||[];
     this.sheet=Sheet.from(data?.ice?.sheet);
-    this.holes=(data?.ice?.holes||[]).map(p=>this.hole(p));
+    this.holes=(data?.ice?.holes||[]).map((p,i)=>Object.assign(this.hole(p),{young:data.ice.young?.[i]||0}));
     this.wounds=data?.ice?.wounds?.slice(-64)||[];
     this.pieces=(data?.ice?.floes||[]).map(f=>this.floe(Sheet.from(f.g),f)).filter(Boolean);
     for(const [i,p] of this.pieces.entries()){
@@ -103,7 +105,7 @@ export class Winter {
       if(j>=0&&j!==i&&this.pieces[j])p.over=this.pieces[j];
     }
     this.chips=[];this.queue=[];this.due=[];this.hits=[];this.posts=[];this.rocks=new Map();
-    this.clock=0;this.revision=0;this.iceRev=1;
+    this.clock=0;this.revision=0;this.iceRev=1;this.skinRev=1;
     // Сохранения прежнего льда помнят только круглые проломы: на их месте ломаем заново.
     for(const s of data?.sites||[])if(s.damage>=1){
       this.fracture({x:s.x,z:s.z,y:0,h:.1,vx:0,vz:0,power:1.4,size:1.4,dir:this.rand()*6.28});
@@ -120,12 +122,12 @@ export class Winter {
   reset(){this.flex={x:0,z:0,v:0,depth:0};this.dx=this.dz=this.travel=0;this.side=1;}
   save(){
     const n=v=>+v.toFixed(3);
-    return {cold:this.cold,pile:n(this.pile),fall:n(this.fall),melt:n(this.melt),icicle:n(this.icicle),relief:this.relief.save(),bank:this.bank.save(),tracks:this.tracks.slice(),ice:{sheet:this.sheet.data(),holes:this.holes.map(h=>h.poly.map(p=>p.map(n))),
+    return {cold:this.cold,pile:n(this.pile),fall:n(this.fall),melt:n(this.melt),icicle:n(this.icicle),relief:this.relief.save(),bank:this.bank.save(),tracks:this.tracks.slice(),ice:{sheet:this.sheet.data(),holes:this.holes.map(h=>h.poly.map(p=>p.map(n))),young:this.holes.map(h=>n(h.young)),
       wounds:this.wounds.map(w=>({...w})),floes:this.pieces.map(p=>({g:p.g.data(),x:n(p.x),z:n(p.z),y:n(p.y),level:n(p.level),h:n(p.h),yaw:n(p.yaw),
         x0:n(p.x0),z0:n(p.z0),yaw0:n(p.yaw0),vx:n(p.vx),vz:n(p.vz),drift:!!p.drift,over:this.pieces.indexOf(p.over),dx:n(p.dx),dz:n(p.dz),spin:n(p.spin)}))}};
   }
   iceAt(x,z,y,d,speed){
-    const h=ice(x,z,y,d,speed)*this.cold*this.bank.sample(x,z,'age');
+    const q=this.holes.length?this.holeAt(x,z):null,h=ice(x,z,y,d,speed)*this.cold*this.bank.sample(x,z,'age')*(q&&q.young>=CRUST?q.young:1);
     return h<.025?0:Math.min(d,h);
   }
   // pile: сколько намело метелью поверх обычного снега, 0..1. Тот же множитель стоит в GRID_V.
@@ -249,10 +251,74 @@ export class Winter {
     let x0=Infinity,z0=Infinity,x1=-Infinity,z1=-Infinity;
     for(const [x,z] of poly){x0=Math.min(x0,x);x1=Math.max(x1,x);z0=Math.min(z0,z);z1=Math.max(z1,z);}
     const m=measure(poly);
-    return {poly,x0,z0,x1,z1,area:m.area,faces:triangulate(poly.map(([x,z])=>[x-x0,z-z0]))};
+    return {poly,x0,z0,x1,z1,area:m.area,young:0,faces:triangulate(poly.map(([x,z])=>[x-x0,z-z0]))};
   }
   // Открытая вода на месте отколотого куска (льдина может плавать сверху).
-  open(x,z){return this.holes.some(h=>x>h.x0&&x<h.x1&&z>h.z0&&z<h.z1&&inside(h.poly,x,z));}
+  // Под молодой коркой толще CRUST полынья уже держит: open говорит «нет», а gap помнит, что плита здесь выломана.
+  open(x,z){const h=this.holeAt(x,z);return !!h&&h.young<CRUST;}
+  gap(x,z){return !!this.holeAt(x,z);}
+  holeAt(x,z){for(const h of this.holes)if(x>h.x0&&x<h.x1&&z>h.z0&&z<h.z1&&inside(h.poly,x,z))return h;return null;}
+  // Полыньи с общим краем замерзают и вскрываются вместе.
+  kin(){
+    if(this.kinOf===this.holes&&this.kinN===this.holes.length)return this.pools;
+    const at=new Map(),up=this.holes.map((_,i)=>i),root=i=>{while(up[i]!==i)i=up[i]=up[up[i]];return i;};
+    this.holes.forEach((h,i)=>{for(const [x,z] of h.poly){const k=Math.round(x*500)+','+Math.round(z*500),j=at.get(k);if(j===undefined)at.set(k,i);else up[root(i)]=root(j);}});
+    const G=new Map();this.holes.forEach((h,i)=>{const r=root(i);if(!G.has(r))G.set(r,[]);G.get(r).push(h);});
+    this.pools=[...G.values()];for(const P of this.pools){const y=Math.min(...P.map(h=>h.young));for(const h of P){h.young=y;h.pool=P;}}
+    this.kinOf=this.holes;this.kinN=this.holes.length;return this.pools;
+  }
+  // Полынья на морозе: сначала иглы и тонкая корка, потом прозрачный лёд, который догоняет старую плиту. Квадрат толщины растёт с накопленным морозом.
+  refreeze(dt){
+    if(!this.holes.length||!(dt>0))return;
+    this.iceT=(this.iceT||0)+dt;if(this.iceT<.5)return;
+    const t=this.iceT;this.iceT=0;let shut=null;
+    for(const P of this.kin()){
+      const h=P[0];if(h.stir>0){for(const q of P)q.stir=Math.max(0,h.stir-t);if(this.temp<0)continue;}
+      const y=Math.sqrt(clamp(h.young**2-t*this.temp/(this.temp<0?1500:700),0,1));
+      if(y===h.young)continue;
+      if(Math.floor(y*90)!==Math.floor(h.young*90))this.skinRev++;
+      for(const q of P)q.young=y;
+      if(y>=1)(shut||=[]).push(P);
+    }
+    for(const P of shut||[])this.seal(P);
+    if(this.pieces.length)for(const p of this.pieces){const h=this.holeAt(p.x,p.z);p.held=!p.drift&&!!h&&h.young>=GRIP;}
+  }
+  // Корка доросла до старой плиты: полыньи больше нет, на её месте остаются шрамы и вмёрзшие льдины.
+  seal(P){
+    const g=this.sheet,mine=(x,z)=>P.some(h=>x>h.x0&&x<h.x1&&z>h.z0&&z<h.z1&&inside(h.poly,x,z)),seen=new Set();
+    for(const h of P)for(const e of g.near(h.x0,h.z0,h.x1,h.z1,.1)){
+      if(seen.has(e)||!e.l&&!e.r)continue;seen.add(e);
+      const dx=e.b.x-e.a.x,dz=e.b.z-e.a.z,l=Math.hypot(dx,dz)||1,x=(e.a.x+e.b.x)/2,z=(e.a.z+e.b.z)/2,o=Math.min(.012,l*.1);
+      if(mine(x-dz/l*o,z+dx/l*o)||mine(x+dz/l*o,z-dx/l*o)){g.drop(e);g.hair.push([e.a.x,e.a.z,e.b.x,e.b.z,0,.6]);} // шрам только виден: новый лёд здесь такой же крепкий
+    }
+    for(const p of this.pieces.filter(p=>!p.drift&&mine(p.x,p.z))){
+      const c=Math.cos(p.yaw),s=Math.sin(p.yaw),W=p.shape.map(([x,z])=>[p.x+x*c-z*s,p.z+x*s+z*c]);
+      if(p.area>.3&&!p.over)W.forEach((a,i)=>{const b=W[(i+1)%W.length];g.hair.push([...a,...b,0,.38]);});
+      this.pieces.splice(this.pieces.indexOf(p),1);
+    }
+    this.holes=this.holes.filter(h=>!P.includes(h));this.wounds=this.wounds.filter(w=>!mine(w.x,w.z));
+    if(!this.holes.length)for(const e of g.edges)if(e.l||e.r){e.l=e.r=false;e.d=Math.min(e.d,.34);}
+    g.rev++;this.iceRev++;
+  }
+  // Кто-то барахтается или черпает: корка ломается, и вода ещё какое-то время не схватывается.
+  stir(x,z){const h=this.holeAt(x,z);if(!h)return;this.kin();const had=h.young;for(const q of h.pool){q.young=0;q.stir=12;}if(had>.02)this.skinRev++;}
+  // Молодая корка не колется на плиты, а разлетается осколками до самых краёв.
+  smash(x,z,y,h,power=1,notify){
+    const q=this.holeAt(x,z);if(!q)return false;this.kin();const thin=q.young;
+    for(const p of q.pool)for(let i=0,n=Math.min(26,Math.round(6+9*p.area));i<n;i++){
+      const u=p.x0+this.rand()*(p.x1-p.x0),v=p.z0+this.rand()*(p.z1-p.z0);if(inside(p.poly,u,v))this.crumble(u,v,y,.012+.05*thin,null,2);
+    }
+    this.stir(x,z);for(const p of this.pieces)if(this.holeAt(p.x,p.z)?.young===0){p.held=false;p.still=0;this.kick(p,{x,z,power:.5*power});}
+    this.hits.push({x,z,age:0,k:.5,r:Math.sqrt(q.area/Math.PI)});if(this.hits.length>4)this.hits.shift();
+    notify?.('shatter',{x,z,y});return true;
+  }
+  // Полоса от камня, который скользит по льду.
+  scrape(b,r){
+    const a=b.trace,d=a?Math.hypot(b.x-a.x,b.z-a.z):Infinity;
+    if(d>2){b.trace={x:b.x,z:b.z};return;}if(d<.3)return;
+    const H=this.sheet.hair;H.push([a.x,a.z,b.x,b.z,0,-Math.min(1,.35+r)]);if(H.length>5000)H.splice(0,H.length-5000);
+    b.trace={x:b.x,z:b.z};this.iceRev++;
+  }
   // Под ногами вода, если под большей частью ступней льда уже нет.
   sunk(x,z,test=(a,b)=>this.open(a,b)){let n=0;for(let i=0;i<8;i++)if(test(x+.2*Math.cos(i*.785+.2),z+.2*Math.sin(i*.785+.2)))n++;return n>=4;}
   local(p,x,z){const dx=x-p.x,dz=z-p.z,c=Math.cos(p.yaw),s=Math.sin(p.yaw);return [dx*c+dz*s,dz*c-dx*s];}
@@ -305,7 +371,7 @@ export class Winter {
     const power=clamp(hitPower(6500*s**3,.6+.5*p.v,m.h,0,s),1.05,2.6);
     Object.assign(p,{y:m.y,h:m.h,vx:m.vx,vz:m.vz,power,size:Math.max(pieceSize(m.h)*.8,1.5*s),deepen:1,body:true});
     this.posts.push({x:p.x,z:p.z,r:s*.8});if(this.posts.length>24)this.posts.shift();
-    if(this.open(p.x,p.z)){for(const f of this.pieces)if(Math.hypot(f.x-p.x,f.z-p.z)<f.r+s)f.still=0;const f=this.floeAt(p.x,p.z);if(f)this.chop(f,p.x,p.z,undefined,0,power);return false;}
+    if(this.gap(p.x,p.z)){if(!this.open(p.x,p.z))this.smash(p.x,p.z,m.y,m.h,power);for(const f of this.pieces)if(Math.hypot(f.x-p.x,f.z-p.z)<f.r+s)f.still=0;const f=this.floeAt(p.x,p.z);if(f)this.chop(f,p.x,p.z,undefined,0,power);return false;}
     return true;
   }
   cracked(x,z){return !!this.sheet.closest(x,z,.8);}
@@ -346,6 +412,12 @@ export class Winter {
   // Человек или топор. dir: куда смотрит лезвие. Возвращает, что слышно сразу.
   load(x,z,y,h,vx,vz,dt,running,carrying,impact,axe=false,dir){
     if(axe?this.open(x,z):this.sunk(x,z))return '';
+    const skin=this.holeAt(x,z);
+    if(skin){ // стоим на молодой корке: тонкую она ломает сразу, толстая трещит
+      const s=(.095/h)**2*(running?1.3:1)*(carrying?1.4:1)*(1+impact*.4);skin.hurt=(skin.hurt||0)+(axe?.08/h:Math.max(0,s-1)*dt*1.6);
+      if(skin.hurt>=1){skin.hurt=0;this.smash(x,z,y,h,1);return 'shatter';}
+      return s>1||axe?axe?'iceCrack':'strain':'';
+    }
     const stress=(.115/h)**2*(running?1.45:1)*(carrying?1.65:1);
     const delta=axe ? .064/h : Math.max(0,stress-1)*dt*.84+Math.max(0,stress*impact-1)*.33;
     if(!delta)return '';
@@ -373,8 +445,9 @@ export class Winter {
   drop({ax,az,bx,bz,mass,v,r=.15},y,h,vx=0,vz=0){
     const x=(ax+bx)/2,z=(az+bz)/2,len=Math.hypot(bx-ax,bz-az),power=hitPower(mass,v,h,len,r);
     if(power<.22)return 0;
-    const p=this.open(x,z)?this.floeAt(x,z):null;
-    if(p){this.chop(p,x,z,Math.atan2(bz-az,bx-ax),len,power);return power;}
+    const q=this.holeAt(x,z);if(q&&q.young>=CRUST&&!this.floeAt(x,z)){if(power>.5)this.smash(x,z,y,h,power);return power;}
+    const p=q?this.floeAt(x,z):null;
+    if(p){p.held=false;this.chop(p,x,z,Math.atan2(bz-az,bx-ax),len,power);return power;}
     this.strike({x,z,y,h,vx,vz,dir:Math.atan2(bz-az,bx-ax),len:Math.max(0,len-.1),power:Math.min(power,3.2),size:pieceSize(h),deepen:Math.min(1,power*.8)});
     return power;
   }
@@ -449,7 +522,7 @@ export class Winter {
     };
   }
   fracture(p){
-    const g=this.sheet,valid=this.reach(p)||(()=>true),t=this.clock,open=(x,z)=>this.open(x,z);
+    const g=this.sheet,valid=this.reach(p)||(()=>true),t=this.clock,open=(x,z)=>this.gap(x,z);
     if(open(p.x,p.z)){
       // Место уже наполовину в воде: бьём по ближайшему уцелевшему краю.
       let n=0,x=0,z=0;for(let i=0;i<8;i++){const a=p.x+.2*Math.cos(i*.785+.2),b=p.z+.2*Math.sin(i*.785+.2);if(!open(a,b)){n++;x=a;z=b;}}
@@ -528,6 +601,7 @@ export class Winter {
   }
   // Удар по самой льдине: трещины растут в её собственных координатах от края до края.
   chop(p,x,z,dir,len,power,notify){
+    p.held=false;
     const [lx,lz]=this.local(p,x,z),rand=this.rand,o={valid:(a,b)=>true,open:(a,b)=>!inside(p.shape,a,b),rand};
     p.hurt+=power;p.still=0;
     const through=p.hurt>=1||power>=1,hit={x:lx,z:lz,dir:dir===undefined?rand()*6.28:dir-p.yaw,len:len||0,size:Math.max(.5,p.r*1.7),power:through?Math.max(1,power):Math.max(.35,power)};
@@ -603,17 +677,19 @@ export class Winter {
     this.holes=this.holes.filter(h=>Math.hypot((h.x0+h.x1)/2-x,(h.z0+h.z1)/2-z)<45||keep.some(b=>h.x1>=b[0]&&h.x0<=b[2]&&h.z1>=b[1]&&h.z0<=b[3]));
     this.swept={x,z,load:g.edges.size+8*this.holes.length};
     if(g.edges.size+this.holes.length===before)return;
-    this.pieces=this.pieces.filter(p=>p.drift?Math.hypot(p.x-x,p.z-z)<52:this.open(p.x,p.z));
+    this.pieces=this.pieces.filter(p=>p.drift?Math.hypot(p.x-x,p.z-z)<52:this.gap(p.x,p.z));
     this.iceRev++;
   }
   update(dt){
     if(dt<=0)return;
     for(const h of this.hits)h.age+=dt;
+    this.refreeze(dt);
     if(!this.pieces.length&&!this.chips.length)return;
     dt=Math.min(dt,.25);
     const n=Math.min(12,Math.ceil(dt*60)),t=dt/n;
     for(let k=0;k<n;k++){
       for(const p of this.pieces){
+        if(p.held){p.dx=p.dz=p.spin=p.vy=p.wx=p.wz=0;p.y+=(p.level+.083*p.h-p.y)*Math.min(1,t);p.tx*=1-t;p.tz*=1-t;continue;}
         if(p.still>1.2)continue;
         // Качка: вместе с льдиной ходит вода под ней, поэтому широкая качается медленно.
         const rise=.083*p.h,heave=9.81/(.917*p.h+.55*Math.min(p.r,1.6)),w=Math.sqrt(heave),slosh=this.slosh(p.x,p.z);

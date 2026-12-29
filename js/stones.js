@@ -40,6 +40,15 @@ export function place(b, hit, stones, o, d, reach) {
   } else if (hit && gd <= reach) { x = hit.x; z = hit.z; g = hit.y; } else return null;
   const p = support(b, x, z, stones, g); return { x, z, y: p.y, g, say, why: p.slip > 0.22 ? 'Скатится, выбери место ровнее' : p.y > o.y + 0.9 ? 'Выше не дотянуться' : '' };
 }
+// Камни на льду бьются, как в кёрлинге: удар делится по весу, оба скользят дальше
+function strikeStones(b, stones, s, on) {
+  const R = radius(b), H = half(b), m = weight(b);
+  for (const o of stones) {
+    if (o === b || o.state === 'carried' || Math.abs(o.y - b.y) > (H + half(o)) * 0.7) continue; const dx = o.x - b.x, dz = o.z - b.z, d = Math.hypot(dx, dz) || 0.01, D = R + radius(o); if (d >= D) continue;
+    const nx = dx / d, nz = dz / d, v = (b.vx - (o.vx || 0)) * nx + (b.vz - (o.vz || 0)) * nz; b.x -= nx * (D - d); b.z -= nz * (D - d); if (v <= 0.05) continue;
+    const M = weight(o), j = 1.78 * v * m * M / (m + M); b.vx -= nx * j / m; b.vz -= nz * j / m; o.vx = (o.vx || 0) + nx * j / M; o.vz = (o.vz || 0) + nz * j / M; if (o.state === 'rest') { o.state = 'move'; o.vy = 0; o.q ||= s; } o.still = 0; on?.('hit', Math.min(6, v * 1.6));
+  }
+}
 // Лёд под камнем проломлен: под серединой вода или узкий мостик, который такой вес не держит
 function broken(w, x, z, R) { if (!w.holes.length) return false; if (w.open(x, z)) return true; let n = 0; for (let i = 0; i < 8; i++) if (w.open(x + R * Math.cos(i * 0.785 + 0.2), z + R * Math.sin(i * 0.785 + 0.2))) n++; return n >= 3; }
 // Один шаг. s: {g земля, d вода, vx, vz, gx, gz наклон, x, z где измерено}. on(событие, сила)
@@ -62,11 +71,13 @@ export function stepStone(b, dt, s, { stones = [], parts = [], winter = null, on
   const q = { x: b.x, z: b.z, y: b.y - H * 0.5 }; collideParts(parts, from, q, R * 0.8, H * 1.3); if (q.x !== b.x) { b.vx *= -0.25; b.x = q.x; on?.('hit', 0.5); } if (q.z !== b.z) { b.vz *= -0.25; b.z = q.z; on?.('hit', 0.5); }
   if (was && !h && s.d > 0.12 && b.y - H <= level) on?.('splash', clamp(-b.vy / 6, 0.2, 1), { ...b, y: level });
   if (!h) g = Math.max(at(b.x, b.z)+lift, floorAt(parts, { x: b.x, z: b.z, y: b.y - H - 0.4 }, -1e3));
+  if (h && Math.hypot(b.vx, b.vz) > 0.15 && b.y - H * 0.82 < level + 0.12) strikeStones(b, stones, s, on);
   const p = support(b, b.x, b.z, stones, g, b.y + H * 0.5); b.g = g; const v = Math.hypot(b.vx, b.vz); b.w += v * dt / Math.max(R, 0.1);
   if(winter)winter.stoneMark(b,R,drift>.04&&b.y<=p.y&&Math.abs(p.y-at(b.x,b.z)-lift-H*.82)<.04);
   if (b.y <= p.y) {
     const fall = -b.vy; b.y = p.y; if (fall > 0.9) { if (on?.('land', fall, { level, h, flow: s }) > 1) b.dent = 1.5; b.vy = fall > 2.2 && !h ? fall * 0.16 : 0; } else b.vy = 0;
-    const k = Math.exp(-dt * (b.dent > 0 ? 14 : h ? 0.9 : 3.2)), sl = Math.hypot(s.gx || 0, s.gz || 0); b.vx *= k; b.vz *= k; b.dent = h ? Math.max(0, (b.dent || 0) - dt) : 0; // по льду камень скользит далеко, а проломив его, вязнет в проломе
+    const k = Math.exp(-dt * (b.dent > 0 ? 14 : h ? 0.10 + 0.42 / Math.max(0.15, v) : 3.2)), sl = Math.hypot(s.gx || 0, s.gz || 0); b.vx *= k; b.vz *= k; b.dent = h ? Math.max(0, (b.dent || 0) - dt) : 0; // по льду камень скользит далеко, а проломив его, вязнет в проломе
+    if (h && winter?.scrape && !(b.dent > 0) && v > 0.5) winter.scrape(b, R); else b.trace = null;
     if (!h && sl > 0.55) { b.vx -= s.gx * dt * 5; b.vz -= s.gz * dt * 5; } if (p.slip > 0.22) { b.vx += p.px * dt * 14; b.vz += p.pz * dt * 14; }
     if (Math.hypot(b.vx, b.vz) < 0.16 && !b.vy && p.slip <= 0.22) { b.still = (b.still || 0) + dt; if (b.still > 0.25) { b.state = 'rest'; b.vx = b.vz = 0; } } else b.still = 0;
   } else b.still = 0;

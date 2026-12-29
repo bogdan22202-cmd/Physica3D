@@ -70,8 +70,8 @@ void main(){
 const LINE_F=`precision highp float;
 in float side;in float when;flat in vec2 dir;in float code;uniform float uNow;out vec4 o;
 void main(){if(when>uNow)discard;o=vec4(atan(dir.y,dir.x)*.15915494+.5,side*.5+.5,code,0.);}`;
-const HOLE_V=`precision highp float;in vec3 position;uniform vec3 uView;void main(){gl_Position=vec4((position.xy-uView.xy)/uView.z*2.,0.,1.);}`;
-const HOLE_F='precision highp float;out vec4 o;void main(){o=vec4(1.);}';
+const HOLE_V=`precision highp float;in vec3 position;out float young;uniform vec3 uView;void main(){young=position.z;gl_Position=vec4((position.xy-uView.xy)/uView.z*2.,0.,1.);}`;
+const HOLE_F='precision highp float;in float young;out vec4 o;void main(){o=vec4(1.-.45*young);}' // альфа: 1 чистая вода, .55 корка почти доросла, 0 целый лёд;
 
 // A moving texture keeps centimetre detail independent of the island grid.
 export class WinterView{
@@ -181,7 +181,7 @@ export class WinterView{
         for(const k of [.12,.45,.75]){fade.set(n,Math.min(k,fade.get(n)??1));const e=[...n.e].find(q=>q!==from);if(!e||e.l||e.r)break;from=e;n=e.a===n?e.b:e.a;if(n.e.size!==2)break;}
       }
       for(const e of w.sheet.edges){const rim=e.l!==e.r,k=n=>rim?.9:.04+.44*e.d*(fade.get(n)??1);put(e.a.x,e.a.z,e.b.x,e.b.z,e.t,k(e.a),rim&&e.r?-1:1,k(e.b));}
-      for(const h of w.sheet.hair)put(h[0],h[1],h[2],h[3],h[4],.02+.30*h[5],1);
+      for(const h of w.sheet.hair)put(h[0],h[1],h[2],h[3],h[4],h[5]<0?.66+.1*-h[5]:.02+.30*h[5],1); // минус: царапина от камня
       // Недоросшие трещины льдин рисуются там, откуда льдина откололась: её верх читает карту по исходному месту.
       for(const p of w.pieces){const C=Math.cos(p.yaw0),S=Math.sin(p.yaw0);
         for(const e of p.g.edges)if(!e.l&&!e.r)put(p.x0+e.a.x*C-e.a.z*S,p.z0+e.a.x*S+e.a.z*C,p.x0+e.b.x*C-e.b.z*S,p.z0+e.b.x*S+e.b.z*C,e.t,.04+.44*e.d,1);
@@ -189,7 +189,11 @@ export class WinterView{
       const old=this.lines.geometry,g=new T.InstancedBufferGeometry();g.setAttribute('position',old.getAttribute('position').clone?.()??old.getAttribute('position'));
       g.setAttribute('seg',new T.InstancedBufferAttribute(seg.slice(0,Math.max(4,4*i)),4));g.setAttribute('info',new T.InstancedBufferAttribute(info.slice(0,Math.max(4,4*i)),4));
       g.instanceCount=i;this.lines.visible=i>0;this.lines.geometry=g;old.dispose();
-      const pos=[];for(const h of w.holes)for(const f of h.faces)for(const k of f)pos.push(h.poly[k][0],h.poly[k][1],0);
+      this.seenSkin=-1;
+    }
+    if(this.seenSkin!==w.skinRev){
+      this.seenSkin=w.skinRev;
+      const pos=[];for(const h of w.holes)for(const f of h.faces)for(const k of f)pos.push(h.poly[k][0],h.poly[k][1],h.young||0);
       const old2=this.water.geometry,g2=new T.BufferGeometry();g2.setAttribute('position',new T.BufferAttribute(new Float32Array(pos.length?pos:9),3));
       this.water.visible=pos.length>0;this.water.geometry=g2;old2.dispose();this.dirty=true;
     }
