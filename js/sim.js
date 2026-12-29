@@ -142,7 +142,11 @@ void main(){ int i=int(gl_FragCoord.x); vec2 p=i<2?uPts.xy:i==2?uPts.zw:uPt2; if
   }
   if(i==10){
     vec2 qHit=(texelFetch(tP1,ivec2(0),0).xz/${W}+.5)*float(N)-.5;
-    o=vec4(bl(tA,qHit).y,bl(tV,qHit).xy,0.);
+    // Свободный канал 43: доля мокрых соседей под ногами, до интерполяции глубины.
+    vec2 foot=(uPts.xy/${W}+.5)*float(N)-.5,f=fract(foot);
+    ivec2 b=ivec2(floor(foot));
+    vec4 wet=smoothstep(.004,.019,vec4(rd(tA,b).y,rd(tA,b+ivec2(1,0)).y,rd(tA,b+ivec2(0,1)).y,rd(tA,b+1).y));
+    o=vec4(bl(tA,qHit).y,bl(tV,qHit).xy,mix(mix(wet.x,wet.y,f.x),mix(wet.z,wet.w,f.x),f.y));
     return;
   }
   if(i>=8){

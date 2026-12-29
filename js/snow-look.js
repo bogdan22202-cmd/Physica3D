@@ -30,7 +30,7 @@ vec3 snowCover(vec3 c,float depth,float hx,float can,float dist,vec3 gn,vec3 V,v
   float close=1.-smoothstep(14.,46.,dist); vec4 fine=vec4(.5,.5,.42,.5);
   if(close>.01)fine=mix(fine,snowTex(p*.47,gx.xz*.47,gy.xz*.47),close);
   // Камни и корни торчат там, где снег тонкий или склон крутой.
-  float lay=smoothstep(.0,.12,depth-.05+(mid.z-.42)*.16-(hx-.45)*.10)*smoothstep(.50,.72,gn.y+(mid.z-.42)*.45-(hx-.5)*.22);
+  float lay=smoothstep(.003,.084,depth+(mid.z-.42)*.04-(hx-.45)*.025)*smoothstep(.50,.72,gn.y+(mid.z-.42)*.45-(hx-.5)*.22);
   if(lay<.004)return c;
   vec2 tilt=(big*vec2(.16,.30)+(mid.xy*2.-1.)*vec2(.45,.85))*W+(fine.xy*2.-1.)*.62*close;
   float hole=0.,rim=0.,lit=1.; vec2 tc=abs(p-uTrailCenter);
@@ -42,7 +42,10 @@ vec3 snowCover(vec3 c,float depth,float hx,float can,float dist,vec3 gn,vec3 V,v
     if(hole>.02&&dist<30.){ vec2 sd=uSun.xz/max(length(uSun.xz),.05); float el=uSun.y/max(length(uSun.xz),.05);
       for(int k=1;k<=4;k++){ float s=.028*float(k); lit=min(lit,1.-smoothstep(-.01,.03,(t-trailAt(p+sd*s))*${TRAIL.depth.toFixed(3)}-s*el)); } }
   }
-  vec3 n=normalize(gn+vec3(tilt.x,0.,tilt.y));
+  // Наклон самого сугроба поверх сглаженной нормали земли.
+  vec3 face=cross(gx,gy);
+  vec3 bank=face*sign(face.y)/max(length(face),1e-9);
+  vec3 n=normalize(mix(gn,bank,.72*close)+vec3(tilt.x,0.,tilt.y)*.68);
   float pit=clamp((mid.z-.42)*1.1+(fine.z-.42)*1.3*close,-.5,.5);
   // Свежий снег светлый и холодный, в ямках синеет, наст чуть темнее.
   vec3 al=mix(vec3(.47,.57,.72),vec3(.75,.80,.86),clamp(.58+pit*1.25+rim*.35,0.,1.));
@@ -51,7 +54,11 @@ vec3 snowCover(vec3 c,float depth,float hx,float can,float dist,vec3 gn,vec3 V,v
   float litter=can*smoothstep(.60,.78,fine.w+.25*(mid.w-.5))*close; al=mix(al,vec3(.10,.075,.045),litter*.75);
   float nl=dot(n,uSun),shade=sh*lit; vec3 blue=vec3(.80,.95,1.22);
   vec3 light=uSunC*(max(nl,0.)*shade*1.12+.045*open*blue)+amb(n)*blue*ao*(1.-.42*hole)*(.82+.6*pit)+fireLit(vP,n);
-  vec3 r=al*light;
+  float damp=smoothstep(-.36,.0,vD)*(1.-smoothstep(.02,.22,depth));
+  al*=mix(vec3(.72,.84,.98),vec3(.97,.98,1.),smoothstep(.08,.86,depth));
+  al=mix(al,vec3(.19,.32,.41),damp*.74);
+  float soft=pow(1.-clamp(dot(n,V),0.,1.),3.)*max(nl,0.)*shade;
+  vec3 r=al*light+uSunC*.08*soft*(1.-damp);
   // Искры: отдельные кристаллы вспыхивают, когда смотришь под нужным углом.
   if(uTier>0&&dist<26.&&shade>.05){ float px=max(length(gx.xz),length(gy.xz)),f=exp2(floor(-log2(max(px*2.4,.004)))); vec2 q=p*f,i=floor(q),o=fract(q)-.5; vec3 h=fract(vec3(i.xyx)*vec3(.1031,.1030,.0973)); h+=dot(h,h.yzx+33.33); h=fract((h.xxy+h.yzz)*h.zyx);
     vec3 m=normalize(n+(h*2.-1.)*.75); float s=pow(max(dot(m,normalize(V+uSun)),0.),260.)*step(.80,fract(h.x*17.+h.y*5.))*(1.-smoothstep(.15,.45,length(o))); r+=uSunC*shade*s*2.6*(1.-smoothstep(12.,26.,dist)); }

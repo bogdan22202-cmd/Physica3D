@@ -2,13 +2,21 @@ import {timberPoints} from './timber.js';
 import {Sheet,strikeIce,rng,inside,measure,triangulate} from './fracture.js';
 // Metres, seconds. Keep the surface functions in sync with WINTER_GLSL.
 const smooth=(a,b,x)=>{const t=Math.max(0,Math.min(1,(x-a)/(b-a)));return t*t*(3-2*t);};
-export function snow(x,z,y,d){
-  return (.51+.24*Math.sin(.23*x+.14*z)+.17*Math.cos(.38*z-.1*x))*smooth(0,1,y)*(1-smooth(0,.05,d));
+export function snow(x,z,y,d,wet=1){
+  // Не размазываем глубину соседнего русла по сухому берегу.
+  const cover=1+(wet-1)*smooth(.25,1.5,y);
+  const wash=cover*smooth(.006,.13,d/Math.max(.01,cover));
+  // Длинные надувы по ветру и короткие гребни со сдвигом фазы.
+  const u=.90*x-.44*z,v=.44*x+.90*z;
+  const ridge=.5+.5*Math.sin(.84*v+.93*Math.sin(.47*u)+.41*Math.cos(.83*u+.32*v));
+  const field=.5+.5*Math.sin(.23*x+.14*z+.64*Math.cos(.29*z));
+  return (.14+.37*field+(.27+.68*field)*ridge*ridge+.09*Math.cos(.38*z-.1*x))
+    *smooth(0,1,y)*(1-smooth(.12,.52,wash));
 }
 export function ice(x,z,y,d,speed){
   // Дно ниже уровня моря это море: прибой поднимает воду выше 0.4 м, но солёная волна не замерзает.
   if(y<.4 || d<.08)return 0;
-  const h=(.15+.073*Math.sin(.3*x)+.05*Math.cos(.42*z))*(1-smooth(.4,2.6,speed))*smooth(.05,.6,y-d);
+  const h=Math.min(d,.17+.065*Math.sin(.3*x)+.046*Math.cos(.42*z)+.034*(1-smooth(.08,.5,d)))*(1-smooth(.65,3,speed))*smooth(.05,.6,y-d);
   return h<.025?0:h;
 }
 export const WINTER_GLSL=`
@@ -18,12 +26,18 @@ float bow(vec2 p){
   vec2 d=p-uFlex.xy;
   return uFlex.z*exp(-dot(d,d)*.53);
 }
-float snowDepth(vec2 p,float y,float d){
-  return (.51+.24*sin(.23*p.x+.14*p.y)+.17*cos(.38*p.y-.1*p.x))*smoothstep(0.,1.,y)*(1.-smoothstep(0.,.05,d));
+float snowDepth(vec2 p,float y,float d,float wet){
+  float cover=mix(1.,wet,smoothstep(.25,1.5,y));
+  float wash=cover*smoothstep(.006,.13,d/max(.01,cover));
+  vec2 w=mat2(.90,.44,-.44,.90)*p;
+  float ridge=.5+.5*sin(.84*w.y+.93*sin(.47*w.x)+.41*cos(.83*w.x+.32*w.y));
+  float field=.5+.5*sin(.23*p.x+.14*p.y+.64*cos(.29*p.y));
+  return (.14+.37*field+(.27+.68*field)*ridge*ridge+.09*cos(.38*p.y-.1*p.x))
+    *smoothstep(0.,1.,y)*(1.-smoothstep(.12,.52,wash));
 }
 float iceDepth(vec2 p,float y,float d,float speed){
   if(y<.4||d<.08)return 0.;
-  float h=(.15+.073*sin(.3*p.x)+.05*cos(.42*p.y))*(1.-smoothstep(.4,2.6,speed))*smoothstep(.05,.6,y-d);
+  float h=min(d,.17+.065*sin(.3*p.x)+.046*cos(.42*p.y)+.034*(1.-smoothstep(.08,.5,d)))*(1.-smoothstep(.65,3.,speed))*smoothstep(.05,.6,y-d);
   return h<.025?0.:h;
 }`;
 export function material(a,wood){

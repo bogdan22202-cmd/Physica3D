@@ -199,8 +199,9 @@ function moveWalk(dt) {
   S.room=inn;
   const w=sim.winter, deck=floorAt(sim.parts,me,ground),wood=deck>ground&&deck>=level;
   const winter=w.active&&sim.ready&&!wood;
-  const drift=winter&&!shelter(inn)?snow(me.x,me.z,ground,water):0;
-  const h=winter&&!own&&!sim.tsu&&!(sim.flood>0)?ice(me.x,me.z,level,water,Math.hypot(vx,vz)):0;
+  const bank=winter&&!own&&ground>=1.5;
+  const drift=winter&&!shelter(inn)?snow(me.x,me.z,ground,water,own?1:a[43]):0;
+  const h=winter&&!own&&(!bank||a[43]>.52)&&!sim.tsu&&!(sim.flood>0)?ice(me.x,me.z,level,water,Math.hypot(vx,vz)):0;
   const impact=me.vy<-3?Math.min(4,-me.vy*.5):0;
   const running=keys.has('ShiftLeft');
   let f = (keys.has('KeyW') || keys.has('ArrowUp')) - (keys.has('KeyS') || keys.has('ArrowDown')) - me.my, r = (keys.has('KeyD') || keys.has('ArrowRight')) - (keys.has('KeyA') || keys.has('ArrowLeft')) + me.mx;
@@ -218,7 +219,7 @@ function moveWalk(dt) {
     }
   }
   if(raft&&!afloat&&!raft.sunk){raft.sunk=true;w.kick(raft,{x:me.x,z:me.z,power:1.4});} // маленькая льдина уходит из-под ног
-  const frozen=h>0&&(!hollow||afloat),depth=frozen||wood?0:water,swim=clamp((depth-.5)/.9,0,1),fell=-me.vy;
+  const frozen=h>0&&(!hollow||afloat),depth=frozen||wood||(bank&&a[43]<=.52)?0:water,swim=clamp((depth-.5)/.9,0,1),fell=-me.vy;
   me.depth=depth;me.flow=Math.hypot(vx,vz);me.run=running&&l>.02;
   const onIce=frozen&&me.y<=level+.05&&me.y>=level-.32&&me.vy<=0;
   const sag=afloat?level-w.top(raft,me.x,me.z):w.bend(dt,me.x,me.z,onIce&&!hollow?h:0,
@@ -227,7 +228,7 @@ function moveWalk(dt) {
   const info=$('winterInfo'),label=h?(frozen?afloat?'Льдина '+Math.round(raft.mass)+' кг':'Лёд '+Math.round(100*h)+' см'+(w.cracked(me.x,me.z)?' · трещины':''):raft?'Льдина не держит':'Полынья'):
     drift>.03?'Снег '+Math.round(drift*100)+' см':'';
   info.hidden=!label;if(info.textContent!==label)info.textContent=label;
-  const sp = (running ? 11 : 5.5) * (drift>.03 ? .78-drift*(packed ? .25 : .56) : 1) * (1 - swim * 0.55) * (sim.carried ? .7 : sim.lifted ? heavy(sim.lifted) : 1), s = Math.sin(me.yaw), c = Math.cos(me.yaw), push = clamp(depth / 0.9, 0, 1) * 0.85;
+  const sp = (running ? 11 : 5.5) * (drift>.03 ? Math.max(.19,.78-drift*(packed ? .25 : .56)) : 1) * (1 - swim * 0.55) * (sim.carried ? .7 : sim.lifted ? heavy(sim.lifted) : 1), s = Math.sin(me.yaw), c = Math.cos(me.yaw), push = clamp(depth / 0.9, 0, 1) * 0.85;
   const from={x:me.x,z:me.z};
   const grip=frozen?1-Math.exp(-dt*3.6):1;
   w.dx+=((c*r-s*f)*sp+vx*push-w.dx)*grip;
@@ -240,7 +241,7 @@ function moveWalk(dt) {
   if(me.y===0)me.y=foot;
   if(me.y<=foot+.05&&me.vy<=0&&depth<1.1){
     w.travel+=l>.02?Math.hypot(me.x-from.x,me.z-from.z):0;
-    if(impact||w.travel>=(running?2.1:1.42)-drift*.83){
+    if(impact||w.travel>=Math.max(.55,(running?2.1:1.42)-drift*.83)){
       w.travel=0;
       const kind=frozen?'ice':drift>.03?'snow':material(a,wood);
       sound.step(kind,impact ? 1 : running ? .8 : .58);

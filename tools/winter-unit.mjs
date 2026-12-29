@@ -12,6 +12,20 @@ assert.equal(ice(0,0,4,1,3),0);
 assert.equal(ice(0,0,1.2,1.5,0),0); // прибой у берега: дно ниже моря
 assert(ice(0,0,4,1,0)>ice(0,0,4,1,1));
 
+// Плёнка воды, мокрый наст и затопление. На сухой стороне глубина
+// из соседней клетки реки не должна срезать сугроб целиком.
+const dry=snow(6,0,5,0),slush=snow(6,0,5,.05);
+assert.equal(snow(6,0,5,.015),dry);
+assert(slush>0&&slush<dry);
+assert.equal(snow(6,0,5,.2,.1),dry);
+assert.equal(snow(6,0,5,1,.6),0);
+const field=Array.from({length:4096},(_,i)=>snow(i%64,Math.floor(i/64),5,0));
+assert(Math.min(...field)>.04 && Math.min(...field)<.15);
+assert(Math.max(...field)>1.25 && Math.max(...field)<1.56);
+assert(ice(0,0,4,.09,0)<=.09);
+assert(ice(0,0,4,.3,2.25)>.025);
+assert.equal(ice(0,0,4,.07,0),0);
+
 function fracture(fps,h,run=false,carry=false,impact=0){
   const w=new Winter();
   for(let i=1;i<=fps*10;i++){
