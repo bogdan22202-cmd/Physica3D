@@ -1,8 +1,8 @@
 import {SIDE} from './bank.js';
-import {MAX_CHIPS} from './winter.js';
+import {MAX_CHIPS,PILE} from './winter.js';
 import {COMMON} from './shaders.js';
 import {ICE_GLSL,CUT_GLSL,CUTS} from './ice-look.js';
-import {TRAIL,bootprint} from './snow-look.js';
+import {TRAIL,GUST,bootprint} from './snow-look.js';
 import {WORLD} from './island.js';
 import * as T from '../lib/three.min.js';
 
@@ -84,6 +84,7 @@ export class WinterView{
     const field=new T.DataTexture(new Uint8Array(4*SIDE*SIDE),SIDE,SIDE,T.RGBAFormat,T.UnsignedByteType);
     field.minFilter=field.magFilter=T.LinearFilter;field.needsUpdate=true;
     u.tBank={value:field};u.uPatch={value:new T.Vector4()};
+    this.view=view;u.uPile={value:0};u.uGust={value:new T.Vector2()};
     u.uWinter={value:0};u.uFreeze={value:0};
     u.uFlex={value:new T.Vector4()};u.uTier??={value:view.tier??2};
     // Ближняя карта хранит линии, дальняя только полыньи.
@@ -116,20 +117,28 @@ export class WinterView{
       u.tBank.value.image.data.set(b.bytes);u.tBank.value.needsUpdate=true;
     }
     u.uPatch.value.set(b.x,b.z,SIDE,w.cold);
+    u.uPile.value=1+PILE*w.pile;
+    // Позёмка бежит только при заметном ветре и порывами.
+    const wind=this.view?.weather?.vec;
+    if(wind){
+      const g=u.uGust.value,along=-(wind.x*GUST[0]+wind.y*GUST[1]);
+      g.x=(g.x+dt*(along<0?1:-1)*(2.5+3.2*wind.z))%4000;
+      g.y=Math.max(0,Math.min(1,(wind.z-.62)/1.3));
+    }
     const f=w.flex;
     u.uFlex.value.set(f.x,f.z,f.depth,f.v);
     const center=u.uTrailCenter.value;
     const moved=this.state!==w||Math.abs(cam.x-center.x)>6||Math.abs(cam.z-center.y)>6;
-    if(moved||this.rev!==w.revision){
+    if(moved||this.rev!==w.revision||w.tracks.length&&Math.floor(w.fall*24)!==this.layer){
       // Новый след дорисовываем к прежним, всю карту собираем заново только на новом месте.
       // После вытеснения старого следа убираем и его рисунок.
-      const rebuild=moved||w.revision-this.rev>w.tracks.length||w.revision<this.rev||this.first!==w.tracks[0];
+      const rebuild=moved||w.revision-this.rev>w.tracks.length||w.revision<this.rev||this.first!==w.tracks[0]||w.tracks.length&&Math.floor(w.fall*24)!==this.layer;
       const fresh=rebuild?w.tracks:w.tracks.slice(this.rev-w.revision);
-      this.first=w.tracks[0];
+      this.first=w.tracks[0];this.layer=Math.floor(w.fall*24);
       if(moved)center.set(cam.x,cam.z);
       if(rebuild)this.data.fill(TRAIL.flat);
       this.state=w;this.rev=w.revision;
-      for(const t of fresh)bootprint(this.data,t,center);
+      for(const t of fresh)bootprint(this.data,t,center,1-(w.filled?.(t)||0));
       u.tTrail.value.needsUpdate=true;
     }
     for(let i=0;i<4;i++){const h=w.hits[i];h?u.uHits.value[i].set(h.x,h.z,h.age,h.r):u.uHits.value[i].set(0,0,99,0);}

@@ -37,7 +37,7 @@ $('season').onchange=e=>{
     const url=new URL(location.href);url.searchParams.delete('season');
     history.replaceState(history.state,'',url);
   }
-  if(sim){sim.winter.active=winterMode;sim.winter.reset();sim.winter.thaw();sim.winter.bank.cells.clear();sim.winter.bank.bytes.fill(0);sim.winter.bank.rev++;sim.edited=true;}
+  if(sim){sim.winter.active=winterMode;sim.winter.reset();sim.winter.thaw();sim.winter.pile=0;sim.winter.bank.cells.clear();sim.winter.bank.bytes.fill(0);sim.winter.bank.rev++;sim.edited=true;}
   seasonUI();
 };
 const nextFrame = () => new Promise((r) => requestAnimationFrame(r));
@@ -159,6 +159,7 @@ function tick(dt, elapsed=dt) {
     const air=-7+4*Math.sin((hour-8)*Math.PI/12)-3*view.weather.at(view.cam.position.x,view.cam.position.z);
     const beforeCold=sim.winter.cold;
     sim.winter.climate(physicsDt,air);
+    sim.winter.snowfall(physicsDt,view.weather.at(S.walk?me.x:orb.x,S.walk?me.z:orb.z),view.weather.vec.z);
     if(sim.winter.cold!==beforeCold)sim.edited=true;
     sim.winter.stress(physicsDt,(event,site)=>{
       iceEvent(event,site);
@@ -250,7 +251,7 @@ function moveWalk(dt) {
       w.travel=0;
       const kind=frozen?'ice':drift>.03?'snow':material(a,wood);
       sound.step(kind,impact ? 1 : running ? .8 : .58);
-      if(kind==='snow'){w.stamp(me.x,me.z,me.yaw,running||impact>0);sim.edited=true;}
+      if(kind==='snow'){w.stamp(me.x,me.z,me.yaw,running||impact>0);sim.edited=true;const n=impact?20:running?11:drift>.35?5:0;if(n)view.held.burst(me.x+s*.1,ground+drift*.9,me.z+c*.1,[1.35,1.42,1.5],n,impact?2.4:running?1.9:1.1,.011,ground+drift*.8);}
     }
   } // в глубокой воде плывём
   if (me.y <= foot + 0.05) { const up = (foot - me.y) * Math.min(1, dt * 14); me.y += me.y >= ground - 0.05 ? Math.min(up, 5 * dt) : up; /* накрыло водой: всплываем, а не выскакиваем */ if (life && fell > 0 && depth < 1) life.land(fell); me.vy = !life?.dead && (keys.has('Space') || me.jump) ? 5.2 : 0; if (me.vy) me.y += 0.07; me.jump = false; } else me.vy -= 14 * dt;

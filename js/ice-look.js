@@ -12,13 +12,29 @@ vec3 snowRunoff(vec3 water,vec2 p,float load,vec3 light){
   float cover=smoothstep(rim-.04,rim+.05,clods+.12*(grit-.5))*smoothstep(.008,.18,load);
   return mix(water,vec3(.66,.78,.86)*light*(.66+.53*grit),cover*.94);
 }
-vec3 bankSlush(vec3 water,vec2 p,float d,float bed,float speed,float lit){
-  if(d>=.08||bed<.4||speed>=3.85)return water;
-  float grain=textureLod(tNoise,p*.16,0.).r*.67+textureLod(tNoise,p*1.6,0.).g*.33;
-  float wet=smoothstep(.0,.09,d+(grain-.5)*.09);
-  vec3 crust=mix(vec3(.29,.41,.53),vec3(.046,.10,.16),wet);
-  float amount=(1.-smoothstep(3.,3.85,speed))*(.36+.56*grain);
-  return mix(water,crust*(uAmbT+uSunC*max(.0,uSun.y)*lit),amount);
+// Кромка у берега: рваная корка смёрзшегося снега с резким краем, между пятнами видно то, что под ней.
+// Её рисуют и земля, и вода. want: сколько места занять, rgb: цвет, a: есть ли корка.
+vec4 shoreCrust(vec2 p,float want,vec3 light){
+  float n1=texture(tNoise,p*.083).r,n2=texture(tNoise,p*.47).g,n3=texture(tNoise,p*1.9).r,n4=texture(tNoise,p*6.3).g;
+  float n=n1*.34+n2*.34+n3*.22+n4*.10,over=n-mix(.86,.14,want),e=max(fwidth(n),.006);
+  float a=smoothstep(-e,e*1.4,over);if(a<.004)return vec4(0.);
+  // Край корки тоньше и темнее от воды, дальше сухой наст с зерном.
+  float dry=smoothstep(.0,.13,over),grain=n3*.45+n4*.55;
+  vec3 al=mix(vec3(.25,.38,.49),vec3(.62,.70,.79),dry)*(.62+.72*grain);
+  return vec4(al*light,a);
+}
+vec3 bankSlush(vec3 water,vec2 p,float d,float bed,float speed,float lit,out float solid){
+  solid=0.;
+  if(d>=.14||bed<.4||speed>=3.85)return water;
+  vec4 k=shoreCrust(p,(1.-smoothstep(1.6,3.85,speed))*mix(.74,.40,smoothstep(.0,.13,d)),uAmbT+uSunC*max(.0,uSun.y)*lit);
+  solid=k.a*(1.-smoothstep(.10,.14,d));
+  return mix(water,k.rgb,solid);
+}
+float powder(vec2 p,float dist){
+  if(uGust.y<.01)return 0.;
+  const vec2 D=vec2(-.863,-.505);float a=dot(p,D)-uGust.x,b=dot(p,vec2(-D.y,D.x))+.9*sin(a*.11)+.35*sin(a*.31+p.x*.2);
+  float n=textureLod(tNoise,vec2(a*.011,b*.085),0.).r*.62+textureLod(tNoise,vec2((a-uGust.x*.30)*.052,b*.36),0.).g*.38;
+  return smoothstep(.55,.80,n+.16*uGust.y)*uGust.y*(1.-smoothstep(60.,170.,dist));
 }
 struct Ice{ vec3 al; vec2 slope; float snow; };
 // Насколько взгляд смещается вбок, пока проходит лёд насквозь.
@@ -39,6 +55,7 @@ vec2 iceSeam(vec2 p,vec2 shift,float gap,float turn,float seed,float px,float wo
 float iceBubbles(vec2 p,vec2 shift,float px,int layers){
   float fade=1.-smoothstep(.010,.035,px),sum=0.;
   if(fade<=0.)return 0.;
+  if(layers<1)return 0.;
   float patch_=smoothstep(.50,.66,textureLod(tNoise,p*.031+.4,0.).g);
   for(int k=0;k<layers;k++){
     float depth=.18+.27*float(k);
@@ -81,7 +98,7 @@ Ice iceSkin(vec2 p,vec2 shift,float h,float px,float soak,int layers){
   s=max(s,iceSeam(p,shift,9.7,1.42,5.1,px,wob*.8));
   if(layers>1)s=max(s,iceSeam(p,shift,5.9,2.47,9.3,px,wob*1.2));
   al=mix(al,vec3(.38,.68,.76),s.x*.62);
-  al=mix(al,vec3(.62,.78,.83),iceBubbles(p,shift,px,layers)*.78);
+  al=mix(al,vec3(.62,.78,.83),iceBubbles(p,shift,px,h<.09?1:layers)*.78);
   al=mix(al,vec3(.72,.88,.93),s.y*.85);
   // Царапины от позёмки и изморозь: вблизи гладкий лёд не должен быть одноцветным.
   float near_=1.-smoothstep(.006,.04,px);
@@ -96,6 +113,16 @@ Ice iceSkin(vec2 p,vec2 shift,float h,float px,float soak,int layers){
   vec2 w=mat2(.90,.44,-.44,.90)*p;
   float drift=texture(tNoise,w*vec2(.013,.034)).r*.60+texture(tNoise,w*vec2(.050,.11)+.3).g*.27+texture(tNoise,w*vec2(.31,.62)).r*.13;
   float snow=smoothstep(.480,.520,drift+(fine-.5)*.07+(grit-.5)*.05+(texture(tNoise,p*3.3).g-.5)*.05*(1.-smoothstep(.008,.05,px))),dust=smoothstep(.43,.51,drift)*.13*fine;
+  // Вблизи: мелкие комки рвут край снега, зёрна дают свет и тень от солнца. Без этого снег под ногами мутный.
+  float crisp=1.-smoothstep(.004,.022,px),lump=.5,relief=0.;
+  if(crisp>0.){
+    vec2 sd=normalize(uSun.xz+1e-4);
+    float a=textureLod(tNoise,p*3.7,0.).r,b=textureLod(tNoise,p*11.,0.).g;
+    lump=a*.55+b*.45;
+    relief=((a-textureLod(tNoise,p*3.7+sd*.05,0.).r)*.9+(b-textureLod(tNoise,p*11.+sd*.05,0.).g)*.7)*crisp;
+    float cut=drift+(fine-.5)*.07+(grit-.5)*.05+(lump-.5)*.085;
+    snow=mix(snow,smoothstep(.496,.509,cut),crisp);
+  }
   snow=max(snow*(.72+.25*fine+.28*grit),dust);
   vec2 ridge=texture(tWaves,w*vec2(.045,.16)).xy-.5;
   // Вода, выплеснутая из пролома, превращает снег в тёмную кашу.
@@ -103,7 +130,7 @@ Ice iceSkin(vec2 p,vec2 shift,float h,float px,float soak,int layers){
   snow*=1.-.80*soak;al*=1.-.30*soak;
   // Зерно и наст: снег на льду не гладкая белая краска, а плотная корка с тенью в ямках.
   float crust=texture(tNoise,w*vec2(.55,1.25)).g,grain=mix(texture(tNoise,p*3.1).r,.5,smoothstep(.006,.05,px));
-  al=mix(al,mix(vec3(.44,.56,.70),vec3(.70,.78,.86),clamp(drift*.5+crust*.45+(grain-.5)*.55+.10,0.,1.)),clamp(snow*(.80+.35*crust),0.,1.));
+  al=mix(al,mix(vec3(.44,.56,.70),vec3(.70,.78,.86),clamp(drift*.5+crust*.45+(grain-.5)*.55+.10+(lump-.5)*.75*crisp-relief*1.5,0.,1.)),clamp(snow*(.80+.35*crust),0.,1.));
   vec2 slope=(texture(tWaves,p*.034).xy-.5)*.055+(texture(tWaves,p*.31).xy-.5)*.030*(1.-smoothstep(.01,.06,px));
   return Ice(al,mix(slope,ridge*.55,clamp(snow,0.,1.)),clamp(snow,0.,1.));
 }

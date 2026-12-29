@@ -137,7 +137,7 @@ void main(){ vec2 g=position.xz, w=aN.xy+g*aN.z; float d=length(vec3(w-uCam.xz,u
   vP=vec3(w.x,h.y,w.y); vD=edgeDepth;
   vDrift=0.;
   if(uWinter>.5){
-    vDrift=snowDepth(w,h.y,vRawDepth,h.z)*(1.-localBank.r);
+    vDrift=snowDepth(w,h.y,vRawDepth,h.z)*(1.-localBank.r)*uPile;
     vec2 tc=abs(w-uTrailCenter);
     float nearTrail=1.-smoothstep(12.,15.5,max(tc.x,tc.y));
     float dent=nearTrail>0.?trailAt(w)*nearTrail:0.;
@@ -223,10 +223,10 @@ void main(){ vec3 gx=dFdx(vP),gy=dFdy(vP); vec2 uv=vP.xz/${W}+.5; float dist=len
   float rv=smoothstep(.02,.10,b.y)*smoothstep(.6,1.,vP.y+b.y)*smoothstep(.72,.95,dist/uFin); if(rv>0.){ vec2 rp=texture(tWaves,vP.xz*.09-g.xy*uFlowClock*.02).xy*2.-1.; vec3 wn=normalize(vec3(-a.z-rp.x*.10,1.,-a.w-rp.y*.10)), R=reflect(-V,wn); R.y=abs(R.y); float F=.03+.97*pow(1.-clamp(dot(wn,V),0.,1.),5.); vec3 tb=mix(vec3(.014,.145,.142),vec3(.215,.140,.076),mud(g.w)*.92);
     vec3 wc=mix(c*exp(-vec3(.5,.14,.12)*b.y*2.5),tb*(uSunC*.6*sh+uAmbT),.55+.35*smoothstep(.1,1.2,b.y)); wc=mix(wc,sky(normalize(R)),F); float fc=smoothstep(.12,.95,b.z); if(fc>.01){ vec2 fv=g.xy*min(1.,3./max(length(g.xy),.01))*2.4, fq=vP.xz*.075; float p1=fract(uFlowClock/2.4), p2=fract(uFlowClock/2.4+.5); vec2 fx=gx.xz*.075, fy=gy.xz*.075; float ft=mix(textureGrad(tMat,vec3(fq-fv*(p1-.5)*.075,5.),fx,fy).z,textureGrad(tMat,vec3(fq-fv*(p2-.5)*.075+.37,5.),fx,fy).z,abs(p1*2.-1.)); /* пена издалека: узор, а не белое пятно */ fc=mix(smoothstep(1.-fc,1.35-fc*.75,ft+.22),fc*.55,smoothstep(250.,1400.,dist)); wc=mix(wc,(uSunC*.55*sh+uAmbT)*.62*mix(vec3(1.),vec3(.78,.62,.46),mud(g.w)*.8),fc*(.5+.6*ft)); } c=mix(c,wc,rv); }
   if(uWinter>.5){
-    // Мокрые остатки у самой кромки перекрывают полосу голой земли.
-    if(house<1.5&&vD<.14&&vP.y>.32){
-      float film=(1.-smoothstep(.02,.14,vD))*max(smoothstep(-.34,-.065,vD),vPack.z*smoothstep(-.60,-.12,vD))*smoothstep(.40,.70,gn.y)*(1.-smoothstep(.01,.16,vDrift));
-      c=mix(c,mix(vec3(.26,.38,.46),vec3(.12,.24,.29),smoothstep(-.13,.025,vD))*(.92+.16*n1.r)*(amb(gn)+uSunC*max(0.,dot(gn,uSun))*sh),film);
+    // Полоса у воды, где снег подтаял и осел: рваная корка вместо голой земли, у самой кромки в ней больше просветов.
+    if(house<1.5&&vD<.14&&vP.y>.32&&vDrift<.30&&dist<260.){
+      float want=(1.-smoothstep(.10,.30,vDrift))*smoothstep(.40,.70,gn.y)*mix(.93,.66,smoothstep(-.45,.0,vD))*(1.-.30*smoothstep(.9,3.2,length(g.xy)));
+      if(want>.05){ vec4 k=shoreCrust(vP.xz,want,amb(gn)+uSunC*max(0.,dot(normalize(gn+vec3(n.x-gn.x,0.,n.z-gn.z)*.5),uSun))*sh); c=mix(c,k.rgb,k.a); }
     }
     c=snowCover(c,vDrift*(house>1.5?0.:1.),hx,can,dist,gn,V,gx,gy,li.x,sh,ao);
     if(uFreeze>.5&&rv>0.&&layerIce(vP.xz,b.x+vRawDepth,vRawDepth,length(g.xy),vPack.x)>0.)
@@ -329,7 +329,7 @@ void main(){ if(vD<.004) discard; vec4 room=roomAt(vP.xz); if(room.a>.5&&vP.y>ro
   float slab=0.;
   if(uFreeze>.5){
     // Глубина из симуляции, без волн, прогиба плиты и продления берега.
-    c=bankSlush(c,vQ,vBedFoam.z,vBedFoam.x,sp,li);
+    float solid; c=bankSlush(c,vQ,vBedFoam.z,vBedFoam.x,sp,li,solid); slab=solid*smoothstep(.004,.012,d);
     float h=layerIce(vQ,vBedFoam.x+vBedFoam.z,vBedFoam.z,sp,vPack.x);
     if(h>0.){
       // Взгляд проходит сквозь лёд: трещины и пузыри внутри смещаются с толщиной и углом.
@@ -352,7 +352,7 @@ void main(){ if(vD<.004) discard; vec4 room=roomAt(vP.xz); if(room.a>.5&&vP.y>ro
         ring+=delta/max(r,.05)*sin(r*11.-hit.z*7.)*.30*exp(-hit.z*.8)*(1.-smoothstep(hit.w,hit.w+2.,r));
       }
       if(!hole){
-        slab=smoothstep(.004,.025,d);
+        slab=max(slab,smoothstep(.004,.025,d));
         Ice skin=iceSkin(vQ,shift,h,px,soak,layers);
         vec3 crack=iceCracks(vQ,shift,px,uTier>0?3:1,false);
         skin.al=mix(skin.al,vec3(.25,.52,.60),min(crack.y,1.)*.62*(1.-.72*skin.snow));
@@ -361,6 +361,7 @@ void main(){ if(vD<.004) discard; vec4 room=roomAt(vP.xz); if(room.a>.5&&vP.y>ro
         float lip=edge?1.-smoothstep(.003,.014,-rim.d):0.;
         skin.al=mix(skin.al,vec3(.84,.95,1.),lip*.8);
         skin.slope-=1.06*(vQ-uFlex.xy)*bow(vQ);
+        float run=powder(vQ,dist); skin.al=mix(skin.al,vec3(.74,.82,.90),run*.75); skin.snow=max(skin.snow,run*.8);
         c=iceLight(skin,V,li,rc,uSSR>0?.65:0.);
       }else{
         // Под льдом темно: свет доходит только через сам пролом. Стенку льда ищем вдоль взгляда вниз.

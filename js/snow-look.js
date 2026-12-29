@@ -2,8 +2,12 @@
 // Карта следов: сторона в метрах и в точках, flat это нетронутый снег, больше него яма, меньше валик по краю.
 export const TRAIL={span:32,size:1536,flat:90,depth:.13};
 const smooth=(a,b,x)=>{const t=Math.max(0,Math.min(1,(x-a)/(b-a)));return t*t*(3-2*t);};
+// Куда бежит позёмка. Направление постоянное: при повороте вокруг далёкого начала координат узор летел бы вбок.
+export const GUST=[-.863,-.505];
 // Отпечаток ботинка: пятка и подошва с чёткими стенками, вокруг выдавленный снег.
-export function bootprint(data,t,center){
+// left: сколько следа ещё видно, 0 значит засыпан.
+export function bootprint(data,t,center,left=1){
+  if(left<=.02)return;
   const {size,span,flat}=TRAIL,k=size/span,X=(t.x-center.x)*k+size/2,Z=(t.z-center.y)*k+size/2,R=.30*k;
   if(t.kind){
     const dx=t.bx-t.x,dz=t.bz-t.z,len=Math.hypot(dx,dz),pad=t.r+.12;
@@ -16,8 +20,8 @@ export function bootprint(data,t,center){
       const q=j*size+i,edge=d+.012*Math.sin(29*a+13*b)*Math.cos(33*b);
       const dent=1-smooth(-t.r*.68,.018,edge),rim=smooth(.0,.025,edge)*(1-smooth(.025,.10,edge));
       const grooves=t.kind==='trunk'?.92+.06*Math.sin(57*(a*dz-b*dx)/Math.max(.01,len)):1;
-      if(dent>.01)data[q]=Math.max(data[q],flat+(255-flat)*dent*grooves);
-      else if(data[q]<=flat)data[q]=Math.min(data[q],flat*(1-.76*rim));
+      if(dent>.01)data[q]=Math.max(data[q],flat+(255-flat)*dent*grooves*left);
+      else if(data[q]<=flat)data[q]=Math.min(data[q],flat*(1-.76*rim*left));
     }
     return;
   }
@@ -28,8 +32,8 @@ export function bootprint(data,t,center){
     if(d>.09)continue;
     const ragged=.010*Math.sin(41*u+7*t.x)*Math.cos(37*v+5*t.z),hole=1-smooth(-.018,.014,d+ragged);
     const rim=smooth(.004,.022,d)*(1-smooth(.022,.085,d+3*ragged)),q=j*size+i;
-    if(hole>.02)data[q]=Math.max(data[q],flat+(255-flat)*hole*(t.run?1:.78));
-    else if(data[q]<=flat)data[q]=Math.min(data[q],flat*(1-(t.run?.97:.72)*rim));
+    if(hole>.02)data[q]=Math.max(data[q],flat+(255-flat)*hole*(t.run?1:.78)*left);
+    else if(data[q]<=flat)data[q]=Math.min(data[q],flat*(1-(t.run?.97:.72)*rim*left));
   }
 }
 // Подключать в LAND_F: нужны tMat, tNoise, uTier, amb, fireLit.
@@ -64,9 +68,12 @@ vec3 snowCover(vec3 c,float depth,float hx,float can,float dist,vec3 gn,vec3 V,v
     if(hole>.02&&dist<30.){ vec2 sd=uSun.xz/max(length(uSun.xz),.05); float el=uSun.y/max(length(uSun.xz),.05);
       for(int k=1;k<=4;k++){ float s=.028*float(k); lit=min(lit,1.-smoothstep(-.01,.03,(t-trailAt(p+sd*s))*${TRAIL.depth.toFixed(3)}-s*el)); } }
   }
-  // Наклон самого сугроба поверх сглаженной нормали земли.
-  vec3 face=cross(gx,gy);
-  vec3 bank=face*sign(face.y)/max(length(face),1e-9);
+  // Наклон самого сугроба по формуле высоты. По граням сетки его не брать: вокруг следов видны треугольники.
+  vec3 bank=gn;
+  if(close>.01){
+    float s0=snowDepth(p,9.,0.,1.),k=min(depth/max(s0,.05),1.6)/.08;
+    bank=normalize(gn-vec3(snowDepth(p+vec2(.08,0.),9.,0.,1.)-s0,0.,snowDepth(p+vec2(0.,.08),9.,0.,1.)-s0)*k);
+  }
   // На гребне свет рассеивается, в низине снег холоднее и плотнее.
   vec3 n=normalize(mix(gn,bank,.62*close)+vec3(tilt.x,0.,tilt.y)*.48);
   float pit=clamp((mid.z-.42)*1.1+(fine.z-.42)*1.3*close,-.5,.5);
@@ -90,6 +97,8 @@ vec3 snowCover(vec3 c,float depth,float hx,float can,float dist,vec3 gn,vec3 V,v
   // Искры: отдельные кристаллы вспыхивают, когда смотришь под нужным углом.
   if(uTier>0&&dist<26.&&shade>.05){ float px=max(length(gx.xz),length(gy.xz)),f=exp2(floor(-log2(max(px*2.4,.004)))); vec2 q=p*f,i=floor(q),o=fract(q)-.5; vec3 h=fract(vec3(i.xyx)*vec3(.1031,.1030,.0973)); h+=dot(h,h.yzx+33.33); h=fract((h.xxy+h.yzz)*h.zyx);
     vec3 m=normalize(n+(h*2.-1.)*.75); float s=pow(max(dot(m,normalize(V+uSun)),0.),260.)*step(.80,fract(h.x*17.+h.y*5.))*(1.-smoothstep(.15,.45,length(o))); r+=uSunC*shade*s*2.6*(1.-smoothstep(12.,26.,dist)); }
+  // Позёмка: светлые языки сухого снега бегут над поверхностью и на миг прячут рельеф.
+  float dustRun=powder(p,dist)*(1.-damp); if(dustRun>.004)r=mix(r,vec3(.80,.86,.93)*(uSunC*(.30+.45*max(uSun.y,0.))*sh+amb(vec3(0.,1.,0.))),dustRun*.62);
   return mix(c,r,lay);
 }
 `;

@@ -28,7 +28,8 @@ export function ice(x,z,y,d,speed){
   return h<.025?0:h;
 }
 export const WINTER_GLSL=`
-uniform float uWinter,uFreeze;
+uniform float uWinter,uFreeze,uPile;
+uniform vec2 uGust; // путь позёмки в метрах и её сила
 uniform vec4 uFlex;
 float bow(vec2 p){
   vec2 d=p-uFlex.xy;
@@ -66,7 +67,7 @@ export function material(a,wood){
   if(a[34]>.34)return 'gravel';
   return a[33]>.4?'sand':'earth';
 }
-export const MAX_CHIPS=140,MAX_FLOES=110;
+export const MAX_CHIPS=140,MAX_FLOES=110,PILE=.45;
 const ICE=917,WATER=1000,RAYS=8,RINGS=5;
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 // Обычный размер куска: толстый лёд ломается крупнее (длина изгиба растёт как h в степени 3/4).
@@ -80,6 +81,7 @@ export function hitPower(mass,v,h,len=0,r=.12){
 export class Winter {
   constructor(data,seed=Math.floor(Math.random()*4294967296)){
     this.bank=new Bank(data?.bank);this.temp=-7;this.cold=data?.cold??1;
+    this.pile=data?.pile??0;this.fall=data?.fall??0;
     this.rand=rng(seed);
     this.snowContacts=new WeakMap();
     this.tracks=data?.tracks?.slice(-180)||[];
@@ -109,7 +111,7 @@ export class Winter {
   reset(){this.flex={x:0,z:0,v:0,depth:0};this.dx=this.dz=this.travel=0;this.side=1;}
   save(){
     const n=v=>+v.toFixed(3);
-    return {cold:this.cold,bank:this.bank.save(),tracks:this.tracks.slice(),ice:{sheet:this.sheet.data(),holes:this.holes.map(h=>h.poly.map(p=>p.map(n))),
+    return {cold:this.cold,pile:n(this.pile),fall:n(this.fall),bank:this.bank.save(),tracks:this.tracks.slice(),ice:{sheet:this.sheet.data(),holes:this.holes.map(h=>h.poly.map(p=>p.map(n))),
       wounds:this.wounds.map(w=>({...w})),floes:this.pieces.map(p=>({g:p.g.data(),x:n(p.x),z:n(p.z),y:n(p.y),level:n(p.level),h:n(p.h),yaw:n(p.yaw),
         x0:n(p.x0),z0:n(p.z0),yaw0:n(p.yaw0),vx:n(p.vx),vz:n(p.vz),drift:!!p.drift,over:this.pieces.indexOf(p.over),dx:n(p.dx),dz:n(p.dz),spin:n(p.spin)}))}};
   }
@@ -117,7 +119,18 @@ export class Winter {
     const h=ice(x,z,y,d,speed)*this.cold*this.bank.sample(x,z,'age');
     return h<.025?0:Math.min(d,h);
   }
-  snowAt(x,z,y,d,wet=1){return snow(x,z,y,d,wet)*(1-this.bank.sample(x,z,'lost'));}
+  // pile: сколько намело метелью поверх обычного снега, 0..1. Тот же множитель стоит в GRID_V.
+  snowAt(x,z,y,d,wet=1){return snow(x,z,y,d,wet)*(1-this.bank.sample(x,z,'lost'))*(1+PILE*this.pile);}
+  // Насколько засыпан след: свежий 0, под новым снегом 1.
+  filled(t){return clamp((this.fall-(t.f||0))/.5,0,1);}
+  // fall: снегопад над человеком 0..1, wind: сила ветра. Снег прибывает минуты, оседает десятки минут, следы заносит и сухой позёмкой.
+  snowfall(dt,fall,wind=0){
+    if(!(dt>0))return;
+    this.pile=clamp(this.pile+dt*(fall/240-(1-fall)/2400),0,1);
+    this.fall+=dt*(fall/150+.10*Math.max(0,wind-.9)/150);
+    // Полностью засыпанные следы больше не храним.
+    if(this.tracks.length&&this.filled(this.tracks[0])>=1){this.tracks=this.tracks.filter(t=>this.filled(t)<1);this.revision++;}
+  }
   climate(dt,temp){
     if(!(dt>0))return;
     this.temp=temp;
@@ -152,6 +165,7 @@ export class Winter {
     this.record({x:x+.115*this.side*Math.cos(yaw),z:z-.115*this.side*Math.sin(yaw),yaw,run});
   }
   record(t){
+    t.f=+this.fall.toFixed(3);
     this.tracks.push(t);
     if(this.tracks.length>180)this.tracks.shift();
     this.revision++;
