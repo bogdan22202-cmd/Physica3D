@@ -12,7 +12,7 @@ vec4 roomAt(vec2 p){ int n=int(uRoomC.z+.5); if(n<1) return vec4(0.); highp ivec
 `;
 const fours = () => ({ value: Array.from({ length: ROOMS }, () => new T.Vector4()) });
 export const roomUniforms = () => ({ uRoomBits: { value: new Uint32Array(M * M / 32) }, uRoomA: fours(), uRoomB: fours(), uRoomC: { value: new T.Vector3() } });
-const POOL_V = `in vec3 position; uniform mat4 viewMatrix,projectionMatrix; out vec3 vP; void main(){ vP=position; gl_Position=projectionMatrix*viewMatrix*vec4(position,1.); }`;
+const POOL_V = `in vec3 position; uniform mat4 modelMatrix,viewMatrix,projectionMatrix; out vec3 vP; void main(){ vP=(modelMatrix*vec4(position,1.)).xyz; gl_Position=projectionMatrix*viewMatrix*vec4(vP,1.); }`;
 const POOL_F = (COMMON) => `${COMMON} in vec3 vP; out vec4 o; uniform sampler2D tScene,tDepth; uniform vec4 uRes; uniform float uZN; uniform mat4 viewMatrix; float zl(float d){ return 80000.*uZN/(40000.+uZN-(d*2.-1.)*(40000.-uZN)); }
 void main(){ vec3 V=uCam-vP; float dist=length(V); V/=dist; vec2 q=vP.xz; float t=uClock; vec2 s=(texture(tWaves,q*.31+t*vec2(.021,.013)).xy+texture(tWaves,q*.77-t*vec2(.017,.031)).xy-1.)*.16; vec3 n=normalize(vec3(-s.x,1.,-s.y)); if(V.y<0.) n=-n;
   vec2 u=gl_FragCoord.xy*uRes.zw; float zv=-(viewMatrix*vec4(vP,1.)).z, z=zl(texture(tDepth,u).r); vec2 r=clamp(u+s*.12*min(z-zv,1.)/max(zv,.6),uRes.zw,1.-uRes.zw); if(zl(texture(tDepth,r).r)<zv) r=u; float path=max(zl(texture(tDepth,r).r)-zv,0.)*dist/zv;

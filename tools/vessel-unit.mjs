@@ -1,0 +1,28 @@
+// Плот и лодка: node tools/vessel-unit.mjs
+import assert from 'node:assert/strict';
+import { vessel, detach, step, feed, probePoints, PROBES, upright, groups, local, world, smash, pack, unpack, heading } from '../js/vessel.js';
+import { plan, rayParts } from '../js/build.js';
+const deck = (x, z) => ({ kind: 'deck', x, z, y: 0 }), rail = (x, z, ax) => ({ kind: 'panel', low: 1, x, z, y: 0.12, ax });
+const raft = (n = 2, m = 2) => { const L = []; for (let i = 0; i < n; i++) for (let j = 0; j < m; j++) L.push(deck(i * 2, j * 2)); return L; };
+const boat = () => [...raft(2, 3), ...[0, 2].flatMap((x) => [rail(x, -1, 'x'), rail(x, 5, 'x')]), ...[0, 2, 4].flatMap((z) => [rail(-1, z, 'z'), rail(3, z, 'z')])];
+let clock = 0; const run = (b, T, o = {}, sea = () => [-20, 0, 0, 0]) => { let hit = 0; for (let t = 0; t < T; t += 1 / 30) { clock += 1 / 30; const P = probePoints(b); if (Math.round(t * 30) % 2 === 0) feed(b, Float32Array.from(P.flatMap((p) => sea(p.x, p.z, t))), { x: b.x, z: b.z }, b.pr, clock); const e = step(b, 1 / 30, typeof o === 'function' ? o(t) : o); hit = Math.max(hit, e.hit); assert(Number.isFinite(b.x + b.y + b.q[0]), 'числа не должны ломаться'); } return hit; };
+// плавает ровно и держит четверых
+const r = vessel(raft(), { y: 1 }); run(r, 12); assert(Math.abs(r.y) < 0.15 && upright(r) > 0.999, `плот лежит на воде: ${r.y}, ${upright(r)}`); const y0 = r.y;
+const men = (b, m, dx = 0) => ({ load: [{ ...world(b, 1 + dx, 0.12, 1), m }] }); run(r, 8, () => men(r, 320)); assert(r.y < y0 - 0.01 && r.y > -0.2, `под грузом осел: ${r.y}`); const one = vessel(raft(1, 1), { y: 0.2 }); run(one, 8, () => ({ load: [{ ...world(one, 0.8, 0.12, 0), m: 90 }] })); assert(upright(one) < 0.9995 && upright(one) > 0.93, `человек на краю кренит маленький плот: ${upright(one)}`);
+// лодка с бортами держит намного больше плота и тонет, если её залить
+const b = vessel(boat(), { y: 0.3 }); assert(b.holds.length === 1 && b.holds[0].area === 24, `трюм ${JSON.stringify(b.holds.map((h) => h.area))}`); run(b, 10); const by = b.y; run(b, 10, () => ({ load: [{ ...world(b, 1, 0.2, 2), m: 6000 }] })); assert(b.holds[0].water < 0.3 && b.y > by - 0.5 && b.y > -0.6, `шесть тонн на борту: ${b.y}, воды ${b.holds[0].water}`);
+b.holds[0].water = 18; run(b, 6); assert(b.y < by - 0.1, 'залитая лодка сидит глубоко');
+// весло и парус двигают, руль поворачивает, якорь держит
+const o = vessel([...raft(), { kind: 'oar', x: 1, z: 2, y: 0.12 }], { y: 0.2 }); run(o, 3); const z0 = o.z; run(o, 15, { row: { f: 1, r: 0 } }); const went = z0 - o.z; assert(went > 8 && went < 60, `на вёслах ${went.toFixed(1)} м за 15 с`); const h0 = heading(o); run(o, 4, { row: { f: 0, r: 1 } }); assert(Math.abs(Math.sin((heading(o) - h0) / 2)) > 0.25, `поворот ${heading(o) - h0}`);
+const s = vessel([...raft(), { kind: 'sail', x: 1, z: 1, y: 0.12 }], { y: 0.2 }); run(s, 3); const s0 = s.z; run(s, 20, { wind: { x: 0, z: -1, v: 8 } }); const sailed = s0 - s.z; assert(sailed > 20 && upright(s) > 0.9, `под парусом ${sailed.toFixed(1)} м, крен ${upright(s)}`);
+const river = () => [-3, 0, 1.6, 0], a = vessel(raft(), { y: 0.2 }); run(a, 14, {}, river); assert(a.x > 12, `течение несёт: ${a.x}`); a.anchor = { x: a.x, z: a.z }; const ax = a.x; run(a, 20, {}, river); assert(Math.abs(a.x - ax) < 5, `якорь держит: ${a.x - ax}`);
+// волны качают, но не топят; крутая волна цунами переворачивает высокую постройку
+const c = vessel(boat(), { y: 0.3 }), swell = (x, z, t) => [-20, 0.7 * Math.sin(x * 0.12 - t * 1.1), 0, 0]; let low = 1; for (let k = 0; k < 20; k++) { run(c, 1, {}, (x, z, t) => swell(x, z, t + k)); low = Math.min(low, upright(c)); } assert(low < 0.9995 && low > 0.85, `качка ${low}`);
+const tower = () => [...raft(1, 2), ...[-1, 1].flatMap((x) => [0, 2].flatMap((z) => [0.12, 2.32].map((y) => ({ kind: 'panel', x, z, y, ax: 'z' }))))], w = vessel(tower(), { y: 0.3 }); let flat = 1; for (let k = 0; k < 16; k++) { run(w, 1, {}, (x, z, t) => { const f = x - (t + k) * 12 + 60, h = 9 / (1 + Math.exp(f / 3)); return [-6, h, h * 1.3, 0]; }); flat = Math.min(flat, upright(w)); } assert(flat < 0.35, `башню на плоту перевернуло: ${flat}`);
+// берег: садится на землю и не проваливается, удар ломает
+const g = vessel(raft(), { y: 3 }), slam = run(g, 5, {}, (x) => [x * 0.1, x * 0.1, 0, 0]); assert(slam > 5 && Math.abs(g.v[1]) < 0.2 && g.y > g.x * 0.1 - 0.4, `лежит на берегу ${g.y}`); assert(smash(g, 9, [-1, -0.08, -1]).length > 0 && smash(vessel(raft()), 3, [-1, 0, -1]).length === 0);
+// распалось на две части, сохранение, перевод точек, стройка на плаву
+assert(groups([deck(0, 0), deck(2, 0), deck(9, 0)]).length === 2); const d = unpack(JSON.parse(JSON.stringify(pack(o)))); assert(Math.abs(d.x - o.x) < 1e-9 && Math.abs(d.y - o.y) < 1e-6 && d.parts.length === o.parts.length); const p = local(o, world(o, 1, 2, 3)); assert(Math.hypot(p.x - 1, p.y - 2, p.z - 3) < 1e-9);
+const house = detach([{ kind: 'deck', x: 101, z: -57, y: 12.25 }, { kind: 'post', x: 100, z: -58, y: 12.37 }, { kind: 'beam', x: 100, z: -58, y: 14.4, bx: 102, bz: -58, by: 14.4 }]), q = world(house, 0, 0, 0); assert(Math.hypot(q.x - 101, q.y - 12.25, q.z + 57) < 1e-9, 'сорванный дом остаётся на месте');
+const eye = { x: 1, y: 1.9, z: 4.6 }, look = { x: 0, y: -0.6, z: -0.8 }, me = { x: 1, y: 0.12, z: 0 }; const e = plan('panel', null, raft(), { ...eye, z: 2 }, { x: 0, y: -0.92, z: 0.39 }, me, true); assert(e.part?.low && !e.why, JSON.stringify(e)); assert(plan('oar', null, raft(), eye, look, me).part.kind === 'oar'); assert(plan('sail', null, [], eye, look, me).why);
+console.log(`OK: плот и лодка. Весло ${went.toFixed(0)} м за 15 с, парус ${sailed.toFixed(0)} м за 20 с, башню положило до ${flat.toFixed(2)}`);

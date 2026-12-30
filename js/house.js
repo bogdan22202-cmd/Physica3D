@@ -2,7 +2,7 @@
 //  bars: стены и кладка из камней закрывают грани клеток, и поток их обходит (доля грани и высота верха);
 //  rooms: замкнутые стенами комнаты живут на сетке 1 м со своим уровнем воды, она входит через дверь и пролом.
 import { WORLD } from './island.js';
-import { plate } from './build.js';
+import { plate, tall } from './build.js';
 import { radius, half } from './stones.js';
 const H = 2.2, TOP = 0.12, BIN = 0.25, CELLS = 420, clamp = (v, a, b) => Math.min(b, Math.max(a, v)), key = (x, z) => x + ',' + z;
 
@@ -19,7 +19,7 @@ export function bars(parts, stones, N) {
       const o = m.get(u); if (o) { if (bottom <= o[0] + 0.15) { o[0] = Math.max(o[0], top); o[1] = Math.max(o[1], dense); } } else if (bottom <= 0.4) m.set(u, [top, dense]);
     } };
   const low = (y, g) => g === undefined ? 0 : y - g, all = [];
-  for (const p of parts) if (plate(p)) { const X = p.ax === 'x', k = X ? p.x : p.z, at = X ? p.z : p.x, spans = p.open ? [[-1, -0.5], [0.5, 1]] : [[-1, 1]]; for (const [a, b] of spans) all.push([X, at, k + a, k + b, p.y, p.y + H, 1, low(p.y, p.g)]); }
+  for (const p of parts) if (plate(p)) { const X = p.ax === 'x', k = X ? p.x : p.z, at = X ? p.z : p.x, spans = p.open ? [[-1, -0.5], [0.5, 1]] : [[-1, 1]]; for (const [a, b] of spans) all.push([X, at, k + a, k + b, p.y, p.y + tall(p), 1, low(p.y, p.g)]); }
   for (const b of stones) if (b.state === 'rest') { const R = radius(b), h = half(b); for (const X of [true, false]) all.push([X, X ? b.z : b.x, (X ? b.x : b.z) - R, (X ? b.x : b.z) + R, b.y - h, b.y + h * 0.9, 0.93, low(b.y - h, b.g)]); } // между камнями сочится
   all.sort((a, b) => a[4] - b[4]); for (const [X, at, a, b, y, top, d, lift] of all) add(X, at, a, b, lift <= 0.4 ? 0 : y, top, d);
   const out = new Map(), n = L / BIN; for (const [f, m] of F) { if (!m.size) continue; let s = 0, h = 0; for (const [t, d] of m.values()) { s += d; h += t; } out.set(f, [h / m.size, s >= n - 5 ? Math.min(1, s / (n - 5)) : s / n]); } // щель меньше метра у угла не считаем
@@ -40,7 +40,7 @@ export function findRooms(parts) {
       for (const k of C) seen.add(k); if (open) continue; // разлилось наружу: это двор, а не комната
       const over = (d, x, z) => Math.abs(d.x - x - 0.5) < 1 && Math.abs(d.z - z - 0.5) < 1, W = [...wall], base = Math.min(...W.map((w) => w.y)); let deck = 0, roof = 0, floor = -1e9, x = 0, z = 0;
       for (const [a, b] of Q) { x += a + 0.5; z += b + 0.5; const f = decks.find((d) => Math.abs(d.y + TOP - base) < 0.75 && over(d, a, b)); if (f) { deck++; floor = Math.max(floor, f.y + TOP); } if (decks.some((d) => d.y > base + 1.4 && d.y < base + 5 && over(d, a, b))) roof++; }
-      const n = Q.length; out.push({ cells: C, list: Q, walls: W, doors: W.filter((w) => w.kind === 'door'), y: base, floor: deck === n ? floor : null, top: Math.min(...W.map((w) => w.y)) + H, roof: roof >= n * 0.8, area: n, x: x / n, z: z / n, level: null });
+      const n = Q.length; out.push({ cells: C, list: Q, walls: W, doors: W.filter((w) => w.kind === 'door'), y: base, floor: deck === n ? floor : null, top: Math.min(...W.map((w) => w.y + tall(w))), roof: roof >= n * 0.8, area: n, x: x / n, z: z / n, level: null });
     } }
   }
   return out;
