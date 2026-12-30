@@ -334,9 +334,11 @@ void main(){ if(vD<.004) discard; vec4 room=roomAt(vP.xz); if(room.a>.5&&vP.y>ro
   // На зимней реке между полосами пены видна движущаяся вода.
   cover*=1.-.32*uFreeze*smoothstep(.35,1.5,vBedFoam.x)*(1.-.55*impact);
   g1=mix(g1,f1,current); g2=mix(g2,f2,current);
+  // Поток цунами на суше: пена лежит рваными полосами по ходу волны, а не ровным ковром
+  if(uFlood>.01&&vT<.99&&dot(uTs.xy,uTs.xy)>.5){ vec2 e=vec2(dot(q,vec2(-uTs.y,uTs.x)),dot(q,uTs.xy)-uFlowClock*6.); float k1=texture(tNoise,e*vec2(.011,.0031)).r, k2=texture(tNoise,e*vec2(.037,.012)+.3).g; cover*=mix(1.,.25+1.15*smoothstep(.30,.68,k1*.6+k2*.4),uFlood*(1.-vT)); }
   if(cover>.01){ vec2 q0=q; q+=uTs.xy*(vP.y*1.1+uClock*2.)*smoothstep(1.,6.,uTs.w)*max(vT,uFlood*smoothstep(.4,1.2,length(sl))); /* на стене волны узор идёт по высоте, а не растягивается */ float s1_=.115,s2_=.43; vec4 A1=texture(tMat,vec3((q-g1)*s1_,5.)), A2=texture(tMat,vec3((q-g2)*s1_+.43,5.)), B1=texture(tMat,vec3((q-g1)*s2_+.2,5.)), B2=texture(tMat,vec3((q-g2)*s2_+.7,5.)); float ft=mix(A1.z,A2.z,w)*.62+mix(B1.z,B2.z,w)*.38; vec2 fb=mix(B1.xy,B2.xy,w)*2.-1.;
     if(dist<30.&&uTier>0){ vec4 C1=texture(tMat,vec3(mat2(.8,.6,-.6,.8)*(q-g1)*1.45,5.)); float nr=1.-smoothstep(12.,30.,dist); ft=mix(ft,ft*.62+C1.z*.38,nr); fb+=(C1.xy*2.-1.)*nr; } // пузыри вблизи
- if(lic>=0.) ft=mix(ft,lic,.36*current); /* на реке пена тянется струями, а не сеткой */ float fd=smoothstep(200.,1000.,dist); ft=mix(ft,textureLod(tNoise,q*.0045,0.).r*.5+.22,fd);
+ if(lic>=0.) ft=mix(ft,lic,.36*current); /* на реке пена тянется струями, а не сеткой */ float fd=mix(smoothstep(200.,1000.,dist),smoothstep(70.,360.,dist),uFlood*(1.-vT)); ft=mix(ft,mix(textureLod(tNoise,q*.0045,0.).r*.5+.22,texture(tNoise,q*.019).g*.38+texture(tNoise,q*.071).r*.34+.02,uFlood*(1.-vT)),fd);
     float fm=smoothstep(1.-cover,1.-cover*.62+.10,ft+.10)*smoothstep(0.,.12,cover)*(.5+.5*smoothstep(0.,.7,cover))*smoothstep(.003,.05,d); fm=mix(fm,cover*cover*.8,fd*(1.-smoothstep(0.,.5,fo))); vec3 fc=mix(vec3(.80,.83,.84),vec3(.50,.41,.31),turb*.75)*(.62+.5*ft)*(.82+.4*texture(tNoise,q*.021).r)*(uSunC*max(dot(normalize(n+vec3(fb.x*.9,1.,fb.y*.9)),uSun),0.)*(.15+.85*li)+uAmbT*.95); c=mix(c,fc,clamp(fm,0.,1.)); }
   // Взвесь мелких пузырьков под гребнем видна и между участками пены.
   float aeration=max(breaker*.45,fo*fast*smoothstep(.06,.42,length(sl))*.36);
