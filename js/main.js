@@ -8,6 +8,7 @@ import { View, TIERS } from './render.js';
 import { Sound } from './sound.js';
 import { loadIsland, saveIsland, loadMade, saveMade, resample } from './store.js';
 import { KINDS, advanceHour } from './weather.js';
+import { Year, SEASONS, NAME, LONG } from './season.js';
 import { validHydro, planHydro, liveEdges, wallWidth } from './hydro.js';
 import { MAX_TIMBER, timberRay } from './timber.js';
 import { Avalanche, pick as pickSlope } from './avalanche.js';
@@ -31,26 +32,45 @@ const store = { get: (k) => { try { return localStorage.getItem('physica3d.' + k
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
 const fail = (t) => { $('load').classList.remove('off'); $('msg').textContent = t; $('bar').hidden = true; };
 const sound = new Sound(store.get('snd') !== '0');
-const SEASON=params.get('season')||store.get('season')||'winter';
-let winterMode=SEASON!=='summer',thawMode=SEASON==='thaw'; // оттепель это та же зима, но воздух теплее нуля
+// Сезон идёт сам (js/season.js). Закрепить его можно только в «Креативе» или адресной строкой
+const pinned=()=>{const s=params.get('season')||(mode==='survival'?'auto':seasonPick)||'';return SEASONS.includes(s)?s:s==='auto'||!params.has('seed')?'':'winter';};
+let seasonPick=store.get('season2')||'auto',year=new Year(null,params.get('season')||'winter');
+let winterMode=year.cold,thawMode=year.name==='thaw'; // оттепель это та же зима, но воздух теплее нуля
+const seasonLong=()=>LONG[life?'survival':'creative'];
 function seasonUI(){
-  $('season').value=thawMode?'thaw':winterMode?'winter':'summer';$('slide').hidden=!winterMode;
+  $('season').value=pinned()||'auto';$('slide').hidden=!winterMode;
   $('sky').querySelector('[value=rain]').textContent=winterMode?'Снегопад':'Дождь';
   $('sky').querySelector('[value=storm]').textContent=winterMode?'Метель':'Шторм';
   $('winterInfo').hidden=true;
 }
-seasonUI();
 $('season').onchange=e=>{
-  const was=winterMode;winterMode=e.target.value!=='summer';thawMode=e.target.value==='thaw';
-  store.set('season',e.target.value);
+  seasonPick=e.target.value;store.set('season2',seasonPick);
   if(params.has('season')){
-    const url=new URL(location.href);url.searchParams.delete('season');
+    const url=new URL(location.href);url.searchParams.delete('season');params.delete('season');
     history.replaceState(history.state,'',url);
   }
-  if(sim){sim.winter.active=winterMode;slide=null;sim.edited=true;}
-  if(sim&&was!==winterMode){sim.winter.reset();sim.winter.thaw();sim.winter.pile=0;sim.winter.melt=0;sim.winter.relief=new Relief();sim.meltwater=0;sim.winter.bank.cells.clear();sim.winter.bank.bytes.fill(0);sim.winter.bank.rev++;sim.edited=true;}
-  seasonUI();if(!winterMode){games.leave();if(S.hand==='snow')S.hand='hands';if(SNOWY[S.buildKind])S.buildKind='bar';}handUI();if(thawMode)tip('Потеплело: снег тает, реки поднимутся, лёд скоро тронется');
+  if(seasonPick!=='auto'&&year.set(seasonPick)){if(year.name==='thaw'&&!winterMode&&sim)sim.winter.melt=0;changeSeason(false);}else seasonUI();
+  if(seasonPick==='auto')tip(`Сезоны пойдут сами. Сейчас ${NAME[year.name].toLowerCase()}`);
 };
+// soft: сезон сменился сам, снег не появляется разом, а копится со снегопадом
+function changeSeason(soft){
+  const was=winterMode;winterMode=year.cold;thawMode=winterMode&&year.name==='thaw';view&&(view.weather.season=year.name);
+  if(sim){sim.winter.active=winterMode;slide=null;sim.edited=true;}
+  if(sim&&was!==winterMode){const w=sim.winter;w.reset();w.thaw();w.pile=0;w.melt=soft&&winterMode?1:0;w.tracks=[];w.revision++;w.relief=new Relief();if(!soft)sim.meltwater=0;w.bank.cells.clear();w.bank.bytes.fill(0);w.bank.rev++;}
+  seasonUI();if(!winterMode){games.leave();if(S.hand==='snow')S.hand='hands';if(SNOWY[S.buildKind])S.buildKind='bar';}handUI();
+  tip({winter:soft?'Пришла зима. Реки замерзают, снег ляжет с первым снегопадом':'Зима',thaw:thawMode?'Пришла весна: снег тает, реки выходят из берегов, лёд скоро тронется':'Весна: снег сошёл, всё зеленеет',summer:'Лето. Жарко, бывают грозы',autumn:'Осень. Листья желтеют, дождей больше'}[year.name],5000);
+}
+let leafT=0;
+function seasonWorld(dt){ // dt: секунды игры
+  const long=seasonLong(),w=sim.winter;
+  if(dt>0&&!sim.tsu&&!(sim.flood>0)){const e=year.step(dt,long,!!pinned(),winterMode?w.melt:1);if(e){changeSeason(true);doSave();}}
+  // Листья желтеют осенью и облетают в снегопад, трава жухнет, весной всё снова зелёное
+  const leaf=year.name==='autumn'?year.autumn(long):year.name==='winter'?w.melt:0,dry=year.name==='autumn'?.85*leaf:winterMode?.85:year.name==='summer'?.12*clamp(year.t/300,0,1):0,U=view.u.uYear.value,k=S.fresh_?1:1-Math.exp(-dt/14);
+  U.x+=(leaf-U.x)*k;U.y+=(dry-U.y)*k;U.z+=((year.name==='thaw'&&year.green?1:0)-U.z)*k;S.fresh_=false;
+  if(!(dt>0)||U.x<.35||winterMode||(leafT+=dt)<.13)return;leafT=0;const P=S.walk?me:orb;if(!S.walk&&orb.dist>120)return;
+  const T_=treesNear(P.x,P.z,26).filter(t=>t.kind==='leaf'),t=T_[Math.random()*T_.length|0];if(!t)return;const a=Math.random()*6.28,r=1.6*t.s*Math.random(),y=treeBase(t);
+  view.dust.emit({x:t.x+Math.cos(a)*r,y:y+(2.2+2.4*Math.random())*t.s,z:t.z+Math.sin(a)*r,vx:.3*Math.cos(a),vz:.3*Math.sin(a),vy:0,size:.045+.03*Math.random(),grow:0,life:5+3*Math.random(),alpha:3,sink:1.5,drag:1.9,floor:y,color:Math.random()<.5?[.55,.30,.03]:[.50,.13,.03]});
+}
 const nextFrame = () => new Promise((r) => requestAnimationFrame(r));
 
 let N = +(params.get('n') || store.get('n3') || 1024); if (![256, 384, 512, 768, 1024, 1536].includes(N)) N = 1024;
@@ -105,7 +125,7 @@ async function newIsland(seed, saved) {
   stage = null; $('tsuLast').hidden = true; old?.dispose(); if (!saved) { $('msg').textContent = 'Пускаю реки к морю'; if (N >= 512) await flow((k) => { bar.style.width = 15 + 45 * k + '%'; }); }
   // Прежние каменные русла получают рыхлый грунт: высота земли та же, меняется только то, из чего она сложена
   if (saved?.gen === 7) { const A = saved.data, B = island.data; for (let k = 0; k < A.length; k += 4) if (A[k] > 0 && A[k + 3] < B[k + 3] && Math.abs(A[k] - B[k]) < 1.5) A[k + 3] = B[k + 3]; }
-  sim = new Sim(renderer, N, island, saved); sim.winter=new Winter(saved?.winter); if(!saved)sim.winter.cold=.38; sim.winter.active=winterMode; sim.icicles=new Icicles(); sim.damp=new Soak(saved?.soak); mud=null; mudNext=40; omen=null; S.alarm=''; if (saved?.moved || saved?.changed === false) sim.ground = saved.data; /* сменилась точность: деревья встают на новую сетку */ sim.plant(island.trees); sim.boulders(island.rocks, saved?.rocks); indexTrees(); indexBushes(); if (mode === 'survival' && saved && sim.fresh) sim.tools = { axe: CRAFT.axe.uses, dig: CRAFT.dig.uses }; /* в прежних играх инструменты были сразу: не отнимаем */ twigs.clear(); games.begin(sim); sim.onStone = onStone; sim.onPick = onProbe; sim.onBreak = (p) => { const near = clamp(1 - Math.hypot(p.x - me.x, p.z - me.z) / 90, 0, 1); if (near > 0) sound.hit(icy(p) ? 'shatter' : snowy(p) ? 'flump' : p.mat === 'rock' ? 'stone' : 'crack', near); view.held.burst(p.x, p.y + 1, p.z, icy(p) ? ICE : snowy(p) ? SNOW : p.mat === 'rock' ? ROCKC : CHIP, snowy(p) || icy(p) ? 40 : 14, 3, 0.05, p.y - 1); }; sim.onDike = (w, d) => { const e = view.cam.position, k = clamp(1.2 - Math.hypot(d.x - e.x, d.z - e.z) / 500, 0, 1); hydroUI(); if (k <= 0) return; sound.hit(w.mat === 'stone' ? 'roar' : 'crack', k); sound.hit('thud', k, 0.1); if (performance.now() - (S.dikeT || 0) > 6000) { S.dikeT = performance.now(); tip(w.mat === 'stone' ? 'Каменную дамбу прорвало!' : 'Дамбу из брёвен прорвало!'); } }; hits.clear(); dead.clear(); slide = null; sim.onThud = (b) => { const near = clamp(1 - Math.hypot(b.x - me.x, b.z - me.z) / 40, 0, 1), c = Math.cos(b.yaw), s = Math.sin(b.yaw); sound.hit('thud', near); if (S.walk) kick(0.03 * near); for (const k of [0.55, 0.75, 0.95]) view.held.burst(b.x + c * b.length * k, b.y + 0.7, b.z + s * b.length * k, LEAVES, 9, 2.4, 0.06, b.y + 0.05); }; view.setIsland(sim, island);
+  sim = new Sim(renderer, N, island, saved); year=new Year(saved?.year,pinned()||(saved?store.get('season')||'winter':mode==='survival'?'summer':'winter')); if(pinned()&&year.name!==pinned())year.set(pinned()); winterMode=year.cold;thawMode=winterMode&&year.name==='thaw';view.weather.season=year.name;S.fresh_=true;seasonUI(); sim.winter=new Winter(saved?.winter); if(!saved)sim.winter.cold=.38; sim.winter.active=winterMode; sim.icicles=new Icicles(); sim.damp=new Soak(saved?.soak); mud=null; mudNext=40; omen=null; S.alarm=''; if (saved?.moved || saved?.changed === false) sim.ground = saved.data; /* сменилась точность: деревья встают на новую сетку */ sim.plant(island.trees); sim.boulders(island.rocks, saved?.rocks); indexTrees(); indexBushes(); if (mode === 'survival' && saved && sim.fresh) sim.tools = { axe: CRAFT.axe.uses, dig: CRAFT.dig.uses }; /* в прежних играх инструменты были сразу: не отнимаем */ twigs.clear(); games.begin(sim); sim.onStone = onStone; sim.onPick = onProbe; sim.onBreak = (p) => { const near = clamp(1 - Math.hypot(p.x - me.x, p.z - me.z) / 90, 0, 1); if (near > 0) sound.hit(icy(p) ? 'shatter' : snowy(p) ? 'flump' : p.mat === 'rock' ? 'stone' : 'crack', near); view.held.burst(p.x, p.y + 1, p.z, icy(p) ? ICE : snowy(p) ? SNOW : p.mat === 'rock' ? ROCKC : CHIP, snowy(p) || icy(p) ? 40 : 14, 3, 0.05, p.y - 1); }; sim.onDike = (w, d) => { const e = view.cam.position, k = clamp(1.2 - Math.hypot(d.x - e.x, d.z - e.z) / 500, 0, 1); hydroUI(); if (k <= 0) return; sound.hit(w.mat === 'stone' ? 'roar' : 'crack', k); sound.hit('thud', k, 0.1); if (performance.now() - (S.dikeT || 0) > 6000) { S.dikeT = performance.now(); tip(w.mat === 'stone' ? 'Каменную дамбу прорвало!' : 'Дамбу из брёвен прорвало!'); } }; hits.clear(); dead.clear(); slide = null; sim.onThud = (b) => { const near = clamp(1 - Math.hypot(b.x - me.x, b.z - me.z) / 40, 0, 1), c = Math.cos(b.yaw), s = Math.sin(b.yaw); sound.hit('thud', near); if (S.walk) kick(0.03 * near); for (const k of [0.55, 0.75, 0.95]) view.held.burst(b.x + c * b.length * k, b.y + 0.7, b.z + s * b.length * k, LEAVES, 9, 2.4, 0.06, b.y + 0.05); }; view.setIsland(sim, island);
   if (saved) { sim.springs.forEach((s) => { s.q = s.own ? s.q || 9 : S.gen < 3 ? 14 : s.q; }); sim.setSprings(); } enterMode(seed); weather(0);
   $('msg').textContent = saved ? 'Возвращаю твой остров' : 'Пускаю реки к морю';
   const total = saved ? 24 : +(params.get('warm') || (N >= 512 ? 140 : 700)), ero = sim.erosion; sim.erosion = 0.15; let t0 = performance.now();
@@ -158,7 +178,7 @@ function frame(now) {
 }
 let clockT = 0;
 function weather(dt) { // погода, время суток и всё, что от них зависит
-  const w = view.weather, k = S.speed ? 1 : 0; w.update(dt * k); view.waves = w.wave; sim.wave = 0.35 + w.wave * 0.42; sim.rain = winterMode&&!thawMode?0:w.rain; if (winterMode) { const run = thawMode ? clamp(sim.winter.melt * 5, 0, 1) * clamp((1 - sim.winter.melt) * 6, 0, 1) : 0; sim.meltwater = (sim.meltwater || 0) + (run - (sim.meltwater || 0)) * (1 - Math.exp(-dt * S.speed / 20)); if (sim.meltwater < 0.01 && !run) sim.meltwater = 0; } // талая вода поднимает реки
+  const w = view.weather, k = S.speed ? 1 : 0; w.update(dt * k); view.waves = w.wave; sim.wave = 0.35 + w.wave * 0.42; sim.rain = winterMode&&!thawMode?0:w.rain; if (winterMode || sim.meltwater > 0) { const run = thawMode ? clamp(sim.winter.melt * 5, 0, 1) * clamp((1 - sim.winter.melt) * 6, 0, 1) : 0; sim.meltwater = (sim.meltwater || 0) + (run - (sim.meltwater || 0)) * (1 - Math.exp(-dt * S.speed / 20)); if (sim.meltwater < 0.01 && !run) sim.meltwater = 0; } // талая вода поднимает реки
   // Дождь только под тучей: в стороне от неё лишь чуть пасмурно
   const c = view.cam.position, high = clamp((c.y - 160) / 320, 0, 1), here = w.at(c.x, c.z) * (1 - 0.55 * high); w.focus = S.walk ? me : { x: clamp(orb.x, -1500, 1500), z: clamp(orb.z, -1500, 1500) }; if (dt) S.wetHere = (S.wetHere || 0) + (here - (S.wetHere || 0)) * (1 - Math.exp(-dt * 0.9)); else S.wetHere = here; view.u.uRainy.value = Math.min(1, 0.16 * w.wet + 0.84 * (S.wetHere || 0)); w.put(sim.u.uCells.value); if (sim.rain > 0 || sim.meltwater > 0 || sim.soak?.size) sim.feed(dt * S.speed, (x, z) => w.at(x, z));
   if (!clock || !S.speed) return; hour = advanceHour(hour,dt,life ? DAY_MINUTES : dayMinutes); clockT += dt; if (clockT < 1) return; clockT = 0; view.setHour(hour, true); $('menu').hidden || hourUI();
@@ -173,7 +193,7 @@ function tick(dt, elapsed=dt) {
   if(sim.tsu||sim.flood>0){
     if(sim.winter.active){sim.winter.thaw();sim.winter.bank.wait=Math.min(.8,sim.winter.bank.wait+physicsDt);} // волна уносит лёд, потом поле замёрзнет заново
   }else if(sim.winter.active){
-    const air=(thawMode?6:-7)+(thawMode?2:4)*Math.sin((hour-8)*Math.PI/12)-(thawMode?1:3)*view.weather.at(view.cam.position.x,view.cam.position.z);
+    const air=year.air(seasonLong())+(thawMode?2:4)*Math.sin((hour-8)*Math.PI/12)-(thawMode?1:3)*view.weather.at(view.cam.position.x,view.cam.position.z);
     const beforeCold=sim.winter.cold;
     sim.winter.climate(physicsDt,air);
     sim.winter.snowfall(physicsDt,view.weather.at(S.walk?me.x:orb.x,S.walk?me.z:orb.z),view.weather.vec.z);
@@ -183,7 +203,7 @@ function tick(dt, elapsed=dt) {
       iceEvent(event,site);
     });
   }
-  omenWorld(physicsDt);mudWorld(physicsDt);
+  seasonWorld(Math.min(elapsed,.5)*S.speed);omenWorld(physicsDt);mudWorld(physicsDt);
   games.step(sim.tsu||sim.flood>0?0:physicsDt,thawMode?Math.max(0,sim.winter.temp||0):0);
   sim.winter.update(physicsDt);sim.winter.prune(view.cam.position.x,view.cam.position.z);
   sim.eye = view.cam.position; sim.updateTimber(elapsed, physicsDt, S.walk ? shoulder() : null, getWalls()); if (sim.lifted && S.walk) carryStone(sim.lifted); angle(dt); held(dt); view.ghost = handActive() && sim.lifted ? S.place : null;
@@ -667,7 +687,7 @@ function live(dt) {
   if (life?.dead && $('dead').hidden) die();
   if (!life || !$('menu').hidden || life.dead || !sim.ready) return;
   const roof = sim.parts.some((p) => p.kind === 'deck' && p.y > me.y + 1.5 && Math.abs(p.x - me.x) <= 1.2 && Math.abs(p.z - me.z) <= 1.2);
-  life.update(Math.min(dt, 0.5), { winter: winterMode, hour, y: me.y, wind: sim.vals[23] * view.weather.gust, rain: view.weather.at(me.x, me.z), roof, shelter: shelter(S.room), hearth: !!S.room && H.some((p) => p.fuel > 0 && sim.room(p.x, p.z, p.y) === S.room), depth: me.depth || 0, flow: me.flow || 0, mire: me.mire || 0, flood: !!(sim.tsu || sim.flood > 0), fire, run: me.run });
+  life.update(Math.min(dt, 0.5), { winter: winterMode, air: thawMode ? 4 : year.air(seasonLong()), hour, y: me.y, wind: sim.vals[23] * view.weather.gust, rain: view.weather.at(me.x, me.z), roof, shelter: shelter(S.room), hearth: !!S.room && H.some((p) => p.fuel > 0 && sim.room(p.x, p.z, p.y) === S.room), depth: me.depth || 0, flow: me.flow || 0, mire: me.mire || 0, flood: !!(sim.tsu || sim.flood > 0), fire, run: me.run });
   if (S.hpWas - life.hp > 4) { sound.hit('hurt'); kick(0.03); navigator.vibrate?.(60); $('hurt').classList.remove('show'); void $('hurt').offsetWidth; $('hurt').classList.add('show'); S.hpWas = life.hp; } else if (life.hp > S.hpWas) S.hpWas = life.hp;
   const say = (k, low, t) => { if (life[k] > low + 15) S.warned[k] = 0; else if (life[k] < low && !S.warned[k]) { S.warned[k] = 1; tip(t); } };
   say('warm', 30, winterMode ? 'Ты мёрзнешь. Разведи костёр: «Строить», потом «Костёр»' : 'Ты мёрзнешь. Нужен костёр или крыша'); say('water', 30, 'Хочется пить. Подойди к реке или озеру'); say('food', 30, 'Хочется есть. Ищи кусты с красными ягодами');
@@ -681,7 +701,7 @@ function die() {
 $('again').addEventListener('click', () => { if (!life) return; life.revive(); S.alarm = ''; omen = null; if (life.wave && life.wave <= life.clock) life.wave = nextWave(life.clock, false); /* не будим волну сразу после смерти */ $('dead').hidden = true; S.hpWas = 100; S.warned = {}; hour = life.hour; view.setHour(hour); const st = sim.tsu || sim.flood > 0 ? dryStart() : island.start; me.x = st.x; me.z = st.z; me.y = me.vy = 0; me.yaw = Math.atan2(-me.x, -me.z); me.pitch = -0.12; sim.stale(); sim.winter.reset(); handUI(); lifeUI(); saveLife(); });
 function lifeUI() {
   $('vitals').hidden = !life; if (!life) return; for (const k of ['hp', 'food', 'water', 'warm']) { const e = $('v-' + k), x = Math.ceil(life[k]); e.style.setProperty('--v', x + '%'); e.classList.toggle('low', x < 30); e.setAttribute('aria-valuenow', x); }
-  const m = Math.floor(hour * 60), t = Math.round(life.t); $('v-info').textContent = `День ${life.day}, ${m / 60 | 0}:${String(m % 60).padStart(2, '0')}, ${t < 0 ? '−' : ''}${Math.abs(t)}°${shelter(S.room) ? ', дом' : ''}`; $('v-trend').textContent = life.trend < -1 && life.warm < 99.9 ? '▼' : life.trend > 1 && life.warm < 99.9 ? '▲' : '';
+  const m = Math.floor(hour * 60), t = Math.round(life.t); $('v-info').textContent = `День ${life.day}, ${NAME[year.name].toLowerCase()}, ${m / 60 | 0}:${String(m % 60).padStart(2, '0')}, ${t < 0 ? '−' : ''}${Math.abs(t)}°${shelter(S.room) ? ', дом' : ''}`; $('v-trend').textContent = life.trend < -1 && life.warm < 99.9 ? '▼' : life.trend > 1 && life.warm < 99.9 ? '▲' : '';
 }
 
 /* ---------- рюкзак: ветки и осколки, инструменты, еда ---------- */
@@ -699,7 +719,7 @@ for (const [id, k] of [['eatCooked', 'cooked'], ['eatRaw', 'fish']]) $(id).addEv
 let saveT = 0, saving = false, noSave = false;
 async function doSave() {
   if (saving || !S.ready || !sim.edited || params.has('seed')) return; saving = true; const s = sim, seed = S.seed, to = slot(); s.edited = false; saveLife(); // правки во время записи попадут в следующее сохранение
-  try { const d = await s.save(); if (d) keepLand(s, d.data); if (d && s === sim) await saveIsland({ ...d, soak: s.damp?.save(), seed, changed: s.changed, gen: S.gen }, to); else s.edited = true; } catch (e) { s.edited = true; console.warn('Не сохранилось', e); if (!noSave) { noSave = true; tip('Остров не сохраняется: в браузере нет места или включён режим инкогнито'); } } saving = false;
+  try { const d = await s.save(); if (d) keepLand(s, d.data); if (d && s === sim) await saveIsland({ ...d, year: year.save(), soak: s.damp?.save(), seed, changed: s.changed, gen: S.gen }, to); else s.edited = true; } catch (e) { s.edited = true; console.warn('Не сохранилось', e); if (!noSave) { noSave = true; tip('Остров не сохраняется: в браузере нет места или включён режим инкогнито'); } } saving = false;
 }
 function autosave(now) { if (now - saveT > 45000 && !S.down) { saveT = now; doSave(); if (clock && !life) store.set('hour', hour.toFixed(2)); } }
 
@@ -858,7 +878,7 @@ function speedReport() {
   return ['Physica 3D, скорость (кадров за секунду)', ...pace.log.lines, `Графика: ${$('gfx').selectedOptions[0]?.textContent}, точность воды ${N}, чёткость ${Math.round(scale * 100)}%`, `Экран ${innerWidth}×${innerHeight}, точек ${devicePixelRatio}, ${Math.round(1000 / pace.vs)} Гц`, `Видеокарта: ${gpu}`].join('\n');
 }
 $('speedCopy').addEventListener('click', async () => { const t = speedReport(); try { await navigator.clipboard.writeText(t); tip('Скопировано. Вставь в чат с Claude'); } catch { $('speedText').value = t; $('speedText').hidden = false; $('speedText').focus(); $('speedText').select(); } $('speedCopy').blur(); });
-function fpsUI() { const L = pace.log.lines; $('speedLog').textContent = L.join('\n'); $('speedLog').hidden = $('speedCopy').hidden = !L.length; const p = pace; $('fps').textContent = p.fps ? `Нарисовано ${p.fps} кадров за секунду (экран ${Math.round(1000 / p.vs)} Гц)\nСамый долгий кадр ${p.gap} мс, чёткость ${Math.round(scale * 100)}%` : ''; const w = view.weather, v = Math.round(w.vec.z * 7); const near = w.tell(view.cam.position.x, view.cam.position.z); $('windV').textContent = `${KINDS[w.kind].name}. Ветер ${w.side}, ${v} м/с${near ? '. ' + near : ''}`; }
+function fpsUI() { const L = pace.log.lines; $('speedLog').textContent = L.join('\n'); $('speedLog').hidden = $('speedCopy').hidden = !L.length; const p = pace; $('fps').textContent = p.fps ? `Нарисовано ${p.fps} кадров за секунду (экран ${Math.round(1000 / p.vs)} Гц)\nСамый долгий кадр ${p.gap} мс, чёткость ${Math.round(scale * 100)}%` : ''; const w = view.weather, v = Math.round(w.vec.z * 7); const near = w.tell(view.cam.position.x, view.cam.position.z); $('windV').textContent = `${NAME[year.name]}${pinned() ? '' : ', сезоны идут сами'}. ${KINDS[w.kind].name}. Ветер ${w.side}, ${v} м/с${near ? '. ' + near : ''}`; }
 $('walk').addEventListener('click', () => { if (S.ready && !life) setWalk(!S.walk); $('walk').blur(); });
 $('speed').addEventListener('click', () => { S.speed = { 1: 3, 3: 8, 8: 0, 0: 1 }[S.speed]; $('speed').textContent = S.speed ? `Время ×${S.speed}` : 'Пауза'; $('speed').classList.toggle('on', S.speed !== 1); });
 $('slide').addEventListener('click', () => { $('menu').hidden = true; if (slide) tip('Одна лавина уже идёт'); else if (!startSlide(true)) tip('Здесь нет крутых заснеженных склонов, подойди к горе'); });
@@ -923,7 +943,7 @@ $('dayMinutes').value=dayMinutes; $('dayMinutes').addEventListener('change',e=>{
 function clockUI() { $('clock').textContent = clock ? 'Остановить время суток' : 'Пустить время суток'; } clockUI(); $('clock').addEventListener('click', () => { clock = !clock; store.set('clock', clock ? 1 : 0); clockUI(); });
 $('sky').addEventListener('change', (e) => { view.weather.set(e.target.value); store.set('weather', e.target.value); });
 function hourUI() { if (document.activeElement !== $('hour')) $('hour').value = hour; const m = Math.floor(hour * 60 + 0.01); $('hourV').textContent = `${m / 60 | 0}:${String(m % 60).padStart(2, '0')}`; }
-$('qual').value = N; $('qual').addEventListener('change', async (e) => { const n = +e.target.value; store.set('n3', n); if (!S.ready) return location.reload(); saveLife(); const d = sim.changed || sim.winter.tracks.length || sim.winter.sheet.edges.size || sim.springs.some((s) => s.own) || life ? await sim.save() : null, walk = { x: me.x, y: 0, z: me.z }; N = n; await newIsland(S.seed, d && { ...resample(d, n), changed: true, gen: S.gen }).catch((x) => { console.error(x); fail('Не получилось сменить точность: ' + x.message); }); if (life) return; Object.assign(me, walk); me.look = undefined; });
+$('qual').value = N; $('qual').addEventListener('change', async (e) => { const n = +e.target.value; store.set('n3', n); if (!S.ready) return location.reload(); saveLife(); const d = sim.changed || sim.winter.tracks.length || sim.winter.sheet.edges.size || sim.springs.some((s) => s.own) || life ? await sim.save() : null, walk = { x: me.x, y: 0, z: me.z }; N = n; await newIsland(S.seed, d && { ...resample(d, n), year: year.save(), soak: sim.damp?.save(), changed: true, gen: S.gen }).catch((x) => { console.error(x); fail('Не получилось сменить точность: ' + x.message); }); if (life) return; Object.assign(me, walk); me.look = undefined; });
 document.querySelectorAll('#handBuild button').forEach((b) => b.addEventListener('click', () => { S.buildKind = b.dataset.part; stopHand(); handUI(); b.blur(); }));
 $('take').addEventListener('pointerdown', (e) => { e.preventDefault(); take(); });
 document.querySelectorAll('#handTools button').forEach(b=>b.addEventListener('click',()=>{selectHand(b.dataset.hand);b.blur();}));
@@ -937,7 +957,7 @@ const helpUI = () => { $('help').textContent = mode === 'survival' ? 'Ешь к�
 setTool(0);
 
 if (boot()) {
-  window.game = { dryStart, games, startSlide, slideNow: () => slide, startMud, mudNow: () => mud, shedTree, press, strike, angler, plan, getWalls, pack, get life() { return life; }, startOmen, get omen() { return omen; }, take,  setMode, live, S, doSave, orb, me, tick, setWalk, setTool, selectHand, get sim() { return sim; }, get view() { return view; }, get island() { return island; }, aim };
+  window.game = { get year() { return year; }, changeSeason, dryStart, games, startSlide, slideNow: () => slide, startMud, mudNow: () => mud, shedTree, press, strike, angler, plan, getWalls, pack, get life() { return life; }, startOmen, get omen() { return omen; }, take,  setMode, live, S, doSave, orb, me, tick, setWalk, setTool, selectHand, get sim() { return sim; }, get view() { return view; }, get island() { return island; }, aim };
   const start = async () => {
     if (!mode) { mode = await pickMode(); store.set('mode', mode); } modeUI();
     const saved = params.has('seed') ? null : await loadIsland(N, slot()).catch(() => null);

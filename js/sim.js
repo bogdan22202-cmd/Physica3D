@@ -296,7 +296,7 @@ export class Sim {
   feed(dt, at) {
     if (!(dt > 0)) return; this.feedT = (this.feedT || 0) + dt; if (this.feedT < 1.5) return; const t = this.feedT; this.feedT = 0; this.soak ||= new Map(); const river = new Map();
     for (const s of this.springs) { const k = s.riv ?? s, r = at(s.x, s.z); river.set(k, Math.max(river.get(k) || 0, r)); } const turn = [];
-    for (const s of this.springs) { const want = s.own ? 0 : Math.max(this.rain > 0 ? FEED * river.get(s.riv ?? s) : 0, 1.6 * (this.meltwater || 0)), was = this.soak.get(s) || 0, v = was + (want - was) * (1 - Math.exp(-t / (want > was ? 12 : 30))); if (Math.abs(v - was) > 0.004) turn.push(s); v > 0.01 ? this.soak.set(s, v) : this.soak.delete(s); }
+    for (const s of this.springs) { const want = s.own ? 0 : Math.max(this.rain > 0 ? FEED * river.get(s.riv ?? s) : 0, 3.2 * (this.meltwater || 0)), was = this.soak.get(s) || 0, v = was + (want - was) * (1 - Math.exp(-t / (want > was ? 12 : 30))); if (Math.abs(v - was) > 0.004) turn.push(s); v > 0.01 ? this.soak.set(s, v) : this.soak.delete(s); }
     if (turn.length) this.setSprings(turn);
   }
   setHydro() {
