@@ -21,8 +21,8 @@ export function vesselWorld(C) {
   function ask() {
     if (busy || !bodies().length) return; const view = C.view(), P = view.P; if (!probe) { const t = new T.DataTexture(new Float32Array(N0 * 4), N0, 1, T.RGBAFormat, T.FloatType), u = { tA: { value: null }, tV: { value: null }, tPts: { value: t }, tDisp: { value: null }, N: { value: 1 } }; probe = { t, u, m: P.mat(FLOAT, u), rt: new T.WebGLRenderTarget(N0, 1, { type: T.FloatType, depthBuffer: false, minFilter: T.NearestFilter, magFilter: T.NearestFilter }), b: new Float32Array(N0 * 4) }; }
     const L = bodies().slice(0, MAX_BODIES), d = probe.t.image.data, at = L.map((b, i) => { probePoints(b).forEach((p, j) => { d[(i * PROBES + j) * 4] = p.x; d[(i * PROBES + j) * 4 + 1] = p.z; }); return { x: b.x, z: b.z, r: b.pr }; }), when = clock, s = sim, u = probe.u;
-    probe.t.needsUpdate = true; u.tA.value = s.A; u.tV.value = s.u.tV.value; u.tDisp.value = view.ocean.d.texture; u.N.value = s.N; P.run(probe.m, probe.rt); busy = true;
-    s.r.readRenderTargetPixelsAsync(probe.rt, 0, 0, N0, 1, probe.b).then(() => { busy = false; if (s === sim) L.forEach((b, i) => feed(b, probe.b.slice(i * PROBES * 4, (i + 1) * PROBES * 4), at[i], at[i].r, when)); }, () => { busy = false; });
+    probe.t.needsUpdate = true; u.tA.value = s.A; u.tV.value = s.u.tV.value; u.tDisp.value = view.ocean.d.texture; u.N.value = s.N; P.run(probe.m, probe.rt); busy = true; const buf = probe.b;
+    s.r.readRenderTargetPixelsAsync(probe.rt, 0, 0, N0, 1, buf).then(() => { busy = false; if (s === sim) L.forEach((b, i) => feed(b, buf.slice(i * PROBES * 4, (i + 1) * PROBES * 4), at[i], at[i].r, when)); }, () => { busy = false; });
   }
   // Деталь в мировых координатах: для обломков
   const outside = (b, p) => { const e = partBox(p), q = world(b, (e.lo.x + e.hi.x) / 2, p.y, (e.lo.z + e.hi.z) / 2); return p.kind === 'beam' ? { ...p, x: q.x - 1, z: q.z, y: q.y, bx: q.x + 1, bz: q.z, by: q.y } : { ...p, x: q.x, y: q.y, z: q.z }; };
