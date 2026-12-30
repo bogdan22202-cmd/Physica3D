@@ -24,7 +24,7 @@ import { volcanoWorld } from './volcano-world.js';
 import { vesselWorld } from './vessel-world.js';
 import { herdWorld } from './herd-world.js';
 import { villageWorld } from './village-world.js';
-import { AMPS, GAP, phase, report } from './tsunami.js';
+import { coast, waveSound, phase, report } from './tsunami.js';
 import { Angler, LINE } from './fish.js';
 import { Speed } from './speed.js';
 import {release,advance,jams} from './debris.js';
@@ -191,7 +191,7 @@ function weather(dt) { // погода, время суток и всё, что 
   if (!clock || !S.speed) return; hour = advanceHour(hour,dt,life ? DAY_MINUTES : dayMinutes); clockT += dt; if (clockT < 1) return; clockT = 0; view.setHour(hour, true); $('menu').hidden || hourUI();
 }
 function tick(dt, elapsed=dt) {
-  flight(dt); S.walk ? moveWalk(dt) : moveOrbit(dt); rumble(dt); view.cam.updateMatrixWorld();
+  flight(dt); S.walk ? moveWalk(dt) : moveOrbit(dt); rumble(); view.cam.updateMatrixWorld();
   games.walk(S.wetY || 0, S.walk ? S.wetD || 0 : 0); aim(); sim.pick(O, D, S.tool === 3 || (handActive() && S.hand === 'rod') || (life && handActive() && S.hand === 'hands' && !sim.lifted) || (handActive()&&S.hand==='wall'&&S.buildKind==='deck')||(winterMode&&handActive()&&S.hand!=='dig'&&!sim.carried&&!sim.lifted));
   manualTick(dt);
   if (S.down && S.tool >= 1 && S.tool <= 3) { sim.brush(S.tool, S.size, dt * power(), S.fresh, S.tool === 2 ? MATS[S.mat] : null); S.fresh = false; if (S.tap && (S.tapT -= dt) <= 0) use(false); }
@@ -226,9 +226,8 @@ function held(dt) { // инструмент в руках и зарубка на
   const h = view.held, on = handActive() && !view.sub && S.ready && !S.dive, T_ = S.target, m = on && S.hand === 'axe' && T_?.n > 0 ? T_ : null; if (!on) S.swing = null; if (m) { const b = m.b, t = m.t; m.kind === 'tree' ? h.notch({ x: t.x, y: S.mark?.id === m.id ? S.mark.y : m.y + 1, z: t.z, ax: 0, ay: 1, az: 0, r: 0.22 * t.s }, m.n / m.need) : b ? h.notch(b.state === 'log' ? { x: b.x, y: b.y, z: b.z, ax: Math.cos(b.yaw), ay: Math.tan(b.pitch || 0), az: Math.sin(b.yaw), r: b.radius * 0.93 } : { x: b.x + Math.cos(b.yaw) * 1.6, y: b.y + 0.05 + 1.6 * Math.cos(b.angle), z: b.z + Math.sin(b.yaw) * 1.6, ax: Math.cos(b.yaw), ay: Math.cos(b.angle), az: Math.sin(b.yaw), r: b.radius * 0.8 }, m.n / m.need) : h.notch(null, 0); } else h.notch(null, 0);
   h.update(dt, view.cam, on ? sim.carried ? 'one' : sim.lifted || games.held ? 'lift' : S.hand === 'hands' && !S.swing ? '' : S.hand + (life && (S.hand === 'axe' || S.hand === 'dig') ? 'Stone' : '') : '', S.swing ? Math.min(1, S.swing.t) : null, me.bob, !!sim.carried); h.line(on ? angler : null, view.cam, performance.now() / 1000);
 }
-function rumble(dt) { // земля дрожит, когда стена воды рядом с камерой
-  const w = sim.tsu; S.roar = 0; if (!w || !S.speed) return; const c = view.cam, at = c.position.x * w.dx + c.position.z * w.dz - w.pos, d = Math.min(...AMPS.slice(0, w.waves).map((_, k) => Math.abs(at + k * GAP))), n = clamp(1 - d / (300 + w.height * 9), 0, 1) * clamp((w.pos - w.from) / 120, 0, 1); S.roar = n * n; const t = performance.now() / 1000, k = S.roar * (0.004 + w.height * 0.0001);
-  c.rotation.x += Math.sin(t * 31) * k; c.rotation.y += Math.sin(t * 27 + 2) * k * 0.7;
+function rumble() {
+  S.roar = S.speed ? waveSound(sim.tsu, view.cam.position) : 0;
 }
 function aim() {
   if (S.walk) ndc.set(0, 0); else ndc.set((S.hydroTap?.px ?? S.px) / innerWidth * 2 - 1, 1 - (S.hydroTap?.py ?? S.py) / innerHeight * 2);
@@ -436,7 +435,7 @@ function mudWorld(dt) {
   // гул и дрожь: пока поток бежит, он где-то на своём пути
   const L = mud.way.path, i = Math.min(L.length - 1, Math.floor(mud.t * 1.5)), d = Math.hypot(L[i].x - c.x, L[i].z - c.z), v = clamp(1.4 - mud.t / 45, 0, 1);
   if ((mud.roar = (mud.roar || 0) - dt) < 0 && v > 0.1) { mud.roar = 1.5; sound.hit('roar', clamp(1.05 - d / 450, 0.05, 1) * v); if (Math.random() < 0.6) sound.hit('stone', clamp(1 - d / 220, 0, 1) * v, 0.3); }
-  if (d < 180 && v > 0.1) { const q = (1 - d / 180) ** 2 * 0.005 * v, t = performance.now() / 1000; c && (view.cam.rotation.x += Math.sin(t * 30) * q, view.cam.rotation.y += Math.sin(t * 25 + 2) * q * 0.7); }
+  if (S.walk && dt > 0 && d < 180 && v > 0.1) { const q = (1 - d / 180) ** 2 * 0.0015 * v, t = performance.now() / 1000; c && (view.cam.rotation.x += Math.sin(t * 30) * q, view.cam.rotation.y += Math.sin(t * 25 + 2) * q * 0.7); }
   if (mud.t > LIVE) { sim.slideScar=null;sim.jam=[];sim.setBars();mud = null; doSave(); }
 }
 function startSlide(asked) {
@@ -452,7 +451,7 @@ function slideWorld(dt) {
   // облако: крупные клубы у фронта и пыль, которая висит позади
   if (slideT > 0.075) { slideT = 0; for (const p of slide.lanes) { if (!(p.mass > 0) || p.v < 1.5 || Math.random() < 0.35) continue; const q = Math.min(1, p.v / 16), s = 1.6 + 4.2 * q * Math.random(); view.dust.emit({ x: p.x + (Math.random() - 0.5) * 5, y: p.y + 0.8 + s * 0.45, z: p.z + (Math.random() - 0.5) * 5, vx: p.vx * 0.75, vz: p.vz * 0.75, vy: 0.8 + 2.4 * q * Math.random(), size: s, grow: 1.6 + 2.6 * q, life: 2.2 + 2.6 * Math.random(), alpha: 0.5 + 0.35 * q, sink: 0.25, drag: 0.8, floor: p.y - 0.5 }); } }
   if ((slide.roar = (slide.roar || 0) - dt) < 0 && v > 4) { slide.roar = 1.3; sound.hit('roar', clamp(1.1 - dc / 420, 0.08, 1) * Math.min(1, v / 14)); }
-  if (dc < 160 && v > 4) { const k = (1 - dc / 160) ** 2 * 0.006, t = performance.now() / 1000; view.cam.rotation.x += Math.sin(t * 33) * k; view.cam.rotation.y += Math.sin(t * 28 + 2) * k * 0.7; }
+  if (S.walk && dt > 0 && dc < 160 && v > 4) { const k = (1 - dc / 160) ** 2 * 0.0015, t = performance.now() / 1000; view.cam.rotation.x += Math.sin(t * 33) * k; view.cam.rotation.y += Math.sin(t * 28 + 2) * k * 0.7; }
   // деревья: ближние падают стволами, остальных уносит вместе со снегом
   slide.tree = (slide.tree || 0) + dt; if (slide.tree > 0.12) { slide.tree = 0; let gone = 0; for (const p of slide.lanes) if (p.mass > 0 && p.v > 6) for (const t of treesNear(p.x, p.z, 3.6)) { if (slide.felled >= 60) break; slide.felled++; const yaw = Math.atan2(p.vz, p.vx); if (sim.timber.length < MAX_TIMBER / 2 && Math.hypot(t.x - c.x, t.z - c.z) < 130 && sim.fellTree(t, treeBase(t), yaw)) sound.hit('crack', clamp(1 - dc / 150, 0, 1)); else { sim.felled.add(treeKey(t)); gone++; } } if (gone) { sim.syncFelled(); sim.markManual(); } if (slide.felled) sim.lightDirty = 2;
     for (const q of sim.parts.slice()) { const p = slide.hit(q.x, q.z, 3.8); if (p && p.v > 5 && Math.abs(q.y - p.y) < 6 && sim.parts.includes(q)) sim.removePart(q, { g: p.y, d: 0, vx: p.vx, vz: p.vz }); } }
@@ -592,7 +591,7 @@ const iceEvent = (event, p) => {
   sound.hit('shatter', gain); sound.hit('splash', gain, .10); iceBurst(p.x, p.y || 0, p.z); if (S.walk && d < 6) kick(.025 * gain);
 };
 const iceBurst = (x, y, z) => { view.held.burst(x, y + .05, z, [.80, .92, 1], 26, 3.4, .030, y); view.held.burst(x, y + .05, z, [.30, .50, .58], 22, 4.2, .018, y); }; // осколки и брызги из пролома
-const kick = (k) => { S.kick = Math.min(0.05, (S.kick || 0) + k); };
+const kick = (k) => { S.kick = S.walk && S.speed ? Math.min(0.012, (S.kick || 0) + k) : 0; };
 const cut_ = (t) => t.body ? floats.remove(t.body, t.p) : sim.removePart(t.p, null, true);
 function strike() { // удар дошёл до цели
   const T_ = S.target, h = view.held; if (!T_) { sound.hit('miss'); if (S.hand === 'wall') { navigator.vibrate?.([12, 40, 12]); } return; } const at = T_.d ? { x: O.x + D.x * T_.d, y: O.y + D.y * T_.d, z: O.z + D.z * T_.d } : null, f = { x: -Math.sin(me.yaw), z: -Math.cos(me.yaw) };
@@ -692,7 +691,7 @@ function take() { // быстро взять то, что рядом, или п�
   else if (S.take && sim.takeLog(S.take)) { S.before = S.hand; S.hand = 'hands'; stopHand(); sound.hit('push'); } else return tip('Рядом нечего взять: подойди к бревну или к небольшому камню'); handUI(); doSave();
 }
 function manualTick(dt) {
-  S.kick = (S.kick || 0) * Math.exp(-dt * 11); if (S.walk) view.cam.rotation.x += S.kick;
+  S.kick = S.walk && S.speed ? (S.kick || 0) * Math.exp(-dt * 11) : 0; if (S.walk) view.cam.rotation.x += S.kick;
   if (!S.ready || !handActive() || !$('menu').hidden || !$('pack').hidden) { S.handTree = S.handPreview = S.handPreviewKey = S.partGuide = S.partGuideKey = S.target = S.take = S.deed = S.grab = S.place = null; S.swing = null; return; }
   sim.readSwept(dt); aimHand(); if (S.wood !== sim.wood || S.snowStock!==sim.stock.snow || S.iceStock!==sim.stock.ice) { S.wood = sim.wood; S.snowStock=sim.stock.snow; S.iceStock=sim.stock.ice; handUI(); } const w = S.swing; if (!w) { if (S.handDown && S.hand === 'dig') S.swing = { t: 0 }; return; }
   w.t += dt / SWING[S.hand]; if (w.t >= 0.5 && !w.done) { w.done = true; strike(); } if (S.swing === w && w.t >= 1) { S.swing = S.queue || (S.handDown && S.hand === 'dig') ? { t: 0 } : null; S.queue = false; }
@@ -1022,9 +1021,9 @@ function surge() {
 }
 function tsunami(high) { // волна приходит с той стороны, где берег ближе всего к камере; сверху камера сама встаёт лицом к морю
   if (sim.tsu) return tip('Волна уже идёт. Останови её в меню или дождись конца');
-  const side = $('tsuFrom').value, yaw0 = S.walk ? me.yaw : orb.yaw, turn = Math.random() * 6.283, p = side === 'look' ? { x: -Math.sin(yaw0), z: -Math.cos(yaw0) } : side === 'any' ? { x: Math.sin(turn), z: Math.cos(turn) } : S.walk ? me : Math.hypot(orb.x, orb.z) > 150 ? orb : island.start, l = Math.hypot(p.x, p.z) || 1, ox = p.x / l, oz = p.z / l, hAt = (r) => island.data[(clamp(((oz * r) / WORLD + 0.5) * N | 0, 0, N - 1) * N + clamp(((ox * r) / WORLD + 0.5) * N | 0, 0, N - 1)) * 4];
-  let r = WORLD * 0.49; while (r > 100 && hAt(r) < 0.6) r -= 4;
-  const mega = high > 30; sim.snapshot(); showUndo(); /* разрушения можно отменить */ const waves = +$('tsuN').value; sim.tsunami(-ox, -oz, -r, high, waves); stage = ''; $('tsuLast').hidden = true; surgeUI(); tip(`Море отходит от берега. ${waves > 1 ? `Идёт серия из ${waves} волн` : 'Идёт волна'}, высота ${high} м${mega ? '. Беги в горы!' : ''}`);
+  const side = $('tsuFrom').value, yaw0 = S.walk ? me.yaw : orb.yaw, turn = Math.random() * 6.283, p = side === 'look' ? { x: -Math.sin(yaw0), z: -Math.cos(yaw0) } : side === 'any' ? { x: Math.sin(turn), z: Math.cos(turn) } : S.walk ? me : Math.hypot(orb.x, orb.z) > 150 ? orb : island.start;
+  const {x:ox, z:oz, r} = coast(p.x, p.z, WORLD, groundAt);
+  const mega = high > 30; sim.snapshot(); showUndo(); /* разрушения можно отменить */ const waves = +$('tsuN').value; sim.tsunami(-ox, -oz, -r, high, waves); stage = ''; $('tsuLast').hidden = true; surgeUI(); tip(`${waves > 1 ? `Идёт серия из ${waves} волн` : 'Идёт волна'}, заданная высота ${high} м${mega ? '. Беги в горы!' : ''}`);
   if (S.walk) return; const x = ox * (r - 10), z = oz * (r - 10), yaw = Math.atan2(-ox, -oz); let best = null; // ищем место, откуда берег не загорожен холмами
   for (const pitch of [0.2, 0.3, 0.42]) for (const a of [0.45, -0.45, 0.8, -0.8, 0.1, 1.1, -1.1]) { if (best) break; let ok = true; for (let d = 40; d <= 250 && ok; d += 8) ok = groundAt(x + Math.sin(yaw + a) * Math.cos(pitch) * d, z + Math.cos(yaw + a) * Math.cos(pitch) * d) + 9 < Math.sin(pitch) * d + 2; /* камера видит берег */ if (ok) best = [a, pitch]; }
   const [a, pitch] = best || [0.45, 0.6]; fly = { x, z, yaw: yaw + a, pitch, dist: mega ? 420 : 235, t: 0 };
@@ -1035,20 +1034,19 @@ function omenWorld(dt) {
   const u = sim.u.uEbb, w = sim.tsu, low = omen?.stage === 'ebb' || omen?.stage === 'wave' && w && w.pos < w.hit - 160 ? LOW : 0; if (dt > 0) u.value = Math.abs(low - u.value) < 0.01 ? low : u.value + (low - u.value) * (1 - Math.exp(-dt / (low ? 14 : 5)));
   if (!life || life.dead || !(dt > 0)) { if (!life) omen = null; return; }
   if (!omen) { if (!life.wave) life.wave = nextWave(life.clock, true); if (life.clock < life.wave || w || sim.flood > 0 || mud || volcano.lava) return; startOmen(); return; }
-  const e = omen.step(dt), t = performance.now() / 1000, k = omen.shake * 0.012; if (k) { view.cam.rotation.x += Math.sin(t * 37) * k; view.cam.rotation.y += Math.sin(t * 31 + 1) * k * 0.8; if ((omen.roar = (omen.roar || 0) - dt) < 0) { omen.roar = 1.6; sound.hit('roar', 0.8); } }
+  const e = omen.step(dt), t = performance.now() / 1000, k = omen.shake * 0.002; if (k) { if (S.walk) { view.cam.rotation.x += Math.sin(t * 37) * k; view.cam.rotation.y += Math.sin(t * 31 + 1) * k * 0.8; } if ((omen.roar = (omen.roar || 0) - dt) < 0) { omen.roar = 1.6; sound.hit('roar', 0.8); } }
   if (e === 'ebb') tip(`Море уходит от берега: идёт цунами! Поднимись выше ${omen.safe} м`, 9000);
   else if (e === 'wave') { life.wave = nextWave(life.clock, false); saveLife(); /* только сейчас: если закрыть игру раньше, предупреждение повторится */ const p = omen.from; sim.tsunami(-p.x, -p.z, -p.r, omen.height, omen.waves); stage = ''; surgeUI(); }
   if (omen.stage !== 'quake' && (w || omen.stage === 'ebb')) { const up = Math.round(me.y); S.alarm = up >= omen.safe ? `Цунами: ты на высоте ${up} м, здесь безопасно` : `Цунами! Ты на высоте ${up} м, нужно выше ${omen.safe} м`; }
   if (omen.stage === 'wave' && !sim.tsu) { S.alarm = ''; omen = null; if (!life.dead) tip('Волна прошла, ты уцелел. Спускайся осторожно: вода ещё стекает', 7000); }
 }
 function startOmen(from = null) {
-  const a = Math.atan2(me.z, me.x) + (Math.random() - 0.5) * 0.7, p = { x: Math.cos(a), z: Math.sin(a) }; /* с той стороны, где человек */ omen = new Omen({ ...pickWave(), ...from, from: { ...p, r: shoreAt(p.x, p.z) } });
-  kick(0.04); navigator.vibrate?.([200, 80, 300]); sound.hit('roar'); sound.hit('thud', 1, 0.2); tip('Земля дрожит! Следи за морем', 6000);
+  const a = Math.atan2(me.z, me.x) + (Math.random() - 0.5) * 0.7, p = { x: Math.cos(a), z: Math.sin(a) }; /* с той стороны, где человек */ omen = new Omen({ ...pickWave(), ...from, from: coast(p.x, p.z, WORLD, groundAt) });
+  if (S.walk) kick(0.006); navigator.vibrate?.([200, 80, 300]); sound.hit('roar'); sound.hit('thud', 1, 0.2); tip('Земля дрожит! Следи за морем', 6000);
 }
 // Пока волна на суше, начинать заново на берегу нельзя: ищем ближнее высокое ровное место
 function dryStart() { const s = island.start, y = (x, z) => groundAt(x, z); for (let r = 0; r < 1600; r += 25) for (let k = 0; k < 16; k++) { const x = s.x + r * Math.cos(k * 0.3927), z = s.z + r * Math.sin(k * 0.3927), h = y(x, z); if (h > 38 && Math.abs(y(x + 8, z) - h) + Math.abs(y(x, z + 8) - h) < 4 && island.data[(clamp((z / WORLD + 0.5) * N | 0, 0, N - 1) * N + clamp((x / WORLD + 0.5) * N | 0, 0, N - 1)) * 4 + 1] < 0.05) return { x, z }; } return s; }
 // Где берег на луче из центра карты
-const shoreAt = (ox, oz) => { let r = WORLD * 0.49; while (r > 100 && groundAt(ox * r, oz * r) < 0.6) r -= 4; return r; };
 let fly = null; for (const e of ['pointerdown', 'wheel', 'keydown']) addEventListener(e, () => { fly = null; }, { passive: true, capture: true });
 function flight(dt) {
   if (!fly || S.walk) { fly = null; return; } fly.t += dt; const k = 1 - Math.exp(-dt * 1.6); let a = (fly.yaw - orb.yaw) % (Math.PI * 2); if (a > Math.PI) a -= Math.PI * 2; if (a < -Math.PI) a += Math.PI * 2;
