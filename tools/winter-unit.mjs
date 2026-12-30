@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {Winter,ice,snow,material,MAX_CHIPS} from '../js/winter.js';
+import {Winter,ice,snow,material,mudUnderfoot,MAX_CHIPS} from '../js/winter.js';
 import {WinterView} from '../js/winter-view.js';
 import {Sound} from '../js/sound.js';
 import * as T from '../lib/three.min.js';
@@ -172,3 +172,17 @@ for(let k=0;k<100;k++){
   assert.equal(w.tracks.length,0,'Засыпанный след исчезает');
   const top=w.pile;w.snowfall(100,0,0);assert(w.pile<top&&w.pile>0);
 }
+
+const deposit=new Float32Array(44);
+deposit[37]=.14; deposit[38]=-1;
+const clay=mudUnderfoot(deposit,false,0,0);
+assert.equal(material(deposit,false),'splash');
+assert.equal(material(deposit,true),'wood');
+assert.equal(mudUnderfoot(deposit,true,0,0).drag,0);
+assert.equal(mudUnderfoot(deposit,false,.5,0).drag,0);
+assert.equal(mudUnderfoot(deposit,false,0,.5).drag,0);
+deposit[38]=1;
+assert.equal(material(deposit,false),'sand');
+assert(clay.drag>mudUnderfoot(deposit,false,0,0).drag);
+assert(clay.sink>mudUnderfoot(deposit,false,0,0).sink);
+assert.equal(mudUnderfoot(deposit,true,0,0).sink,0);

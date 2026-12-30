@@ -1,0 +1,20 @@
+import assert from 'node:assert/strict';
+import {buildMaterials,LAYER} from '../js/textures.js';
+import {View} from '../js/render.js';
+const runs=[];
+const P={r:{setRenderTarget(){}},mat:(source,uniforms)=>({uniforms,dispose(){}}),
+  run(m,t,i){if(i!==undefined)runs.push([i,m.uniforms.uS.value,t.texture.mipmapsAutoUpdate]);}};
+const mats=buildMaterials(P,512);
+assert.equal(runs.length,11);
+let freed=false;mats.addEventListener('dispose',()=>freed=true);
+const u={uHD:{value:false},tMat:{value:mats.texture}},copy={...u};
+const view={mats,P,u,q:{mat:512}};
+runs.length=0;
+View.prototype.setTextures.call(view,true);
+assert(freed && copy.uHD.value && copy.tMat.value===view.mats.texture);
+assert.equal(view.mats.width,1024);
+assert.deepEqual(runs.map(r=>r[0]),Object.values(LAYER));
+assert(runs.every(([i,k,mip])=>k>0&&mip===(i===14)));
+View.prototype.setTextures.call(view,false);
+assert(!copy.uHD.value && view.mats.width===512);
+view.mats.dispose();

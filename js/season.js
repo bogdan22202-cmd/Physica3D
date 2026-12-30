@@ -11,10 +11,10 @@ export class Year {
   set(name) { const i = SEASONS.indexOf(name); if (i < 0 || i === this.i) return false; this.i = i; this.t = 0; this.green = false; return true; }
   // melt: сколько снега сошло (0..1). hold: сезон закреплён. Возвращает имя события: сезон или green (весна зазеленела)
   step(dt, long, hold, melt = 1) {
-    if (!(dt > 0)) return ''; this.t += dt;
+    if (!(dt > 0)) return ''; this.t = hold ? Math.min(long,this.t+dt) : this.t+dt;
     if (this.name === 'thaw' && !this.green && melt > 0.97) { this.green = true; return 'green'; } // лето не настанет, пока лежит снег
     if (hold || this.t < long || this.name === 'thaw' && !this.green) return '';
-    this.i = (this.i + 1) % 4; this.t = 0; this.green = false; if (this.i === 0) this.years++; return this.name;
+    this.i = (this.i + 1) % 4; this.t = clamp(this.t-long,0,dt); this.green = false; if (this.i === 0) this.years++; return this.name;
   }
   // Насколько листва пожелтела: осенью за первую половину сезона
   autumn(long) { return this.name === 'autumn' ? clamp(this.t / (Math.min(long, 900) * 0.5), 0, 1) : 0; }

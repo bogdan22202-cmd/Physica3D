@@ -13,6 +13,7 @@ for (let t = 0; t < SOAK; t += 0.5) s.update(0.5, (x) => x > 0 ? 1 : 0); assert(
 // Гора с ложбиной: сель выбирает мокрый склон и ложбину
 const hill = (x, z) => Math.max(0, 90 - Math.hypot(x, z) * 0.45 - 7 * Math.exp(-((z / 25) ** 2)) * (x > 0 ? 1 : 0)), me = { x: 150, z: 0 };
 const way = pickMud(hill, () => 3, me, { wet: (x, z) => s.at(x, z), rand }); assert(way && way.x > 0 && way.path.length > 12 && way.path.at(-1).y < way.y - 16);
+assert.equal(pickMud(hill, () => 0, me, { rand: () => .25 }), null); // на голой скале нечему сползать
 assert.equal(pickMud(hill, () => 3, me, { wet: () => 0, rand }), null); assert.equal(pickMud(() => 20, () => 3, me, { rand }), null); s.spend(way.x, way.z); assert(s.at(way.x, way.z) < RIPE);
 const S = source(way); assert(S.a > S.b && Math.abs(Math.hypot(S.dx, S.dz) - 1) < 1e-6 && pour(-1) === 0 && pour(POUR + 1) === 0 && pour(5) === 1);
 // Дамба: стоит под рекой, рушится по участкам, чинится

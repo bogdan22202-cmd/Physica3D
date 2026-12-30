@@ -22,7 +22,7 @@ for(let s=1;s<=80;s++){
   assert(w.holes.length>0&&w.pieces.length>0);
   shapes.add(w.holes.map(h=>h.area.toFixed(4)).join());
   for(const p of w.pieces){
-    assert(Math.abs(measure(p.shape).area-p.area)<1e-9&&Math.abs(p.mass-917*p.area*p.h)<1e-6);
+    assert(Math.abs(measure(p.shape).area-p.area)<1e-9&&Math.abs(p.mass-p.area*(917*p.h+185*p.powder))<1e-6);
     const sum=p.faces.reduce((n,f)=>n+measure(f.map(i=>p.shape[i])).area,0);
     assert(Math.abs(sum-p.area)<.02*p.area+1e-4,'льдина закрыта не полностью');
   }

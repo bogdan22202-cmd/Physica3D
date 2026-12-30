@@ -9,16 +9,30 @@ import * as T from '../lib/three.min.js';
 
 export const MAX_VERTICES=60000;
 export const SHARD_V=`precision highp float;
-in vec3 position; in float light; in vec3 rest;uniform vec3 uCam;
+in vec3 position; in float light; in vec4 rest;uniform vec3 uCam;
 uniform mat4 projectionMatrix,viewMatrix;
-out float brightness;out vec3 world;out vec2 home;out float under;
-void main(){brightness=light;world=position;home=rest.xy;under=rest.z;gl_Position=projectionMatrix*viewMatrix*vec4(position,1.);
+out float brightness;out vec3 world;out vec2 home;out float under;out float vFloeSnow;
+void main(){brightness=light;world=position;home=rest.xy;under=rest.z;vFloeSnow=rest.w;gl_Position=projectionMatrix*viewMatrix*vec4(position,1.);
   // Притопленный край виден сквозь слой воды: глубину сдвигаем к камере ровно на путь луча в воде.
   vec4 q=projectionMatrix*viewMatrix*vec4(position+normalize(uCam-position)*min(clamp(.03+max(under,0.)/max(normalize(uCam-position).y,.12),.03,.7),.3*distance(uCam,position)),1.);gl_Position.z=q.z/q.w*gl_Position.w;}`;
 // Верх льдины берёт узор с того места поля, откуда она откололась.
 export const SHARD_F=`${COMMON}${ICE_GLSL}${CUT_GLSL}
-in float brightness;in vec3 world;in vec2 home;in float under;
-uniform sampler2D tLight; uniform int uTier;
+in float brightness;in vec3 world;in vec2 home;in float under;in float vFloeSnow;
+uniform sampler2D tLight,s1,s1a,s2,s2a,tBank;
+uniform float uMix;
+uniform vec4 uPatch;
+uniform int uTier;
+// За пределами полыньи может быть как целый лёд, так и открытое русло.
+bool belowSheet(vec2 x){
+  if(hollow(x)>.5)return false;
+  vec2 uv=x/${WORLD.toFixed(1)}+.5;
+  vec2 bed=mix(textureLod(s1a,uv,0.).xy,textureLod(s1,uv,0.).xy,uMix);
+  vec2 flow=mix(textureLod(s2a,uv,0.).xy,textureLod(s2,uv,0.).xy,uMix);
+  vec2 tile=x-uPatch.xy;
+  float border=min(min(tile.x,tile.y),uPatch.z-1.-max(tile.x,tile.y));
+  float age=1.-textureLod(tBank,(tile+.5)/uPatch.z,0.).b*smoothstep(0.,3.,border);
+  return visibleIce(x,bed.x+bed.y,bed.y,length(flow),age*uPatch.w)>0.;
+}
 out vec4 o;
 void main(){
   vec3 V=normalize(uCam-world),n=normalize(cross(dFdx(world),dFdy(world)));
@@ -29,7 +43,7 @@ void main(){
     vec3 e=mix(vec3(.10,.38,.48),vec3(.55,.90,.98),clamp(brightness,0.,1.))*(uAmbT+uSunC*l0*.25);
     o=vec4(fog(mix(e,u*.92,flat_),world),1.);return;
   }
-  if(under>.004&&hollow(world.xz+V.xz*under/max(V.y,.08))<.5)discard; // эту часть закрывает целый лёд
+  if(under>.004&&belowSheet(world.xz+V.xz*under/max(V.y,.08)))discard; // эту часть закрывает целый лёд
   float li=texture(tLight,world.xz/${WORLD.toFixed(1)}+.5).x;
   vec2 pw=fwidth(home);
   vec3 c;
@@ -37,12 +51,19 @@ void main(){
   if(brightness>1.){
     float h=brightness-1.;
     float px=max(pw.x,pw.y);vec2 shift=iceShift(V,h);
-    Ice skin=iceSkin(home,shift,h,px,.45,uTier>1?3:uTier>0?2:1);
+    // Сухой верх сохраняет снег в исходных координатах, затопленный край намокает.
+    float soak=smoothstep(-.008,.020,under+(texture(tNoise,home*.81).r-.5)*.012);
+    Ice skin=iceSkin(home,shift,h,px,soak,uTier>1?3:uTier>0?2:1);
+    float cover=smoothstep(.002,.036,vFloeSnow)*(1.-soak);
+    float frost=texture(tNoise,home*.62).g;
+    skin.al=mix(skin.al,vec3(.57,.68,.81)*(.85+.34*frost),cover*smoothstep(.18,.65,frost+cover*.3));
+    skin.snow=max(skin.snow,cover);
     vec3 crack=iceCracks(home,shift,px,uTier>0?3:1,false);
     skin.al=mix(skin.al,vec3(.25,.52,.60),crack.y*.55);
     skin.al=mix(skin.al,vec3(.80,.94,1.),crack.x*.85);
     // Расколотый лёд полон мелких трещин и потому светлее целого.
     skin.al=mix(skin.al,vec3(.42,.62,.69),.05+.13*texture(tNoise,home*.6).r);
+    skin.al*=1.-.18*soak;
     skin.slope+=n.xz/max(n.y,.25);
     c=iceLight(skin,V,li,vec3(0.),0.);
   }else{
@@ -56,9 +77,13 @@ void main(){
   }
   if(under>0.){
     float way=under/max(V.y,.2);vec3 R=reflect(-V,vec3(0.,1.,0.));
-    c=mix(vec3(.002,.020,.030)*(uAmbT+uSunC*li*.5),c*vec3(.62,.86,.90),exp(-way*5.));
+    // Цвет воды усиливается с длиной пути луча, без резкой границы на ватерлинии.
+    vec3 tint=vec3(.014,.11,.134)*(uAmbT+uSunC*li*.5);
+    c=mix(tint,c*mix(vec3(1.),vec3(.54,.83,.93),smoothstep(0.,.045,way)),exp(-way*7.8));
     c=mix(c,sky(R),(.02+.98*pow(1.-clamp(V.y,0.,1.),5.))*smoothstep(0.,.035,under));
   }
+  float line=1.-smoothstep(.002,.009+min(.01,fwidth(under)),abs(under));
+  c=mix(c,vec3(.42,.66,.73)*(uAmbT+uSunC*.45),line*.35*(1.-abs(n.y)));
   o=vec4(fog(c,world),1.);
 }`;
 
@@ -114,7 +139,7 @@ export class WinterView{
     this.drawing=new T.Scene();this.drawing.add(this.lines);this.drawing.add(this.water);this.flat=new T.Camera();
     const g=new T.BufferGeometry();
     const attr=n=>new T.BufferAttribute(new Float32Array(MAX_VERTICES*n),n).setUsage(T.DynamicDrawUsage);
-    g.setAttribute('position',attr(3));g.setAttribute('light',attr(1));g.setAttribute('rest',attr(3));
+    g.setAttribute('position',attr(3));g.setAttribute('light',attr(1));g.setAttribute('rest',attr(4));
     this.mesh=view.add(view.wet,new T.Mesh(g,mat(SHARD_V,SHARD_F,{side:T.DoubleSide})),3);
     this.mesh.visible=false;
   }
@@ -216,11 +241,11 @@ export class WinterView{
   }
   draw(pieces){
     const g=this.mesh.geometry,{position,light,rest}=g.attributes;
-    let i=0,deep=0;
-    const put=(p,l,q)=>{position.array.set(p,3*i);rest.array[3*i]=q[0];rest.array[3*i+1]=q[1];rest.array[3*i+2]=deep-p[1];light.array[i++]=l;};
+    let i=0,deep=0,snow=0;
+    const put=(p,l,q)=>{position.array.set(p,3*i);rest.array[4*i]=q[0];rest.array[4*i+1]=q[1];rest.array[4*i+2]=deep-p[1];rest.array[4*i+3]=snow;light.array[i++]=l;};
     for(const p of pieces){
       if(i+24*p.shape.length>MAX_VERTICES)break;
-      deep=p.level;
+      deep=p.level;snow=p.powder||0;
       const fade=p.chip?Math.min(1,p.life/3):1,c=Math.cos(p.yaw),s=Math.sin(p.yaw),angle=Math.hypot(p.tx,p.tz),ux=angle?p.tx/angle:1,uz=angle?p.tz/angle:0,C=Math.cos(angle),S=Math.sin(angle);
       const vertex=(x,z,y)=>{
         const X=fade*(x*c-z*s),Z=fade*(x*s+z*c),a=X*ux+Z*uz,b=a*C+y*S-a;
@@ -228,7 +253,7 @@ export class WinterView{
       };
       const face=(scale,y)=>p.shape.map(([x,z])=>vertex(x*scale,z*scale,y));
       const height=p.h*fade,lip=Math.min(.012,height*.2);
-      const top=face(p.chip?.90:1-.022/Math.max(p.r,.1),lip*.4),edge=face(p.chip?1:1-.006/Math.max(p.r,.1),-lip*.6),bottom=face(p.chip?.9:1-.03/Math.max(p.r,.1),-height);
+      const top=face(p.chip?.90:1-.022/Math.max(p.r,.1),lip*.4+snow*.54),edge=face(p.chip?1:1-.006/Math.max(p.r,.1),-lip*.6),bottom=face(p.chip?.9:1-.03/Math.max(p.r,.1),-height);
       const c0=Math.cos(p.yaw0),s0=Math.sin(p.yaw0);
       const home=p.shape.map(([x,z])=>[p.x0+x*c0-z*s0,p.z0+x*s0+z*c0]);
       const n=top.length;

@@ -15,9 +15,9 @@ export function wildWorld(C) {
   };
   const wind = () => { const v = C.view().weather.vec; return { x: v.x, z: v.y, v: v.z }; };
   // Дерево или трава рядом с точкой, если оно готово загореться
-  function light(x, z, sure = false, R = 14) { for (const r of [0, 7, R]) for (let a = 0; a < (r ? 6 : 1); a++) { const c = B.light(x + r * Math.cos(a * 1.05), z + r * Math.sin(a * 1.05), W, sure); if (c) { sim.edited = true; return c; } } return null; }
+  function light(x, z, sure = false, R = 14) { if(W.wet(x,z)>=.95)return null; for (const r of [0, 7, R]) for (let a = 0; a < (r ? 6 : 1); a++) { const c = B.light(x + r * Math.cos(a * 1.05), z + r * Math.sin(a * 1.05), W, sure); if (c) { sim.edited = true; return c; } } return null; }
   function strike(x, z, sure = false) {
-    const y = C.ground(x, z), e = C.view().cam.position, d = Math.hypot(x - e.x, z - e.z); fv.strike(x, Math.max(0, y), z); const k = clamp(1.15 - d / 2600, 0.08, 1), late = Math.min(6, d / 340); C.sound.hit('roar', k, late); if (d < 500) C.sound.hit('crack', 1 - d / 500, late); C.sound.hit('roar', k * 0.6, late + 0.7); if (d < 60) C.kick(0.04);
+    const y = C.ground(x, z), e = C.view().cam.position, d = Math.hypot(x - e.x, z - e.z, Math.max(0,y)-e.y); fv.strike(x, Math.max(0, y), z); const k = clamp(1.15 - d / 2600, 0.08, 1), late = Math.min(6, d / 340); C.sound.hit('roar', k, late); if (d < 500) C.sound.hit('crack', 1 - d / 500, late); C.sound.hit('roar', k * 0.6, late + 0.7); if (d < 60) C.kick(0.04);
     return y > 1 ? light(x, z, sure) : null;
   }
   function storm(dt) { // молнии бьют из грозовых туч, чаще в высокое. Под самым ливнем огонь не займётся, а у края тучи может

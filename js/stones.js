@@ -66,7 +66,7 @@ export function stepStone(b, dt, s, { stones = [], parts = [], winter = null, on
     if (b.y - p.y > 0.06 || p.slip > 0.3) { b.state = 'move'; b.still = 0; } else { if (p.y - b.y > 0.02) b.y += Math.min(p.y - b.y, dt * 2); if (flow * Math.sqrt(wet) <= need) return false; b.state = 'move'; b.still = 0; b.vx += s.vx * 0.3; b.vz += s.vz * 0.3; }
   }
   const was = b.y - H > level, wet = !h && s.d > 0.05 && b.y - H < level, from = { x: b.x, z: b.z };
-  b.vy -= (wet ? 6 : 9.8) * dt; if (wet) { const k = 1 - Math.exp(-dt * 2.2); b.vx += ((flow > 2.8 + 2.8 * Math.sqrt(b.s) ? s.vx * 0.6 : 0) - b.vx) * k; b.vz += ((flow > 2.8 + 2.8 * Math.sqrt(b.s) ? s.vz * 0.6 : 0) - b.vz) * k; b.vy *= Math.exp(-dt * 1.6); }
+  b.vy -= (wet ? 6 : 9.8) * dt; if (wet) { const k = 1 - Math.exp(-dt * 2.2 * clamp(1/Math.sqrt(b.s),.42,1.6)); b.vx += ((flow > 2.8 + 2.8 * Math.sqrt(b.s) ? s.vx * 0.6 : 0) - b.vx) * k; b.vz += ((flow > 2.8 + 2.8 * Math.sqrt(b.s) ? s.vz * 0.6 : 0) - b.vz) * k; b.vy *= Math.exp(-dt * 1.6); }
   b.x = clamp(b.x + b.vx * dt, -WORLD * 0.49, WORLD * 0.49); b.z = clamp(b.z + b.vz * dt, -WORLD * 0.49, WORLD * 0.49); b.y += b.vy * dt;
   const q = { x: b.x, z: b.z, y: b.y - H * 0.5 }; collideParts(parts, from, q, R * 0.8, H * 1.3); if (q.x !== b.x) { b.vx *= -0.25; b.x = q.x; on?.('hit', 0.5); } if (q.z !== b.z) { b.vz *= -0.25; b.z = q.z; on?.('hit', 0.5); }
   if (was && !h && s.d > 0.12 && b.y - H <= level) on?.('splash', clamp(-b.vy / 6, 0.2, 1), { ...b, y: level });

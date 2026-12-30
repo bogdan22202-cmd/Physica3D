@@ -10,7 +10,7 @@ export function snowGames(G){
   const {me,S,sound,tip,kick,touch}=G;let sim=null,P=null,wet=null,held=null,chain=[],roofT=3,rider=null,sprayT=0,trail=0,last=null,n=0,air=BREATH,slip=0,strideT=0,warned=0;
   const near=(o,R=40)=>clamp(1-hyp(o.x-me.x,o.z-me.z)/R,0,1);
   function begin(s){ // новый остров или другой сезон
-    sim=s;held=null;chain=[];rider=null;wet=null;S.skate=S.dive=false;S.ride=null;S.lean=0;S.breath=null;P={shots:new Shots(),balls:s.balls||=[],slabs:[],bubbles:[]};n=0;for(const b of s.balls)n=Math.max(n,+String(b.id).slice(1)||0);
+    S.offer='';G.rideUI('');sim=s;held=null;chain=[];rider=null;wet=null;S.skate=S.dive=false;S.ride=null;S.lean=0;S.breath=null;P={shots:new Shots(),balls:s.balls||=[],slabs:[],bubbles:[]};n=0;for(const b of s.balls)n=Math.max(n,+String(b.id).slice(1)||0);
     s.play={get shots(){return P.shots.list;},get splats(){return P.shots.splats;},get balls(){return s.balls;},get slabs(){return P.slabs;},get bubbles(){return P.bubbles;},get sled(){return rider;}};
   }
   const W=()=>sim.winter,ground=(x,z)=>G.ground(x,z);
@@ -125,8 +125,9 @@ export function snowGames(G){
     const k=S.ride?'Встать':S.dive?'Всплыть':S.skate?'Снять коньки':held||sim.carried||sim.lifted||G.life()?.dead?'':o.depth>1.7&&!o.frozen?'Нырнуть':G.winter()&&o.frozen?'Коньки':G.winter()&&o.drift>.05&&!o.wood?'Санки':'';if(k!==S.offer){S.offer=k;G.rideUI(k);}
   }
   function toggle(){
-    if(!sim||!S.walk||!S.ready)return;const k=S.offer,w=W();if(!k)return;
+    if(!sim||!S.walk||!S.ready)return;const k=S.offer,w=W();if(!k||G.life()?.dead)return;
     if(G.life()&&(k==='Санки'||k==='Коньки')){const [id,st,fl]=k==='Санки'?['sled',4,0]:['skates',1,2],s=sim.stock;if(!sim.tools[id]){if(s.stick<st||s.flint<fl)return tip(`${k}: нужно веток ${st}${fl?`, осколков камня ${fl}`:''}. Есть ${s.stick}${fl?` и ${s.flint}`:''}`);s.stick-=st;s.flint-=fl;sim.tools[id]=1;sim.markManual();G.packUI();sound.hit('build');}}
+    S.offer='';G.rideUI('');
     if(k==='Встать'){me.vy=0;w.dx=rider.vx*.4;w.dz=rider.vz*.4;S.ride=rider=null;S.lean=0;sound.hit('snow');}
     else if(k==='Санки'){S.skate=false;rider=S.ride=newSled(me.x,Math.max(me.y,top(me.x,me.z)),me.z,me.yaw);rider.vx=w.dx||0;rider.vz=w.dz||0;last=null;sound.hit('build',.6);tip(touch?'Джойстик: вперёд толкаться, назад тормозить, в стороны поворот':'W толкаться, S тормоз, A и D поворот, G встать');}
     else if(k==='Коньки'){S.skate=true;sound.hit('stone',.5);tip(touch?'Джойстик вперёд: разгон, в стороны: поворот, назад: тормоз':'W разгон, A и D поворот, S тормоз, Shift быстрее');}
@@ -190,7 +191,7 @@ export function snowGames(G){
   }
   function bubbles(dt){if(!P.bubbles.length)return;for(const b of P.bubbles){b.t+=dt;if(b.y<b.lid-b.r)b.y=Math.min(b.lid-b.r,b.y+(.35+9*b.r)*dt);else b.stuck=true;b.x+=Math.sin(b.t*7+b.r*900)*.05*dt*(b.stuck?0:1);}P.bubbles=P.bubbles.filter(b=>b.t<(b.stuck?14:20));}
   return {begin,step,aim,strike,offer,toggle,ride,glide,swim,shakeRoof,get held(){return held;},drop(){if(held){const b=held;held=null;b.state='move';b.still=0;sim.markManual();}},
-    leave(){this.drop();S.ride=rider=null;S.skate=S.dive=S.dove=false;S.lean=0;S.breath=null;},
+    leave(){S.offer='';G.rideUI('');this.drop();S.ride=rider=null;S.skate=S.dive=S.dove=false;S.lean=0;S.breath=null;},
     walk(level,depth){if(depth>.04)wet={x:me.x,z:me.z,level};else if(wet&&hyp(wet.x-me.x,wet.z-me.z)>30)wet=null;},
     shove(dt){return sim.balls.length?shoveBalls(sim.balls,me,dt):0;},
     slow(){return held?clamp(1-held.r*.7,.55,.9):1;},get P(){return P;}};

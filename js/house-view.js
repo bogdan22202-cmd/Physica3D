@@ -20,7 +20,7 @@ void main(){ vec3 V=uCam-vP; float dist=length(V); V/=dist; vec2 q=vP.xz; float 
   c=mix(c,sky(normalize(R))*.45+L*.12,F)+fireLit(vP,n)*.10; o=vec4(fog(c,vP),1.); }`;
 const CURTAIN_V = `in vec3 position; uniform vec4 uCells[${MAX_CELLS}],uWind; uniform vec3 uCam; uniform mat4 viewMatrix,projectionMatrix; in float aI; out vec3 vP,vN; out float vK,vH; void main(){ vec4 C=uCells[int(aI)]; vK=C.w; vH=position.y; vN=vec3(position.x,0.,position.z); vec3 p=vec3(C.x+position.x*C.z*.86,-6.+position.y*1160.,C.y+position.z*C.z*.86); p.xz+=uWind.xy*uWind.z*(position.y-.3)*70.; vP=p; gl_Position=C.w>.01?projectionMatrix*viewMatrix*vec4(p,1.):vec4(2.,2.,2.,1.); }`;
 const CURTAIN_F = (COMMON) => `${COMMON} in vec3 vP,vN; in float vK,vH; out vec4 o; uniform float uRainFall; void main(){ vec3 V=vP-uCam; float d=length(V); V/=d; float a=atan(vN.z,vN.x), thick=pow(abs(dot(normalize(vN),normalize(vec3(V.x,0.,V.z)+1e-5))),1.4);
-  float n=texture(tNoise,vec2(a*2.1,vP.y*.0011+uClock*.035)).r*.55+texture(tNoise,vec2(a*6.4+.3,vP.y*.0021+uClock*.075)).g*.45; float k=vK*uRainFall*thick*(.35+.95*smoothstep(.25,.75,n))*(1.-.45*vH)*(1.-smoothstep(.70,1.,vH))*smoothstep(60.,420.,d)*(uWinter>.5?.62:.50);
+  float n=texture(tNoise,vec2(a*2.1,vP.y*.0011+uClock*.035)).r*.55+texture(tNoise,vec2(a*6.4+.3,vP.y*.0021+uClock*.075)).g*.45; float k=smoothstep(.02,.30,vH)*(1.-smoothstep(.18,.63,abs(V.y)))*vK*uRainFall*thick*(.35+.95*smoothstep(.25,.75,n))*(1.-.45*vH)*(1.-smoothstep(.70,1.,vH))*smoothstep(60.,420.,d)*(uWinter>.5?.62:.50);
   if(k<.004) discard; vec3 c=mix(uAmbT*.62,uAmbT*.40,vH)*(uWinter>.5?1.5:1.)+uSunC*.05; o=vec4(fog(c,vP)*k,k); }`;
 
 export class HouseView {
@@ -44,7 +44,8 @@ export class HouseView {
   }
   update(sim, cam, dt) {
     this.ghost(this.view.ghost, sim.lifted);
-    const u = this.view.u, w = this.view.weather, near = sim.rooms.length ? sim.rooms.filter((r) => !r.ice && Math.hypot(r.x - cam.x, r.z - cam.z) < 44).sort((a, b) => Math.hypot(a.x - cam.x, a.z - cam.z) - Math.hypot(b.x - cam.x, b.z - cam.z)).slice(0, ROOMS) : []; w.put(u.uCells.value); u.uRainFall.value = Math.min(1, w.wet * 1.4); this.curtain.visible = w.cells.length > 0 && !this.view.sub;
+    const u = this.view.u, w = this.view.weather, near = sim.rooms.length ? sim.rooms.filter((r) => !r.ice && Math.hypot(r.x - cam.x, r.z - cam.z) < 44).sort((a, b) => Math.hypot(a.x - cam.x, a.z - cam.z) - Math.hypot(b.x - cam.x, b.z - cam.z)).slice(0, ROOMS) : []; w.put(u.uCells.value); u.uRainFall.value = Math.min(1, w.wet * 1.4); // В снегопад дальнюю видимость задаёт туман. У оболочки осадков сверху виден срез.
+    this.curtain.visible = !u.uWinter.value && w.cells.length > 0 && !this.view.sub;
     if (sim.stones.length || this.had) { const key = sim.stonesVersion; if (key !== this.stonesKey || sim.stones.some((b) => b.state !== 'rest') || this.simWas !== sim) { this.stonesKey = key; this.stones(sim.stones); } this.had = sim.stones.length > 0; } this.simWas = sim;
     const X = Math.round(cam.x / 8) * 8 - M / 2, Z = Math.round(cam.z / 8) * 8 - M / 2, sig = near.length ? `${X},${Z}|` + near.map((r) => `${r.x},${r.z},${r.area},${r.roof},${r.breach},${bottom(r).toFixed(2)},${(r.level ?? -99).toFixed(3)}`).join('|') : ''; if (sig === this.sig) return; this.sig = sig;
     u.uRoomC.value.set(X, Z, near.length); this.pool.visible = false; if (!near.length) return; const A = u.uRoomBits.value; A.fill(0); const P = [];

@@ -1,3 +1,5 @@
+import {contacts} from './debris.js';
+import {debrisView} from './debris-view.js';
 import { SnowView } from './snow-view.js';
 import { IceBuild } from './ice-build.js';
 import { WinterView } from './winter-view.js';
@@ -58,12 +60,22 @@ function noiseTextures() {
 
 const KINDS = ['fir', 'palm', 'leaf', 'bush'];
 export class View {
-  constructor(renderer, tier) {
+  setTextures(hd) {
+    if(this.u.uHD.value===hd)return;
+    // Материалы всех сцен разделяют одни и те же объекты uniform.
+    const old=this.mats;
+    this.mats=buildMaterials(this.P,this.q.mat,hd);
+    this.u.tMat.value=this.mats.texture;
+    this.u.uHD.value=hd;
+    old.dispose();
+  }
+  constructor(renderer, tier, hd=false) {
     this.r = renderer; this.q = { ...TIERS[tier] }; this.tier = tier; this.scene = new T.Scene(); this.wet = new T.Scene(); this.shade = new T.Scene(); this.cam = new T.PerspectiveCamera(58, 1, 0.25, 40000); this.cam.rotation.order = 'YXZ';
     this.P = new Passes(renderer); const q = this.q, [nz, wv] = noiseTextures(), v = (value) => ({ value });
-    this.mats = buildMaterials(this.P, q.mat); this.ocean = new Ocean(renderer, q.fft); this.waves = 1.7;
-    this.u = { uYear: v(new T.Vector3()), uMud: v(0), uZN: v(0.25), uCells: v(Array.from({ length: MAX_CELLS }, () => new T.Vector4())), ...roomUniforms(), uFire: v(new T.Vector4()), uFireK: v(1), uCam: v(new T.Vector3()), uSun: v(SUN), uSunC: v(new T.Vector3()), uAmbT: v(new T.Vector3()), uAmbB: v(new T.Vector3()), uClock: v(0), uRainy: v(0), uSkyMix: v(0), tSkyA: v(null), tSkyB: v(null), tNoise: v(nz), tWaves: v(wv), tMat: v(this.mats.texture), tH: v(null), tHa: v(null), s0: v(null), s0a: v(null), s1a: v(null), s2a: v(null), uFlowClock: v(0), tSilt: v(null), s1: v(null), s2: v(null), tLight: v(null), tL0: v(null), tTrees: v(null), tG: v(null), tP1: v(null), tScene: v(null), tDepth: v(null), tShadow: v(null), tShadow2: v(null), uShM2: v(new T.Matrix4()), uShP2: v(new T.Vector4()), tSoil: v(null), tSoil0: v(null), tWind: v(null), uWind: v(new T.Vector4(1, 0, 1, 0)), uGO: v(new T.Vector2()), uNight: v(0), tLogs: v(null), uSub: v(new T.Vector4()), tLogB: v(null), tGa: v(null), uMixG: v(1), uPuff: v(420), tTrees_: v(null), uFlH: v(1), tDisp: v(this.ocean.d.texture), tSlope: v(null), uMix: v(1), uGridY: v(0), uK: v(q.K), uFn: v(q.fft), uFin: v(q.fin), uFlood: v(0), uTs: v(new T.Vector4()), uTn: v(1), uEbb: v(0), tWash: v(null), uFw: v(new T.Vector2()), uShM: v(new T.Matrix4()), uShP: v(new T.Vector4(0, 0, q.taps, 0)), uRes: v(new T.Vector4()), uSSR: v(q.ssr), uTier: v(tier), uMS: v(q.msaa), uR: v(6), uTool: v(0), N: v(1), L: v(1) };
+    this.mats = buildMaterials(this.P, q.mat, hd); this.ocean = new Ocean(renderer, q.fft); this.waves = 1.7;
+    this.u = { uYear: v(new T.Vector3()), uMud: v(0), uZN: v(0.25), uCells: v(Array.from({ length: MAX_CELLS }, () => new T.Vector4())), ...roomUniforms(), uFire: v(new T.Vector4()), uFireK: v(1), uCam: v(new T.Vector3()), uSun: v(SUN), uSunC: v(new T.Vector3()), uAmbT: v(new T.Vector3()), uAmbB: v(new T.Vector3()), uClock: v(0), uRainy: v(0), uSkyMix: v(0), tSkyA: v(null), tSkyB: v(null), tNoise: v(nz), tWaves: v(wv), uHD: v(hd), tMat: v(this.mats.texture), tH: v(null), tHa: v(null), s0: v(null), s0a: v(null), s1a: v(null), s2a: v(null), uFlowClock: v(0), tSilt: v(null), s1: v(null), s2: v(null), tLight: v(null), tL0: v(null), tTrees: v(null), tG: v(null), tP1: v(null), tScene: v(null), tDepth: v(null), tShadow: v(null), tShadow2: v(null), uShM2: v(new T.Matrix4()), uShP2: v(new T.Vector4()), uScar:v(new T.Vector4()),uScarSize:v(new T.Vector4()),uPrints:v(Array.from({length:24},()=>new T.Vector4())),uPrintCount:v(0),uRuts:v(Array.from({length:16},()=>new T.Vector4())),uContactCount:v(0),uContact:v(Array.from({length:16},()=>new T.Vector4())),uRutCount:v(0),tSoil: v(null), tSoil0: v(null), tWind: v(null), uWind: v(new T.Vector4(1, 0, 1, 0)), uGO: v(new T.Vector2()), uNight: v(0), tLogs: v(null), uSub: v(new T.Vector4()), tLogB: v(null), tGa: v(null), uMixG: v(1), uPuff: v(420), tTrees_: v(null), uFlH: v(1), tDisp: v(this.ocean.d.texture), tSlope: v(null), uMix: v(1), uGridY: v(0), uK: v(q.K), uFn: v(q.fft), uFin: v(q.fin), uFlood: v(0), uTs: v(new T.Vector4()), uTn: v(1), uEbb: v(0), tWash: v(null), uFw: v(new T.Vector2()), uShM: v(new T.Matrix4()), uShP: v(new T.Vector4(0, 0, q.taps, 0)), uRes: v(new T.Vector4()), uSSR: v(q.ssr), uTier: v(tier), uMS: v(q.msaa), uR: v(6), uTool: v(0), N: v(1), L: v(1) };
     const mat = (vs, fs, o = {}) => new T.RawShaderMaterial({ glslVersion: T.GLSL3, vertexShader: vs, fragmentShader: fs, uniforms: this.u, ...o }), DS = { side: T.DoubleSide };
+    this.drawDebris=debrisView(this.scene,mat);
     this.sky = new Sky(this.P, this.u, buildNoise3D(q.n3), ...q.sky); this.post = new Post(this.P, q);
     this.lit = new T.WebGLRenderTarget(768, 768, { depthBuffer: false, minFilter: T.LinearFilter, magFilter: T.LinearFilter }); this.mLit = this.P.mat(X.LIT_F(CLOUD), this.u); this.u.tLight.value = this.lit.texture;
     // карта теней от растений: подстраивает охват под удаление камеры
@@ -212,6 +224,27 @@ export class View {
     this.house.update(sim,c.position,dt);this.iceBuild.update(sim,c.position);this.snowPlay.update(sim.play,c.position);this.dust.update(dt,W_.vec);
     this.winter.update(sim.winter,u,c.position,!sim.tsu&&!(sim.flood>0),dt);
     const w = sim.tsu, near = sim.flood > 0 && (!w || w.pos > w.hit - 260 * sim.floodH); u.uFlood.value += ((near ? 1 : 0) - u.uFlood.value) * Math.min(1, dt * 0.4); u.uFin.value += ((near ? 4000 : q.fin) - u.uFin.value) * Math.min(1, dt * (near ? 0.8 : 0.3)); // пока вода на суше, рисуем её объёмной везде
+    const scar=sim.slideScar;this.drawDebris(scar?.bodies);
+    u.uContactCount.value=0;
+    if(scar?.bodies)for(const q of contacts(scar.bodies))
+      u.uContact.value[u.uContactCount.value++].set(...q);
+    if(scar)u.uScar.value.set(scar.x,scar.z,scar.dx,scar.dz);
+    u.uScarSize.value.set(scar?.a||1,scar?.b||1,scar?.t||0,scar?.rockfall?1:0);
+    let count=0;
+    for(const step of sim.footMud){
+      const age=sim.time-step.time;
+      if(age<60&&Math.hypot(step.x-c.position.x,step.z-c.position.z)<14)
+        u.uPrints.value[count++].set(step.x,step.z,step.yaw,Math.min(1,(60-age)/24)*(step.pressure??1));
+    }
+    u.uPrintCount.value=count;
+    let nr=0;
+    if(scar?.tracks)for(let j=scar.tracks.length-1;j>=0&&nr<16;j--){
+      const p=scar.tracks[j];
+      if(scar.t-p.t>36)break;
+      if(Math.hypot(p.x-c.position.x,p.z-c.position.z)<32)
+        u.uRuts.value[nr++].set(p.x,p.z,p.dx,p.dz);
+    }
+    u.uRutCount.value=nr;
     u.tHa.value = sim.hh[0].texture; u.tH.value = sim.hh[1].texture; u.uMix.value = sim.mix; [u.s0a.value, u.s1a.value, u.s2a.value] = sim.ss[0].textures; [u.s0.value, u.s1.value, u.s2.value] = sim.ss[1].textures; u.tP1.value = sim.p[1].texture; { const p = sim.Gp && sim.Gp !== sim.G ? sim.Gp : sim.G; u.tG.value = sim.G; u.tGa.value = p; u.uMixG.value = sim.treeMix; } u.tSoil.value = sim.soil; u.tSoil0.value = sim.soil0; u.tL0.value = sim.light.texture;
     if (this.dirty || this.relit || Math.abs(rainy - (this.lr ?? -1)) > 0.02) { this.relit = false; this.exp = this.sky.light(this.real, rainy, this.night); this.lr = rainy; const w = Math.max(0, 1 - Math.abs(this.real.y) * 3); this.warm.set(1 + 0.05 * w, 1, 1 - 0.04 * w); if (this.dirty) { this.sky.fill(); sim.relight(SUN); sim.blow(W_.vec); this.P.run(this.mLit, this.lit); } this.dirty = false; }
     // тяжёлые, но медленные вещи разнесены по разным кадрам

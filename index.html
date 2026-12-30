@@ -17,7 +17,7 @@
 <output id="winterInfo" hidden style="position:absolute;left:50%;top:59%;transform:translateX(-50%);color:white;background:#10283bc9;padding:5px 12px;border-radius:12px;pointer-events:none;white-space:nowrap"></output>
 <div id="cross" hidden></div>
 <div id="stick" hidden><i></i></div>
-<button id="act" hidden aria-label="Применить инструмент"></button>
+<button id="act" hidden></button>
 <button id="jump" class="chip" hidden>Прыжок</button>
 <button id="take" class="chip" hidden>Взять</button>
 <button id="ride" class="chip" hidden></button>
@@ -79,6 +79,7 @@
   <label class="row creative">Длительность суток <select id="dayMinutes"><option value="30">30 мин</option><option value="60">60 мин</option><option value="90" selected>90 мин</option><option value="120">120 мин</option><option value="180">180 мин</option></select></label>
   <button id="clock" class="wide creative">Время идёт само</button>
   <button id="slide" class="wide creative">Спустить лавину</button>
+  <button id="rockfallB" class="wide creative">Вызвать обвал</button>
   <button id="mudB" class="wide creative">Спустить сель</button>
   <button id="ventB" class="wide creative">Разбудить вулкан</button>
   <button id="boltB" class="wide creative">Ударить молнией</button>
@@ -93,6 +94,9 @@
   <button id="fresh" class="wide">Новый остров</button>
   <label class="row">Графика
     <select id="gfx"><option value="0">Простая</option><option value="1">Красивая</option><option value="2">Высокая</option><option value="3">Максимальная</option></select>
+  </label>
+  <label class="row">Текстуры
+    <select id="textures"><option value="0">Обычные</option><option value="1">HD · 1024²</option></select>
   </label>
   <label class="row">Точность воды
     <select id="qual"><option value="768">Низкая</option><option value="1024">Средняя</option><option value="1536">Высокая</option></select>

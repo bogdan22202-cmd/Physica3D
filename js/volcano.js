@@ -25,9 +25,21 @@ function flowPath(ground, x, z) {
   for (let i = 0; i < 130; i++) { const a = P[P.length - 1]; if (a.y < 0.2) break; let b = null; for (let k = 0; k < 16; k++) { const c = Math.cos(k * 0.3927), s = Math.sin(k * 0.3927); if (i && c * fx + s * fz < -0.2) continue; const u = a.x + 9 * c, v = a.z + 9 * s, y = Math.min(ground(u, v), ground(a.x + 18 * c, a.z + 18 * s) + 1); if (!b || y < b.y) b = { x: u, y, z: v, c, s }; } if (!b || b.y > a.y + 1.2) break; fx = b.c; fz = b.s; P.push({ x: b.x, y: ground(b.x, b.z), z: b.z }); }
   return P;
 }
+// Площадь жерла по тем же центрам ячеек и весам, что и на GPU.
+export function ventArea(x,z,L) {
+  const R=Math.max(.55*CRATER,1.05*L);
+  const offset=v=>(Math.floor((v+WORLD/2-R)/L)+.5)*L-WORLD/2-v;
+  let sum=0;
+  for(let i=offset(x);i<R;i+=L) for(let j=offset(z);j<R;j+=L)
+    sum+=Math.max(0,1-(i*i+j*j)/(R*R))**2;
+  return sum*L*L;
+}
 export class Eruption {
   constructor(place, power = 1) { Object.assign(this, place); this.t = 0; this.power = power; this.stage = 'wake'; this.bombT = 3; }
-  step(dt) { this.t += dt; const t = this.t, now = t < WAKE ? 'wake' : t < WAKE + OPEN ? 'open' : t < WAKE + OPEN + FLOW ? 'flow' : t < WAKE + OPEN + FLOW + COOL ? 'cool' : 'done'; if (now === this.stage) return ''; this.stage = now; return now; }
+  step(dt) {
+    const opened=t=>clamp((t-WAKE)/OPEN,0,1);
+    this.frameDig=dt>0?(opened(this.t+dt)-opened(this.t))/dt:0;
+    this.t += dt; const t = this.t, now = t < WAKE ? 'wake' : t < WAKE + OPEN ? 'open' : t < WAKE + OPEN + FLOW ? 'flow' : t < WAKE + OPEN + FLOW + COOL ? 'cool' : 'done'; if (now === this.stage) return ''; this.stage = now; return now; }
   // Кубометров лавы в секунду: приходит толчками
   get rate() { const t = this.t - WAKE - OPEN * 0.6; if (t < 0 || t > FLOW) return 0; return POWER * this.power * clamp(t / 12, 0, 1) * clamp((FLOW - t) / 35, 0, 1) * (0.8 + 0.35 * Math.sin(t * 0.37) * Math.sin(t * 0.11)); }
   get digging() { return this.stage === 'open' ? 1 / OPEN : 0; } // какая доля кратера открывается за секунду
@@ -35,4 +47,12 @@ export class Eruption {
 }
 // Бомба: летит дугой от кратера, падает на землю и поджигает
 export function bomb(E, rand = Math.random) { const a = rand() * 6.2832, v = 22 + 24 * rand(), up = 24 + 18 * rand(); return { x: E.x + 4 * Math.cos(a), y: E.y + 3, z: E.z + 4 * Math.sin(a), vx: Math.cos(a) * v * 0.72, vy: up, vz: Math.sin(a) * v * 0.72, r: 0.5 + 0.9 * rand() }; }
-export function fly(b, dt, ground) { b.vy -= 9.81 * dt; b.x += b.vx * dt; b.y += b.vy * dt; b.z += b.vz * dt; return b.y <= ground(b.x, b.z); }
+export function fly(b, dt, ground) {
+  const n=Math.max(1,Math.ceil(dt/.04)), h=dt/n;
+  for(let k=0;k<n;k++){
+    b.x+=b.vx*h; b.z+=b.vz*h; b.y+=(b.vy-4.905*h)*h; b.vy-=9.81*h;
+    const floor=ground(b.x,b.z);
+    if(b.y<=floor){b.y=floor;return true;}
+  }
+  return false;
+}

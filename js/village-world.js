@@ -30,7 +30,7 @@ export function villageWorld(C) {
   // Беды года приходят сами, но если посёлку не выпало какой-то, она всё равно случится в свой сезон
   function fate(dt, c) {
     const y = C.year(), w = C.view().weather, busy = C.omen() || sim.tsu || sim.flood > 0;
-    if (C.mud() && !mudOn && near(C.mud(), c) < 450) mudOn = true; else if (mudOn && !C.mud()) { mudOn = false; passed('mud', 1, 'Сель сошёл, посёлок стоит.'); }
+    if (C.mud() && !C.mud().rockfall && !mudOn && near(C.mud(), c) < 450) mudOn = true; else if (mudOn && !C.mud()) { mudOn = false; passed('mud', 1, 'Сель сошёл, посёлок стоит.'); }
     if (sim.tsu && !waveOn) waveOn = true; else if (waveOn && !sim.tsu && !(sim.flood > 0)) { waveOn = false; passed('wave', 1, 'Посёлок пережил цунами!'); }
     if (storm) { storm.t += dt; if (w.kind !== 'storm' && w.kind !== 'rain') { w.kind = 'storm'; w.left = 60; } if (storm.t > 330) { storm = null; w.kind = 'windy'; w.left = 60; passed('flood', 1, 'Паводок спадает, посёлок выстоял.'); } return; }
     if (busy || !V.town) return;

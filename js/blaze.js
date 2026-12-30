@@ -17,7 +17,9 @@ export class Blaze {
   douse(x, z, r) { let n = 0; for (const c of this.cells.values()) if (Math.hypot(c.x - x, c.z - z) < r + CELL * 0.5) { c.out = true; n++; } return n; }
   // wind: { x, z, v }. on(событие, клетка): light, out
   step(dt, world, wind, on = () => {}) {
-    if (!(dt > 0) || !this.live) return; this.t += dt; this.age += dt; this.tick += dt; const go = this.tick >= 0.5, T = this.tick; if (go) this.tick = 0;
+    if (!(dt > 0) || !this.live) return;
+    if(dt>.5){while(dt>.5){this.step(.5,world,wind,on);dt-=.5;}this.step(dt,world,wind,on);return;}
+    this.t += dt; this.age += dt; this.tick += dt; const go = this.tick >= 0.5, T = this.tick; if (go) this.tick = 0;
     for (const c of [...this.cells.values()]) {
       c.t += dt; c.left -= dt * (1 + 0.15 * wind.v); if (go) c.wet = world.wet(c.x, c.z); const wet = c.wet || 0; if (wet > 0.35) c.left -= dt * 9 * wet;
       const want = c.out ? 0 : clamp(c.t / 5, 0, 1) * clamp(c.left / 8, 0, 1) * (c.trees ? 1 : 0.45) * (1 - 0.8 * wet); c.power += (want - c.power) * (1 - Math.exp(-dt * 2));
@@ -27,7 +29,7 @@ export class Blaze {
         const l = Math.hypot(a, b), x = c.x + a * CELL, z = c.z + b * CELL, i = c.i + a, j = c.j + b; if (i < 0 || j < 0 || i >= M || j >= M || this.cells.has(j * M + i) || this.burnt.has(j * M + i)) continue;
         const f = world.fuel(x, z), fuel = f.trees ? 1 + 0.25 * Math.min(4, f.trees) : f.grass > 0.3 ? 0.5 * f.grass : 0; if (!fuel) continue;
         const along = (a * wind.x + b * wind.z) / l * Math.min(2.5, wind.v), up = (world.y(x, z) - c.y) / (CELL * l), p = 0.021 * c.power * fuel * tired * Math.exp(clamp(1.0 * along, -2.6, 1.9)) * Math.exp(clamp(1.6 * up, -0.8, 1.2)) * (1 - Math.min(1, world.wet(x, z) * 1.6)) / l;
-        if (this.rand() < 1 - Math.exp(-p * T)) { const n = this.light(x, z, world); if (n) on('light', n); }
+        if (this.rand() < 1 - Math.exp(-p * T) && world.wet((x+c.x)/2,(z+c.z)/2)<.95) { const n = this.light(x, z, world); if (n) on('light', n); }
       }
     }
   }
