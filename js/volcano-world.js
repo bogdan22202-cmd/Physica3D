@@ -3,10 +3,10 @@ import { site, Eruption, bomb, fly, next, CRATER, WAKE } from './volcano.js';
 import { Lava } from './lava.js';
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x)), DARK = [0.055, 0.050, 0.050], ASH = [0.13, 0.12, 0.12], BLACK = [0, 0, 0], STEAM = [1.05, 1.07, 1.1];
 export function volcanoWorld(C) {
-  let sim = null, E = null, lava = null, bombs = [], rest = 0, smoke = 0, jet = 0, steam = 0, act = 0, mudAt = 0, danger = false; const heat = new WeakMap();
+  let next_ = null, count = 0, sim = null, E = null, lava = null, bombs = [], rest = 0, smoke = 0, jet = 0, steam = 0, act = 0, mudAt = 0, danger = false; const heat = new WeakMap();
   const quiet = () => { lava?.dispose(); lava = null; E = null; bombs = []; danger = false; };
   function start(asked, power = 1) {
-    if (E || lava || sim.tsu || sim.flood > 0) return null; const S = C.S, P = S.walk ? C.me : C.orb, place = site(C.ground, P); if (!place) return null; E = new Eruption(place, power); E.asked = asked; mudAt = 0; rest = 0;
+    if (E || lava || sim.tsu || sim.flood > 0) return null; const S = C.S, P = S.walk ? C.me : C.orb, place = next_ || site(C.ground, P); next_ = null; if (!place) return null; count++; E = new Eruption(place, power); E.asked = asked; mudAt = 0; rest = 0;
     lava = new Lava(sim, C.view(), place); sim.edited = true; C.sound.hit('roar', 1); C.sound.hit('thud', 0.8, 0.3); if (S.walk) navigator.vibrate?.([200, 80, 300]); return E;
   }
   const dust = (o) => C.view().dust.emit(o), R = (a) => (Math.random() - 0.5) * 2 * a;
@@ -40,7 +40,7 @@ export function volcanoWorld(C) {
   function dist(x, z) { let m = Infinity; if (lava) for (const q of lava.list) if (q.heat > 0.2) { const d = (q.x - x) ** 2 + (q.z - z) ** 2; if (d < m) m = d; } return Math.max(1, Math.sqrt(m) - 4); }
   // «Выживание»: вулкан просыпается сам, но не вместе с цунами
   function fate(life, omen) { if (!life || life.dead || lava) return; if (!life.vent) life.vent = next(life.clock, true); if (life.clock < life.vent || omen || sim.tsu || sim.flood > 0 || life.wave && life.wave - life.clock < 420 && life.wave > life.clock) return; life.vent = next(life.clock, false); if (start(false, 0.85)) C.tip('Земля дрожит, над горой дым: просыпается вулкан!', 8000); }
-  return { begin(s) { quiet(); sim = s; }, clear: quiet, start, step, fate, dist: (x, z) => lava ? dist(x, z) : Infinity, freeze: (d) => lava ? lava.freeze(d) : d, get now() { return E; }, get lava() { return lava; },
+  return { begin(s) { quiet(); sim = s; next_ = null; }, fore: (P) => next_ ||= site(C.ground, P), get count() { return count; }, clear: quiet, start, step, fate, dist: (x, z) => lava ? dist(x, z) : Infinity, freeze: (d) => lava ? lava.freeze(d) : d, get now() { return E; }, get lava() { return lava; },
     // ближайшая горячая клетка светит вокруг себя
     glow(c) { let b = null, m = 160 ** 2; if (lava) for (const q of lava.list) if (q.heat > 0.4) { const d = (q.x - c.x) ** 2 + (q.z - c.z) ** 2; if (d < m) { m = d; b = q; } } return b && { x: b.x, y: b.y + b.h - 1, z: b.z, k: b.heat * 0.8, d: Math.sqrt(m) }; } };
 }
