@@ -29,8 +29,8 @@ export function vesselWorld(C) {
   const lose = (b, p) => { const v = speedAt(b, b.x, b.y, b.z); if (!['oar', 'sail', 'anchor'].includes(p.kind)) sim.wreck(outside(b, p), { vx: v[0], vz: v[2], g: 0, d: 1 }); };
   // После потери деталей: остаток может распасться на несколько тел
   function regroup(b) {
-    const L = bodies(), i = L.indexOf(b); if (i < 0) return; L.splice(i, 1); const G = groups(b.parts).sort((a, c) => c.length - a.length);
-    G.forEach((g, k) => { if (!g.some((p) => p.kind === 'deck') || L.length >= MAX_BODIES) { for (const p of g) lose(b, p); return; } if (!k) { b.parts = g; assemble(b); L.push(b); } else { const n = vessel(g, { x: b.x, y: b.y, z: b.z, q: [...b.q], v: [...b.v], w: [...b.w], c: b.c }); n.env = b.env; L.push(n); } });
+    const L = bodies(), i = L.indexOf(b); if (i < 0) return; L.splice(i, 1); const G = groups(b.parts).sort((a, c) => c.length - a.length), oldHolds = b.holds, pose = { x: b.x, y: b.y, z: b.z, q: [...b.q], v: [...b.v], w: [...b.w], c: [...b.c] };
+    G.forEach((g, k) => { if (!g.some((p) => p.kind === 'deck') || L.length >= MAX_BODIES) { for (const p of g) lose(b, p); return; } if (!k) { b.parts = g; assemble(b); L.push(b); } else { const n = vessel(g, { ...pose, q: [...pose.q], v: [...pose.v], w: [...pose.w], holds: oldHolds }); n.env = b.env; L.push(n); } });
     if (helm && !bodies().includes(helm)) release(); sim.markManual();
   }
   function release() { if (helm) helm.anchorAt = null; helm = S.helm = null; row = null; C.info(''); }

@@ -42,7 +42,20 @@ export function assemble(b) {
   if (b.c && b.q) { const r = rot(b.q, c[0] - b.c[0], c[1] - b.c[1], c[2] - b.c[2]); b.x += r[0]; b.y += r[1]; b.z += r[2]; } // деталь добавилась: центр масс сдвинулся, а сама постройка нет
   b.c = c; b.m = m; b.I = [Math.max(xx, 20), Math.max(yy, 20), Math.max(zz, 20)]; b.S = S; const seen = new Set(); b.K = K.filter((k) => { const s = k.map((v) => v.toFixed(1)).join(); return !seen.has(s) && seen.add(s); });
   // трюм: пол, вокруг которого сплошные борта
-  const old = b.holds || []; b.holds = findRooms(b.parts).filter((r) => r.floor !== null).map((r) => { const o = old.find((q) => q.list.some(([x, z]) => r.cells.has(x + ',' + z))); return { list: r.list, floor: r.floor, top: r.top, area: r.area, walls: r.walls, x: r.x, z: r.z, water: o?.water || 0 }; }); // water: кубометры внутри
+  const old = b.holds || [], rooms = findRooms(b.parts).filter((r) => r.floor !== null);
+  // В старых сохранениях высоты трюмов не было, но порядок findRooms тот же.
+  const floors = old.map((q,i) => Number.isFinite(q.floor) ? q.floor : rooms[i]?.floor);
+  b.holds = rooms.map((r) => {
+    let water = 0;
+    for (let i=0;i<old.length;i++) {
+      const q=old[i], floor=floors[i];
+      if (!q.list.length || !(q.water > 0) || !Number.isFinite(floor) || Math.abs(floor-r.floor) >= 1.1) continue;
+      let overlap = 0; for (const [x,z] of q.list) if (r.cells.has(x+','+z)) overlap++;
+      // Каждый старый квадрат отдаёт свою долю один раз. Если борт исчез, открытая доля вылилась.
+      water += q.water * overlap / q.list.length;
+    }
+    return { list: r.list, floor: r.floor, top: r.top, area: r.area, walls: r.walls, x: r.x, z: r.z, water };
+  });
   let lo = [1e9, 1e9], hi = [-1e9, -1e9]; for (const k of b.K) { lo = [Math.min(lo[0], k[0]), Math.min(lo[1], k[2])]; hi = [Math.max(hi[0], k[0]), Math.max(hi[1], k[2])]; } b.lo = lo; b.hi = hi; b.R = Math.max(...b.K.map((k) => Math.hypot(k[0] - c[0], k[1] - c[1], k[2] - c[2])));
   b.rev = (b.rev || 0) + 1; return b;
 }
@@ -106,5 +119,5 @@ function tick(b, h, load, row, wind, ice) {
 }
 // Удар о землю ломает детали рядом с местом удара: v больше четырёх метров в секунду
 export function smash(b, v, at) { if (v < 4.2 || !at) return []; const out = []; for (const p of b.parts) { const e = partBox(p), d = Math.hypot(Math.max(e.lo.x - at[0], 0, at[0] - e.hi.x), Math.max(e.lo.y - at[1], 0, at[1] - e.hi.y), Math.max(e.lo.z - at[2], 0, at[2] - e.hi.z)); if (d > 1.2) continue; p.hurt = (p.hurt || 0) + (v - 3.6) * 0.22 * (p.mat === 'log' ? 0.45 : 1) * (1 - d / 1.6); if (p.hurt > 1) out.push(p); } return out; }
-export const pack = (b) => ({ id: b.id, parts: b.parts.map((p) => ({ ...p })), x: b.x, y: b.y, z: b.z, q: [...b.q], v: [...b.v], w: [...b.w], c: [...b.c], anchor: b.anchor && { ...b.anchor }, holds: b.holds.map((h) => ({ list: h.list, water: h.water })) });
+export const pack = (b) => ({ id: b.id, parts: b.parts.map((p) => ({ ...p })), x: b.x, y: b.y, z: b.z, q: [...b.q], v: [...b.v], w: [...b.w], c: [...b.c], anchor: b.anchor && { ...b.anchor }, holds: b.holds.map((h) => ({ list: h.list, floor: h.floor, water: h.water })) });
 export const unpack = (s) => { const b = vessel(s.parts.map((p) => ({ ...p })), { ...s, c: s.c, holds: s.holds || [], q: [...s.q], v: [...s.v || [0, 0, 0]], w: [...s.w || [0, 0, 0]] }); return b; };

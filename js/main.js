@@ -6,7 +6,7 @@ import { generateIsland, WORLD } from './island.js';
 import { Sim, MAX_SPRINGS } from './sim.js';
 import { View, TIERS } from './render.js';
 import { Sound } from './sound.js';
-import { loadIsland, saveIsland, loadMade, saveMade, resample } from './store.js';
+import { loadIsland, saveIsland, loadMade, saveMade, resample, captureCheckpoint } from './store.js';
 import { KINDS, advanceHour } from './weather.js';
 import { Year, SEASONS, NAME, LONG } from './season.js';
 import { validHydro, planHydro, liveEdges, wallWidth } from './hydro.js';
@@ -133,7 +133,7 @@ async function newIsland(seed, saved) {
   // Прежние каменные русла получают рыхлый грунт: высота земли та же, меняется только то, из чего она сложена
   if (saved?.gen === 7) { const A = saved.data, B = island.data; for (let k = 0; k < A.length; k += 4) if (A[k] > 0 && A[k + 3] < B[k + 3] && Math.abs(A[k] - B[k]) < 1.5) A[k + 3] = B[k + 3]; }
   sim = new Sim(renderer, N, island, saved); year=new Year(saved?.year,pinned()||(saved?store.get('season')||'winter':mode==='survival'?'summer':'winter')); if(pinned()&&year.name!==pinned())year.set(pinned()); winterMode=year.cold;thawMode=winterMode&&year.name==='thaw';view.weather.season=year.name;S.fresh_=true;seasonUI(); sim.winter=new Winter(saved?.winter); if(!saved)sim.winter.cold=.38; sim.winter.active=winterMode; sim.icicles=new Icicles(); sim.damp=new Soak(saved?.soak); mud=null; mudNext=40; omen=null; S.alarm=''; if (saved?.moved || saved?.changed === false) sim.ground = saved.data; /* сменилась точность: деревья встают на новую сетку */ sim.plant(island.trees); sim.boulders(island.rocks, saved?.rocks); indexTrees(); indexBushes(); if (mode === 'survival' && saved && sim.fresh) sim.tools = { axe: CRAFT.axe.uses, dig: CRAFT.dig.uses }; /* в прежних играх инструменты были сразу: не отнимаем */ twigs.clear(); games.begin(sim); wild.begin(sim); volcano.begin(sim); floats.begin(sim); herds.begin(sim); town.begin(sim); sim.onFloat = () => { sound.hit('crack'); tip('Дом сорвало, но каркас держится: он уплывает целиком!', 6000); }; sim.onStone = onStone; sim.onPick = onProbe; sim.onBreak = (p) => { const near = clamp(1 - Math.hypot(p.x - me.x, p.z - me.z) / 90, 0, 1); if (near > 0) sound.hit(icy(p) ? 'shatter' : snowy(p) ? 'flump' : p.mat === 'rock' ? 'stone' : 'crack', near); view.held.burst(p.x, p.y + 1, p.z, icy(p) ? ICE : snowy(p) ? SNOW : p.mat === 'rock' ? ROCKC : CHIP, snowy(p) || icy(p) ? 40 : 14, 3, 0.05, p.y - 1); }; sim.onDike = (w, d) => { const e = view.cam.position, k = clamp(1.2 - Math.hypot(d.x - e.x, d.z - e.z) / 500, 0, 1); hydroUI(); if (k <= 0) return; sound.hit(w.mat === 'stone' ? 'roar' : 'crack', k); sound.hit('thud', k, 0.1); if (performance.now() - (S.dikeT || 0) > 6000) { S.dikeT = performance.now(); tip(w.mat === 'stone' ? 'Каменную дамбу прорвало!' : 'Дамбу из брёвен прорвало!'); } }; hits.clear(); dead.clear(); slide = null; sim.onThud = (b) => { const near = clamp(1 - Math.hypot(b.x - me.x, b.z - me.z) / 40, 0, 1), c = Math.cos(b.yaw), s = Math.sin(b.yaw); sound.hit('thud', near); if (S.walk) kick(0.03 * near); for (const k of [0.55, 0.75, 0.95]) view.held.burst(b.x + c * b.length * k, b.y + 0.7, b.z + s * b.length * k, LEAVES, 9, 2.4, 0.06, b.y + 0.05); }; view.setIsland(sim, island);
-  if (saved) { sim.springs.forEach((s) => { s.q = s.own ? s.q || 9 : S.gen < 3 ? 14 : s.q; }); sim.setSprings(); } enterMode(seed); weather(0);
+  if (saved) { sim.springs.forEach((s) => { s.q = s.own ? s.q || 9 : S.gen < 3 ? 14 : s.q; }); sim.setSprings(); } enterMode(seed, saved?.life); weather(0);
   $('msg').textContent = saved ? 'Возвращаю твой остров' : 'Пускаю реки к морю';
   const total = saved ? 24 : +(params.get('warm') || (N >= 512 ? 140 : 700)), ero = sim.erosion; sim.erosion = 0.15; let t0 = performance.now();
   for (let i = 0; i < total; i++) { sim.step(); if (i % 5 === 4) { renderer.getContext().flush(); if (performance.now() - t0 > 12 || i % 20 === 19) { bar.style.width = 60 + 40 * i / total + '%'; await nextFrame(); t0 = performance.now(); } } }
@@ -178,7 +178,7 @@ function even(ms, now) { // на быстрых экранах: либо каж�
   if (p.div === 1 && k > 0.1) { p.div = 2; if (now - p.tryT < 15000) p.back = Math.min(p.back * 2, 600000); p.tryT = now; } else if (p.div === 2 && k < 0.03 && now - p.tryT > p.back) { p.div = 1; p.tryT = now; }
 }
 function frame(now) {
-  requestAnimationFrame(frame); const p = pace, d = now - p.prev; p.prev = now; if (!S.ready || S.paused) return; refresh(d); let ms = now - last; if (ms < p.vs * (p.div - 0.5)) return; if (gpuBusy() && ms < 250) return;
+  requestAnimationFrame(frame); const p = pace, d = now - p.prev; p.prev = now; if (!S.ready || S.paused || S.switching) return; refresh(d); let ms = now - last; if (ms < p.vs * (p.div - 0.5)) return; if (gpuBusy() && ms < 250) return;
   last = now; p.shown++; p.worst = Math.max(p.worst, ms); if (now - p.from > 1000) { p.fps = Math.round(p.shown * 1000 / (now - p.from)); p.gap = Math.round(p.worst); p.shown = p.worst = 0; p.from = now; pace.log.add(sim.tsu || sim.flood > 0 ? sim.floodH > 1.5 ? 'mega' : 'wave' : sim.mudT > 0 ? 'mud' : S.walk ? 'walk' : 'top', p.fps, p.gap); if (++p.sec % 20 === 0) keepSpeed(); $('menu').hidden || fpsUI(); }
   ms = Math.min(200, ms); even(ms, now); adapt(ms, now); autosave(now); const k = Math.round(ms / p.vs); tick(Math.min((k > 0 && k < 5 ? k * p.vs : ms) / 1000, 0.066),ms/1000); // шаг кратен обновлению экрана: движение без дрожи
   const gl = renderer.getContext(), f = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0); if (f) p.gl.push(f); gl.flush();
@@ -721,8 +721,9 @@ const firstSeed = () => mode === 'survival' ? (Math.random() * 1e9) | 0 : 9;
 const pickMode = () => new Promise((ok) => { $('msg').textContent = 'Во что играем?'; $('bar').hidden = true; $('pick').hidden = false; $('pick').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; $('pick').hidden = true; $('bar').hidden = false; ok(b.dataset.mode); }; });
 function modeUI() { document.body.classList.toggle('survival', mode === 'survival'); for (const b of document.querySelectorAll('.mode button')) { const k = b.dataset.mode === mode; b.classList.toggle('on', k); b.setAttribute('aria-pressed', k); } helpUI(); }
 // Правила режима. В выживании погода, время и размыв идут сами, иначе это был бы тот же креатив
-function enterMode(seed) {
+function enterMode(seed, checkpoint) {
   const on = mode === 'survival'; let old = {}; if (on && !params.has('seed')) try { old = JSON.parse(store.get('life') || '{}') || {}; } catch { /* запись испорчена */ }
+  if (checkpoint?.seed === seed) old = checkpoint;
   life = on ? new Life(old.seed === seed ? old : {}) : null; modeUI(); $('dead').hidden = true; S.hpWas = 100; S.warned = {};
   if (on) { life.seed = seed; S.speed = 1; $('speed').textContent = 'Время ×1'; $('speed').classList.remove('on'); editor(false); clock = !params.has('hour'); if (clock) { hour = life.hour; view.setHour(hour); hourUI(); } if (!params.has('weather')) { view.weather.set('auto'); $('sky').value = 'auto'; } }
   else if (S.wasLife) { clock = store.get('clock') !== '0'; hour = +(store.get('hour') || 9.5); view.setHour(hour); hourUI(); const w = store.get('weather') || 'auto'; view.weather.set(KINDS[w] ? w : 'auto'); $('sky').value = view.weather.mode; }
@@ -731,15 +732,23 @@ function enterMode(seed) {
 async function setMode(to) {
   if (to === mode || !S.ready || S.switching) return; S.switching = true; $('menu').hidden = true;
   try {
-    while (saving) await nextFrame(); if (!params.has('seed')) { sim.edited = true; await doSave(); if (sim.edited && noSave) return tip('Остров не сохранился, поэтому режим не меняю'); }
-    if (!life && clock) store.set('hour', hour.toFixed(2)); saveLife(); S.ready = false; $('load').classList.remove('off'); life = null; if (S.walk) setWalk(false); orb.dt = 1900; mode = to; store.set('mode', to); modeUI();
-    const saved = params.has('seed') ? null : await loadIsland(N, slot()).catch(() => null), fresh = !saved || saved.changed === false && (saved.gen !== GEN || saved.moved);
+    while (saving) await nextFrame(); if (!params.has('seed')) { sim.edited = true; if (!await doSave()) return tip('Остров не сохранился, поэтому режим не меняю'); }
+    const saved = params.has('seed') ? null : await loadIsland(N, to === 'survival' ? '.survival' : '');
+    if (!life && clock) store.set('hour', hour.toFixed(2)); S.ready = false; $('load').classList.remove('off'); life = null; if (S.walk) setWalk(false); orb.dt = 1900; mode = to; store.set('mode', to); modeUI();
+    const fresh = !saved || !saved.life && to !== 'survival' && saved.changed === false && (saved.gen !== GEN || saved.moved);
     await newIsland(saved ? saved.seed : +(params.get('seed') || firstSeed()), fresh ? undefined : saved);
   } catch (e) { console.error(e); fail('Не получилось сменить режим: ' + e.message + '. Обнови страницу'); } finally { S.switching = false; }
 }
 document.querySelectorAll('.mode button').forEach((b) => b.addEventListener('click', () => setMode(b.dataset.mode)));
 let lifeT = 0;
-function saveLife() { if (!life || params.has('seed')) return; life.hour = hour; if (S.walk && !life.dead) life.pos = { x: me.x, z: me.z, yaw: me.yaw }; life.village = town.V ? town.save() : life.village; store.set('life', JSON.stringify(life.save())); }
+// Жизнь и запасы посёлка пишутся в той же транзакции, что и остров.
+function saveLife() { if (life && sim && !params.has('seed')) sim.edited = true; }
+function lifeRecord() {
+  if (!life) return null;
+  life.hour = hour; if (S.walk && !life.dead) life.pos = { x: me.x, z: me.z, yaw: me.yaw };
+  life.village = town.V ? town.save() : life.village;
+  return JSON.parse(JSON.stringify(life.save()));
+}
 const SALT = 2.6; // ниже этой высоты вода морская: сюда достаёт прибой
 const fires = () => sim.parts.filter((p) => p.kind === 'fire');
 // Что можно сделать кнопкой «Взять»: собрать ягоды, попить, подбросить дров
@@ -770,9 +779,9 @@ function live(dt) {
 }
 function die() {
   if (sim.carried) putLog(); if (sim.lifted) putStone(); pack(false); stopHand(); use(false); keys.clear(); document.exitPointerLock?.(); const best = Math.max(+(store.get('best') || 0), life.time); if (!params.has('seed')) store.set('best', best);
-  $('deadWhy').textContent = WHY[life.dead]; $('deadInfo').textContent = `Прожито: ${lived(life.time)}. Рекорд: ${lived(best)}.\nОстров, постройки и доски остались.`; $('dead').hidden = false; handUI(); lifeUI(); saveLife();
+  $('deadWhy').textContent = WHY[life.dead]; $('deadInfo').textContent = `Прожито: ${lived(life.time)}. Рекорд: ${lived(best)}.\nОстров, постройки и доски остались.`; $('dead').hidden = false; handUI(); lifeUI(); saveLife(); doSave();
 }
-$('again').addEventListener('click', () => { if (!life) return; life.revive(); S.alarm = ''; omen = null; if (life.wave && life.wave <= life.clock) life.wave = nextWave(life.clock, false); /* не будим волну сразу после смерти */ $('dead').hidden = true; S.hpWas = 100; S.warned = {}; hour = life.hour; view.setHour(hour); const st = sim.tsu || sim.flood > 0 ? dryStart() : island.start; me.x = st.x; me.z = st.z; me.y = me.vy = 0; me.yaw = Math.atan2(-me.x, -me.z); me.pitch = -0.12; sim.stale(); sim.winter.reset(); handUI(); lifeUI(); saveLife(); });
+$('again').addEventListener('click', () => { if (!life) return; life.revive(); S.alarm = ''; omen = null; if (life.wave && life.wave <= life.clock) life.wave = nextWave(life.clock, false); /* не будим волну сразу после смерти */ $('dead').hidden = true; S.hpWas = 100; S.warned = {}; hour = life.hour; view.setHour(hour); const st = sim.tsu || sim.flood > 0 ? dryStart() : island.start; me.x = st.x; me.z = st.z; me.y = me.vy = 0; me.yaw = Math.atan2(-me.x, -me.z); me.pitch = -0.12; sim.stale(); sim.winter.reset(); handUI(); lifeUI(); saveLife(); doSave(); });
 function lifeUI() {
   $('vitals').hidden = !life; if (!life) return; for (const k of ['hp', 'food', 'water', 'warm']) { const e = $('v-' + k), x = Math.ceil(life[k]); e.style.setProperty('--v', x + '%'); e.classList.toggle('low', x < 30); e.setAttribute('aria-valuenow', x); }
   const m = Math.floor(hour * 60), t = Math.round(life.t); $('v-info').textContent = `День ${life.day}, ${NAME[year.name].toLowerCase()}, ${m / 60 | 0}:${String(m % 60).padStart(2, '0')}, ${t < 0 ? '−' : ''}${Math.abs(t)}°${shelter(S.room) ? ', дом' : ''}`; $('v-trend').textContent = life.trend < -1 && life.warm < 99.9 ? '▼' : life.trend > 1 && life.warm < 99.9 ? '▲' : '';
@@ -793,9 +802,25 @@ for (const [id, k] of [['eatCooked', 'cooked'], ['eatRaw', 'fish']]) $(id).addEv
 
 /* ---------- сохранение на устройстве ---------- */
 let saveT = 0, saving = false, noSave = false;
+async function captureIsland(s) {
+  const meta = { year: year.save(), soak: s.damp?.save(), seed: S.seed, changed: s.changed, gen: S.gen, life: lifeRecord() };
+  return captureCheckpoint(s, meta, d => volcano.freeze(d), () => s === sim);
+}
 async function doSave() {
-  if (saving || !S.ready || !sim.edited || params.has('seed')) return; saving = true; const s = sim, seed = S.seed, to = slot(); s.edited = false; saveLife(); // правки во время записи попадут в следующее сохранение
-  try { const d = await s.save(); if (d) await volcano.freeze(d); if (d) keepLand(s, d.data, d.cover); if (d && s === sim) await saveIsland({ ...d, year: year.save(), soak: s.damp?.save(), seed, changed: s.changed, gen: S.gen }, to); else s.edited = true; } catch (e) { s.edited = true; console.warn('Не сохранилось', e); if (!noSave) { noSave = true; tip('Остров не сохраняется: в браузере нет места или включён режим инкогнито'); } } saving = false;
+  if (saving || !S.ready || params.has('seed')) return false;
+  if (!sim.edited) return true;
+  saving = true; const s = sim, to = slot(); s.edited = false;
+  try {
+    const d = await captureIsland(s);
+    await saveIsland(d, to);
+    if (s === sim) keepLand(s, d.data, d.cover);
+    // Старые версии игры читают localStorage; обновляем его только после записи острова.
+    if (d.life) store.set('life', JSON.stringify(d.life));
+    noSave = false; return true;
+  } catch (e) {
+    s.edited = true; console.warn('Не сохранилось', e); if (!noSave) { noSave = true; tip('Остров не сохранился. Попробую снова'); }
+    return false;
+  } finally { saving = false; }
 }
 function autosave(now) { if (now - saveT > 45000 && !S.down) { saveT = now; doSave(); if (clock && !life) store.set('hour', hour.toFixed(2)); } }
 
@@ -1066,7 +1091,25 @@ $('dayMinutes').value=dayMinutes; $('dayMinutes').addEventListener('change',e=>{
 function clockUI() { $('clock').textContent = clock ? 'Остановить время суток' : 'Пустить время суток'; } clockUI(); $('clock').addEventListener('click', () => { clock = !clock; store.set('clock', clock ? 1 : 0); clockUI(); });
 $('sky').addEventListener('change', (e) => { view.weather.set(e.target.value); store.set('weather', e.target.value); });
 function hourUI() { if (document.activeElement !== $('hour')) $('hour').value = hour; const m = Math.floor(hour * 60 + 0.01); $('hourV').textContent = `${m / 60 | 0}:${String(m % 60).padStart(2, '0')}`; }
-$('qual').value = N; $('qual').addEventListener('change', async (e) => { const n = +e.target.value; store.set('n3', n); if (!S.ready) return location.reload(); saveLife(); const d = sim.changed || sim.winter.tracks.length || sim.winter.sheet.edges.size || sim.springs.some((s) => s.own) || life ? await sim.save() : null, walk = { x: me.x, y: 0, z: me.z }; N = n; await newIsland(S.seed, d && { ...resample(d, n), year: year.save(), soak: sim.damp?.save(), changed: true, gen: S.gen }).catch((x) => { console.error(x); fail('Не получилось сменить точность: ' + x.message); }); if (life) return; Object.assign(me, walk); me.look = undefined; });
+$('qual').value = N; $('qual').addEventListener('change', async (e) => {
+  const n = +e.target.value;
+  if (!S.ready || S.switching || n === N) { e.target.value = N; return; }
+  S.switching = true; resetInput(); const walk = { x: me.x, y: 0, z: me.z }; let rebuilding = false;
+  $('msg').textContent = 'Сохраняю остров'; $('load').classList.remove('off');
+  try {
+    while (saving) await nextFrame();
+    // Не создаём новый остров, если GPU не смог прочитать старый. Сначала сохраняем исходную сетку.
+    const d = await captureIsland(sim), moved = resample(d, n);
+    if (!params.has('seed')) { await saveIsland(d, slot()); if (d.life) store.set('life', JSON.stringify(d.life)); }
+    N = n; store.set('n3', n); rebuilding = true;
+    await newIsland(d.seed, { ...moved, changed: true });
+    sim.edited = true; doSave();
+    if (!life) { Object.assign(me, walk); me.look = undefined; }
+  } catch (x) {
+    console.error(x); if (rebuilding) fail('Не получилось сменить точность: ' + x.message);
+    else { e.target.value = N; $('load').classList.add('off'); tip('Не удалось сохранить остров. Точность не изменена'); }
+  } finally { S.switching = false; }
+});
 document.querySelectorAll('#handBuild button').forEach((b) => b.addEventListener('click', () => { S.buildKind = b.dataset.part; stopHand(); handUI(); b.blur(); }));
 $('take').addEventListener('pointerdown', (e) => { e.preventDefault(); take(); });
 document.querySelectorAll('#handTools button').forEach(b=>b.addEventListener('click',()=>{selectHand(b.dataset.hand);b.blur();}));
@@ -1083,9 +1126,9 @@ if (boot()) {
   window.game = { town, herds, floats, wild, volcano, wakeVolcano, slideGround, boltNear, get year() { return year; }, changeSeason, dryStart, games, startSlide, slideNow: () => slide, startMud, mudNow: () => mud, shedTree, press, strike, angler, plan, getWalls, pack, get life() { return life; }, startOmen, get omen() { return omen; }, take,  setMode, live, S, doSave, orb, me, tick, setWalk, setTool, selectHand, get sim() { return sim; }, get view() { return view; }, get island() { return island; }, aim };
   const start = async () => {
     if (!mode) { mode = await pickMode(); store.set('mode', mode); } modeUI();
-    const saved = params.has('seed') ? null : await loadIsland(N, slot()).catch(() => null);
-    if (saved?.changed === false && (saved.gen !== GEN || saved.moved)) return newIsland(saved.seed);
-    if (saved) { try { return await newIsland(saved.seed, saved); } catch (e) { console.warn(e); } }
+    const saved = params.has('seed') ? null : await loadIsland(N, slot());
+    if (mode !== 'survival' && !saved?.life && saved?.changed === false && (saved.gen !== GEN || saved.moved)) return newIsland(saved.seed);
+    if (saved) return newIsland(saved.seed, saved);
     return newIsland(+(params.get('seed') || firstSeed()));
   };
   start().then(() => { if (!params.has('still')) requestAnimationFrame(frame); }, (e) => { console.error(e); fail('Не получилось запустить игру: ' + e.message); });

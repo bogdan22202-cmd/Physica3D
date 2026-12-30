@@ -10,10 +10,49 @@ export const saveMade = (key, m, slot = '') => run('readwrite', (s) => s.put({ k
 export async function loadMade(key, slot = '') { const d = await run('readonly', (s) => s.get('made' + slot)); return d?.key === key ? d : null; }
 export async function loadIsland(N, slot = '') { const d = await run('readonly', (s) => s.get('island2' + slot)); return d && resample(d, N); }
 
+// Метаданные собираются перед асинхронным чтением GPU. Пустой или устаревший снимок нельзя записывать.
+export async function captureCheckpoint(sim, metadata, freeze, current) {
+  const d = await sim.save();
+  if (!d || !current()) throw Error('Снимок острова недоступен');
+  await freeze(d);
+  if (!current() || sim.r.getContext().isContextLost()) throw Error('Снимок острова недоступен');
+  return { ...d, ...metadata };
+}
+
+// Средние по площади ячеек. A = высота, глубина воды, взвесь, слой почвы.
+// В отличие от выборки по центрам, интеграл каждого канала сохраняется.
+export function conserveGrid(src, M, N, from = WORLD) {
+  if (M === N && from === WORLD) return src;
+  const ratio = WORLD / from * M / N, offset = (M - N * ratio) / 2;
+  const axes = Array.from({length:N}, (_, i) => {
+    const lo = offset + i * ratio, hi = lo + ratio, bins = [];
+    for (let k = Math.max(0, Math.floor(lo)); k < Math.min(M, Math.ceil(hi)); k++) {
+      const w = Math.max(0, Math.min(hi, k+1) - Math.max(lo, k)) / ratio;
+      if (w > 0) bins.push(k,w);
+    }
+    let cover=0;for(let k=1;k<bins.length;k+=2)cover+=bins[k];
+    return {bins, cover};
+  });
+  const out = new Float32Array(N*N*4);
+  for (let j=0,t=0;j<N;j++) for (let i=0;i<N;i++,t+=4) {
+    const X=axes[i], Z=axes[j], sea=SEA_DEPTH*Math.max(0,1-X.cover*Z.cover);
+    let h=-sea,d=sea,m=0,l=0;
+    for (let z=0;z<Z.bins.length;z+=2) {
+      const base=Z.bins[z]*M,wz=Z.bins[z+1];
+      for(let x=0;x<X.bins.length;x+=2) {
+        const k=(base+X.bins[x])*4,w=X.bins[x+1]*wz;
+        h+=src[k]*w; d+=src[k+1]*w; m+=src[k+2]*w; l+=src[k+3]*w;
+      }
+    }
+    out[t]=h;out[t+1]=d;out[t+2]=m;out[t+3]=l;
+  }
+  return out;
+}
+
 // Если сменили точность, переносим рельеф и воду на другую сетку
 export function resample(d, N) {
   const W = d.world || WORLD_OLD, same = d.N === N && W === WORLD;
-  const M = d.N, C = d.cover ? 2 : 1, c = stretch(d.cover || d.veg, C, M, N, W, [0, 0]), veg = new Float32Array(N * N * 4); for (let i = 0; i < N * N; i++) { veg[i * 4] = c[i * C] / 255; veg[i * 4 + 2] = C > 1 ? c[i * C + 1] / 255 : 0; } // cover: трава и поваленные деревья
+  const M = d.N, C = d.cover ? 2 : 1, c = same ? (d.cover || d.veg) : stretch(d.cover || d.veg, C, M, N, W, [0, 0]), veg = new Float32Array(N * N * 4); for (let i = 0; i < N * N; i++) { veg[i * 4] = c[i * C] / 255; veg[i * 4 + 2] = C > 1 ? c[i * C + 1] / 255 : 0; } // cover: трава и поваленные деревья
   // RGBA16F: копируем все каналы одной ячейки, без интерполяции битов half.
   let mud=d.mud instanceof Uint16Array&&d.mud.length===M*M*4?d.mud:null;
   if(mud&&!same){
@@ -26,5 +65,5 @@ export function resample(d, N) {
       for(let c=0;c<4;c++)mud[(j*N+i)*4+c]=source[k+c];
     }
   }
-  const soil = d.soil && d.layer ? W === WORLD ? d.soil : Uint8Array.from(stretch(d.soil, 4, 1024, 1024, W, [0, 0, 0, 0])) : null; /* насыпанный грунт */ return { ...d, mud, soil, N, world: WORLD, moved: !same, data: same ? d.data : stretch(d.data, 4, M, N, W, [-SEA_DEPTH, SEA_DEPTH, 0, 0]), veg };
+  const soil = d.soil && d.layer ? W === WORLD ? d.soil : Uint8Array.from(stretch(d.soil, 4, 1024, 1024, W, [0, 0, 0, 0])) : null; /* насыпанный грунт */ return { ...d, mud, soil, N, world: WORLD, moved: !same, data: conserveGrid(d.data, M, N, W), veg };
 }
