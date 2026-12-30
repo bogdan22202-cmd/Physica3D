@@ -8,16 +8,19 @@ import { View, TIERS } from './render.js';
 import { Sound } from './sound.js';
 import { loadIsland, saveIsland, loadMade, saveMade, resample } from './store.js';
 import { KINDS, advanceHour } from './weather.js';
-import { validHydro, planHydro, wallEdges, wallWidth } from './hydro.js';
+import { validHydro, planHydro, liveEdges, wallWidth } from './hydro.js';
 import { MAX_TIMBER, timberRay } from './timber.js';
 import { Avalanche, pick as pickSlope } from './avalanche.js';
-import { icy, iceCost, snowy, snowCost, plate, plan, rayParts, partID, partName, partCost, boards, floorAt, collideParts } from './build.js';
+import { STRONG, strong, worn, repair } from './dike.js';
+import { Omen, next as nextWave, wave as pickWave, LOW } from './omen.js';
+import { hard, stoneCost, icy, iceCost, snowy, snowCost, plate, plan, rayParts, partID, partName, partCost, boards, floorAt, collideParts } from './build.js';
 import { Life, berryBush, lived, DAY_MINUTES, FUEL, FUEL_MAX, WHY, CRAFT, canCraft, craft, wearTool } from './life.js';
 import { MAX_STONES, LIFT, radius, half, heavy, throwSpeed, rayStones, place, stoneFloor, blockStones } from './stones.js';
 import { shelter, bottom } from './house.js';
 import { snowGames } from './snow-world.js';
 import { AMPS, GAP, phase, report } from './tsunami.js';
 import { Angler, LINE } from './fish.js';
+import { Soak, pickMud, source, pour, POUR, LIVE } from './mudflow.js';
 import { REACH, MAX_HAND_CELL, treeKey, treeRay, nearPoint, planHandWall, wallCost, segmentDistance, collideWall, wallRay } from './manual.js';
 
 const $ = (id) => document.getElementById(id), canvas = $('c');
@@ -101,7 +104,7 @@ async function newIsland(seed, saved) {
   stage = null; $('tsuLast').hidden = true; old?.dispose(); if (!saved) { $('msg').textContent = 'Пускаю реки к морю'; if (N >= 512) await flow((k) => { bar.style.width = 15 + 45 * k + '%'; }); }
   // Прежние каменные русла получают рыхлый грунт: высота земли та же, меняется только то, из чего она сложена
   if (saved?.gen === 7) { const A = saved.data, B = island.data; for (let k = 0; k < A.length; k += 4) if (A[k] > 0 && A[k + 3] < B[k + 3] && Math.abs(A[k] - B[k]) < 1.5) A[k + 3] = B[k + 3]; }
-  sim = new Sim(renderer, N, island, saved); sim.winter=new Winter(saved?.winter); if(!saved)sim.winter.cold=.38; sim.winter.active=winterMode; sim.icicles=new Icicles(); if (saved?.moved || saved?.changed === false) sim.ground = saved.data; /* сменилась точность: деревья встают на новую сетку */ sim.plant(island.trees); sim.boulders(island.rocks, saved?.rocks); indexTrees(); indexBushes(); if (mode === 'survival' && saved && sim.fresh) sim.tools = { axe: CRAFT.axe.uses, dig: CRAFT.dig.uses }; /* в прежних играх инструменты были сразу: не отнимаем */ twigs.clear(); games.begin(sim); sim.onStone = onStone; sim.onPick = onProbe; sim.onBreak = (p) => { const near = clamp(1 - Math.hypot(p.x - me.x, p.z - me.z) / 90, 0, 1); if (near > 0) sound.hit(icy(p) ? 'shatter' : snowy(p) ? 'flump' : 'crack', near); view.held.burst(p.x, p.y + 1, p.z, icy(p) ? ICE : snowy(p) ? SNOW : CHIP, snowy(p) || icy(p) ? 40 : 14, 3, 0.05, p.y - 1); }; hits.clear(); dead.clear(); slide = null; sim.onThud = (b) => { const near = clamp(1 - Math.hypot(b.x - me.x, b.z - me.z) / 40, 0, 1), c = Math.cos(b.yaw), s = Math.sin(b.yaw); sound.hit('thud', near); if (S.walk) kick(0.03 * near); for (const k of [0.55, 0.75, 0.95]) view.held.burst(b.x + c * b.length * k, b.y + 0.7, b.z + s * b.length * k, LEAVES, 9, 2.4, 0.06, b.y + 0.05); }; view.setIsland(sim, island);
+  sim = new Sim(renderer, N, island, saved); sim.winter=new Winter(saved?.winter); if(!saved)sim.winter.cold=.38; sim.winter.active=winterMode; sim.icicles=new Icicles(); sim.damp=new Soak(saved?.soak); mud=null; mudNext=40; omen=null; S.alarm=''; if (saved?.moved || saved?.changed === false) sim.ground = saved.data; /* сменилась точность: деревья встают на новую сетку */ sim.plant(island.trees); sim.boulders(island.rocks, saved?.rocks); indexTrees(); indexBushes(); if (mode === 'survival' && saved && sim.fresh) sim.tools = { axe: CRAFT.axe.uses, dig: CRAFT.dig.uses }; /* в прежних играх инструменты были сразу: не отнимаем */ twigs.clear(); games.begin(sim); sim.onStone = onStone; sim.onPick = onProbe; sim.onBreak = (p) => { const near = clamp(1 - Math.hypot(p.x - me.x, p.z - me.z) / 90, 0, 1); if (near > 0) sound.hit(icy(p) ? 'shatter' : snowy(p) ? 'flump' : p.mat === 'rock' ? 'stone' : 'crack', near); view.held.burst(p.x, p.y + 1, p.z, icy(p) ? ICE : snowy(p) ? SNOW : p.mat === 'rock' ? ROCKC : CHIP, snowy(p) || icy(p) ? 40 : 14, 3, 0.05, p.y - 1); }; sim.onDike = (w, d) => { const e = view.cam.position, k = clamp(1.2 - Math.hypot(d.x - e.x, d.z - e.z) / 500, 0, 1); hydroUI(); if (k <= 0) return; sound.hit(w.mat === 'stone' ? 'roar' : 'crack', k); sound.hit('thud', k, 0.1); if (performance.now() - (S.dikeT || 0) > 6000) { S.dikeT = performance.now(); tip(w.mat === 'stone' ? 'Каменную дамбу прорвало!' : 'Дамбу из брёвен прорвало!'); } }; hits.clear(); dead.clear(); slide = null; sim.onThud = (b) => { const near = clamp(1 - Math.hypot(b.x - me.x, b.z - me.z) / 40, 0, 1), c = Math.cos(b.yaw), s = Math.sin(b.yaw); sound.hit('thud', near); if (S.walk) kick(0.03 * near); for (const k of [0.55, 0.75, 0.95]) view.held.burst(b.x + c * b.length * k, b.y + 0.7, b.z + s * b.length * k, LEAVES, 9, 2.4, 0.06, b.y + 0.05); }; view.setIsland(sim, island);
   if (saved) { sim.springs.forEach((s) => { s.q = s.own ? s.q || 9 : S.gen < 3 ? 14 : s.q; }); sim.setSprings(); } enterMode(seed); weather(0);
   $('msg').textContent = saved ? 'Возвращаю твой остров' : 'Пускаю реки к морю';
   const total = saved ? 24 : +(params.get('warm') || (N >= 512 ? 140 : 700)), ero = sim.erosion; sim.erosion = 0.15; let t0 = performance.now();
@@ -174,9 +177,10 @@ function tick(dt, elapsed=dt) {
       iceEvent(event,site);
     });
   }
+  omenWorld(physicsDt);mudWorld(physicsDt);
   games.step(sim.tsu||sim.flood>0?0:physicsDt,thawMode?Math.max(0,sim.winter.temp||0):0);
   sim.winter.update(physicsDt);sim.winter.prune(view.cam.position.x,view.cam.position.z);
-  sim.updateTimber(elapsed, physicsDt, S.walk ? shoulder() : null, getWalls()); if (sim.lifted && S.walk) carryStone(sim.lifted); angle(dt); held(dt); view.ghost = handActive() && sim.lifted ? S.place : null;
+  sim.eye = view.cam.position; sim.updateTimber(elapsed, physicsDt, S.walk ? shoulder() : null, getWalls()); if (sim.lifted && S.walk) carryStone(sim.lifted); angle(dt); held(dt); view.ghost = handActive() && sim.lifted ? S.place : null;
   view.foot = S.walk;
   sim.bankX=S.walk?me.x:orb.x;sim.bankZ=S.walk?me.z:orb.z;
   if (S.walk) sim.readProbe(me.x, me.z, me.x, me.z, me.x, me.z,handActive() ? S.handTree : null); else sim.readProbe(me.x, me.z, view.cam.position.x, view.cam.position.z, orb.x, orb.z);
@@ -295,7 +299,7 @@ function moveWalk(dt) {
   me.bob += Math.min(1, l) * sp * (skating ? .28 : 1) * dt * (me.y < foot + 0.1 ? 1 : 0);
   view.cam.position.set(me.x, me.y + 1.72 + Math.sin(me.bob * 1.6) * 0.045 + swim * view.waves * 0.4 * clamp((depth - 3) / 6, 0, 1), me.z); view.cam.rotation.set(me.pitch, me.yaw, S.lean || 0);
 }
-function infoUI() { const info = $('winterInfo'), t = S.info || ''; info.hidden = !t; if (info.textContent !== t) info.textContent = t; }
+function infoUI() { const info = $('winterInfo'), t = S.alarm || S.info || ''; info.hidden = !t; if (info.textContent !== t) info.textContent = t; }
 
 /* ---------- снег на деревьях и у преград ---------- */
 function treesNear(x, z, R) { const out = []; for (let i = Math.floor((x - R) / 4); i <= Math.floor((x + R) / 4); i++) for (let j = Math.floor((z - R) / 4); j <= Math.floor((z + R) / 4); j++) for (const t of grid.get(i * 4096 + j) || []) if (Math.hypot(t.x - x, t.z - z) < R && !sim.felled.has(treeKey(t))) out.push(t); return out; }
@@ -319,7 +323,29 @@ function thawWorld(dt, air) {
 }
 /* ---------- лавины ---------- */
 let slide = null, slideT = 0, slideNext = 90, slideWarn = false;
-const slideGround = (x, z) => { const g = sim.ground || island.data, u = clamp((x / WORLD + 0.5) * N - 0.5, 0, N - 1.01), v = clamp((z / WORLD + 0.5) * N - 0.5, 0, N - 1.01), i = Math.floor(u), j = Math.floor(v), f = u - i, t = v - j, k = (j * N + i) * 4; return (g[k] * (1 - f) + g[k + 4] * f) * (1 - t) + (g[k + N * 4] * (1 - f) + g[k + N * 4 + 4] * f) * t; };
+const slideGround = (x, z) => { const G_ = sim.land, g = G_ || sim.ground || island.data, q_ = G_ ? 1 : 4, u = clamp((x / WORLD + 0.5) * N - 0.5, 0, N - 1.01), v = clamp((z / WORLD + 0.5) * N - 0.5, 0, N - 1.01), i = Math.floor(u), j = Math.floor(v), f = u - i, t = v - j, k = (j * N + i) * q_; return (g[k] * (1 - f) + g[k + q_] * f) * (1 - t) + (g[k + N * q_] * (1 - f) + g[k + N * q_ + q_] * f) * t; }; // sim.land: высоты из последнего сохранения, вода успела их поменять
+function keepLand(s, data) { const n = s.N * s.N, L = s.land?.length === n ? s.land : s.land = new Float32Array(n); for (let i = 0; i < n; i++) L[i] = data[i * 4]; }
+/* ---------- сель: склон размок после ливня и стекает грязью ---------- */
+let mud = null, mudNext = 40, mudLook = 0;
+const looseAt = (x, z) => island.data[(clamp((z / WORLD + 0.5) * N | 0, 0, N - 1) * N + clamp((x / WORLD + 0.5) * N | 0, 0, N - 1)) * 4 + 3];
+function startMud(asked) {
+  if (mud || sim.tsu || sim.flood > 0) return false; const P = S.walk ? me : { x: orb.x, z: orb.z }, way = pickMud(slideGround, looseAt, P, asked ? { from: 50, to: S.walk ? 560 : 1100 } : { wet: (x, z) => sim.damp.at(x, z), to: 520 }); if (!way) return false;
+  if (asked) { sim.snapshot(); showUndo(); } const k = asked ? 1.15 : 0.7 + 0.5 * Math.random(); mud = { ...source(way, k), way, wait: asked ? 1.5 : 7, asked, last: way.path[way.path.length - 1] }; sim.damp.spend(way.x, way.z);
+  const d = Math.hypot(way.x - P.x, way.z - P.z), near = clamp(1.15 - d / 700, 0.25, 1); sound.hit('crack', near); sound.hit('stone', near, 0.4); sound.hit('stone', near * 0.7, 0.9);
+  if (asked && !S.walk) { const m = way.path[Math.min(way.path.length - 1, 14)], h = Math.atan2(m.x - way.x, m.z - way.z); fly = { x: m.x, z: m.z, yaw: h + 0.7, pitch: 0.42, dist: 260, t: 0 }; }
+  tip(asked ? 'Склон размок: сейчас сойдёт сель' : 'Склон размок и трещит. Сейчас сойдёт сель, уходи в сторону!'); if (S.walk) navigator.vibrate?.([80, 60, 80]); return true;
+}
+function mudWorld(dt) {
+  if (!(dt > 0)) return; const W_ = view.weather; sim.damp.update(dt, (x, z) => sim.rain > 0 ? W_.at(x, z) : 0, sim.meltwater || 0);
+  if (!mud) { if ((mudNext -= dt) > 0) return; mudNext = 6; if (Math.random() < 0.4 && startMud()) mudNext = 300; return; }
+  const c = view.cam.position; if (mud.wait > 0) { mud.wait -= dt; if (mud.wait > 0) return; sound.hit('roar', clamp(1.15 - Math.hypot(mud.x - c.x, mud.z - c.z) / 700, 0.2, 1)); sim.edited = true; }
+  mud.t += dt; sim.mudT = 20; for (let left = dt; left > 0; left -= 0.15) { const k = pour(mud.t); if (k > 0) sim.melt(mud, Math.min(left, 0.15), k); }
+  // гул и дрожь: пока поток бежит, он где-то на своём пути
+  const L = mud.way.path, i = Math.min(L.length - 1, Math.floor(mud.t * 1.5)), d = Math.hypot(L[i].x - c.x, L[i].z - c.z), v = clamp(1.4 - mud.t / 45, 0, 1);
+  if ((mud.roar = (mud.roar || 0) - dt) < 0 && v > 0.1) { mud.roar = 1.5; sound.hit('roar', clamp(1.05 - d / 450, 0.05, 1) * v); if (Math.random() < 0.6) sound.hit('stone', clamp(1 - d / 220, 0, 1) * v, 0.3); }
+  if (d < 180 && v > 0.1) { const q = (1 - d / 180) ** 2 * 0.005 * v, t = performance.now() / 1000; c && (view.cam.rotation.x += Math.sin(t * 30) * q, view.cam.rotation.y += Math.sin(t * 25 + 2) * q * 0.7); }
+  if (mud.t > LIVE) { mud = null; doSave(); }
+}
 function startSlide(asked) {
   if (slide || !winterMode || sim.tsu || sim.flood > 0) return false; const P = S.walk ? me : { x: orb.x, z: orb.z }, way = pickSlope(slideGround, P, Math.random, 60, asked ? S.walk ? 520 : 900 : 380); if (!way) return false;
   slide = new Avalanche(slideGround, way.path[0]); slide.felled = 0; slideWarn = false; sim.edited = true; const near = clamp(1.15 - Math.hypot(way.path[0].x - P.x, way.path[0].z - P.z) / 700, 0.25, 1); sound.hit('crack', near); sound.hit('roar', near, 0.25);
@@ -372,7 +398,7 @@ function getWalls(){
     const L=sim.L,w=x=>x*L-WORLD/2,segments=[];
     for(const item of sim.hydro){if(item.kind==='pump'||(item.kind==='gate'&&item.open))continue;
       const radius=wallWidth(item,L)*.5+.30;
-      for(const e of wallEdges(item,sim.N))segments.push({a:{x:w(e.a[0]),z:w(e.a[1])},b:{x:w(e.b[0]),z:w(e.b[1])},crest:item.crest,radius});
+      for(const e of liveEdges(item,sim.N))segments.push({a:{x:w(e.a[0]),z:w(e.a[1])},b:{x:w(e.b[0]),z:w(e.b[1])},crest:item.crest,radius});
     }
     wallCache={sim,version:sim.hydroVersion,segments};
   }
@@ -384,8 +410,9 @@ function blockWalls(from){for(const seg of getWalls())collideWall(from,me,seg);}
 const HANDS = ['hands', 'axe', 'dig', 'wall', 'rod', 'snow'], ACT = { snow: 'Бросить', hands: 'Толкнуть', axe: 'Рубить', dig: 'Копать', wall: 'Поставить', rod: 'Забросить' }, SWING = { snow: 0.40, hands: 0.42, axe: 0.55, dig: 0.70, wall: 0.45, rod: 0.62 };
 const twigs = new Map(), angler = new Angler(); // сколько веток отломано от дерева; удочка
 const BARK = [0.24, 0.15, 0.08], CHIP = [0.62, 0.43, 0.22], LEAVES = [0.10, 0.19, 0.05], DIRT = [0.20, 0.13, 0.07], GRAB = 3.6;
+const HARD = { logwall: 'log', rockwall: 'rock' }, ROCKC = [0.36, 0.35, 0.33], rocks_ = (n) => `${n} ${n % 10 === 1 && n % 100 !== 11 ? 'камень' : n % 10 > 1 && n % 10 < 5 && (n % 100 < 10 || n % 100 > 20) ? 'камня' : 'камней'}`;
 const SNOWY = { snowwall: 'panel', snowroof: 'deck', icewall: 'panel' }, matOf = (k) => k === 'icewall' ? 'ice' : 'snow', ICE = [0.62, 0.86, 1], blocks = (n) => `${n} ${n % 10 === 1 && n % 100 !== 11 ? 'льдина' : n % 10 > 1 && n % 10 < 5 && (n % 100 < 10 || n % 100 > 20) ? 'льдины' : 'льдин'}`, SNOW = [1.35, 1.42, 1.5], lumps = (n) => `${n} ${n % 10 === 1 && n % 100 !== 11 ? 'ком' : n % 10 > 1 && n % 10 < 5 && (n % 100 < 10 || n % 100 > 20) ? 'кома' : 'комьев'} снега`;
-const PRICE = { icewall: () => 3, snowwall: () => 4, snowroof: () => 4, fire: () => 3, bar: () => 1, deck: () => 3, panel: () => 3, door: () => 3, wall: () => sim ? wallCost(sim.L) : 3 }, POOR = (c) => `не хватает досок, есть ${sim.wood} из ${c}. ${life && !sim.tools.axe ? 'Сделай топор в рюкзаке' : sim.timber.some((b) => b.state === 'log') ? 'Расколи бревно топором' : 'Сруби дерево топором'}`;
+const PRICE = { logwall: () => 6, rockwall: () => 4, icewall: () => 3, snowwall: () => 4, snowroof: () => 4, fire: () => 3, bar: () => 1, deck: () => 3, panel: () => 3, door: () => 3, wall: () => sim ? wallCost(sim.L) : 3 }, POOR = (c) => `не хватает досок, есть ${sim.wood} из ${c}. ${life && !sim.tools.axe ? 'Сделай топор в рюкзаке' : sim.timber.some((b) => b.state === 'log') ? 'Расколи бревно топором' : 'Сруби дерево топором'}`;
 const handActive = () => S.walk && !S.ride && !S.dive && !$('dock').classList.contains('open') && !S.tool && !life?.dead;
 const hits = new Map(), dead = new Map(); // сколько ударов получил ствол; что вода сделала с деревом
 function stopHand() { S.handDown = S.queue = S.handSnapshot = false; S.swing = null; angler.state = ''; S.target = S.take = S.deed = S.grab = S.place = null; S.handPreview = S.handPreviewKey = S.handTree = S.partGuide = S.partGuideKey = null; }
@@ -394,7 +421,7 @@ function handUI() {
   for (const b of document.querySelectorAll('#handTools button')) { const k = b.dataset.hand === S.hand; b.classList.toggle('on', k); b.setAttribute('aria-pressed', k); const C = life && CRAFT[b.dataset.hand], n = C ? sim?.tools[b.dataset.hand] || 0 : 0; b.classList.toggle('none', !!C && !n); b.style.setProperty('--use', C && n ? n / C.uses * 100 + '%' : '0%'); }
   for (const b of document.querySelectorAll('#handBuild button')) { const k = b.dataset.part === S.buildKind; b.classList.toggle('on', k); b.setAttribute('aria-pressed', k); }
   document.querySelector('[data-hand=snow]').hidden = !winterMode;
-  $('act').hidden = !(S.walk && touch && (on || S.tool > 0 && S.tool < 8)); $('act').textContent = on ? load ? 'Бросить' : ACT[S.hand] : NAMES[S.tool]; takeUI(); $('woodStock').textContent = sim?.wood || (on && S.hand === 'wall' ? '0' : ''); for (const b of document.querySelectorAll('#handBuild button')) { const c = PRICE[b.dataset.part](); const s_ = SNOWY[b.dataset.part]; b.hidden = !!s_ && !winterMode; b.classList.toggle('poor', ((s_ ? sim?.stock[matOf(b.dataset.part)] : sim?.wood) || 0) < c); b.querySelector('b').textContent = c; } if (!on) $('cross').classList.remove('handOK');
+  $('act').hidden = !(S.walk && touch && (on || S.tool > 0 && S.tool < 8)); $('act').textContent = on ? load ? 'Бросить' : ACT[S.hand] : NAMES[S.tool]; takeUI(); $('woodStock').textContent = sim?.wood || (on && S.hand === 'wall' ? '0' : ''); for (const b of document.querySelectorAll('#handBuild button')) { const c = PRICE[b.dataset.part](); const s_ = SNOWY[b.dataset.part]; b.hidden = !!s_ && !winterMode; b.classList.toggle('poor', ((s_ ? sim?.stock[matOf(b.dataset.part)] : b.dataset.part === 'rockwall' ? sim?.stock.stone : sim?.wood) || 0) < c); b.querySelector('b').textContent = c; } if (!on) $('cross').classList.remove('handOK');
 }
 function takeUI() { const t = sim?.carried || sim?.lifted ? 'Положить' : S.deed?.label || 'Взять'; if ($('take').textContent !== t) $('take').textContent = t; if (S.hand === 'rod' && handActive()) { const a = angler.state ? 'Тянуть' : ACT.rod; if ($('act').textContent !== a) $('act').textContent = a; $('act').classList.toggle('bite', angler.state === 'bite'); } else { $('act').classList.remove('bite'); if (life && S.hand === 'hands' && handActive() && !sim.carried && !sim.lifted) { const a = S.target?.twig ? 'Ломать' : S.target?.id === 'осколок' ? 'Отбить' : ACT.hands; if ($('act').textContent !== a) $('act').textContent = a; } } }
 function selectHand(kind) { if (!ACT[kind] || !S.walk || !sim || S.ride || S.dive || kind === 'snow' && !winterMode) return; if (kind !== 'snow') games.drop(); if (life && CRAFT[kind] && !sim.tools[kind]) { pack(true); return tip(`${CRAFT[kind].name}: сделай в рюкзаке`); } stopHand(); if (sim.carried && kind !== 'hands') { putLog(); } if (sim.lifted && kind !== 'hands') putStone(); S.hand = kind; editor(false); handUI(); }
@@ -417,8 +444,8 @@ function aimRock(limit, wide = 0) { let best = null; for (let i = 0; i < view.ro
 function rockAt(p) { let best = null, m = 0.8; for (let i = 0; i < view.rocks.L.length; i++) { const t = view.rocks.L[i], d = Math.abs(t.x - p.x) < 1 && !t.gone && t.s <= LIFT ? Math.hypot(t.x - p.x, t.z - p.z) : 9; if (d < m) { m = d; best = { i, t, d: Math.hypot(p.x - O.x, p.y - O.y, p.z - O.z) }; } } return best; } // земля под камнем осела или её копали: ищем по месту
 function aimBody(state, limit) { let best = null; for (const b of sim.timber) { if (b.state !== state) continue; const d = timberRay(b, O, D, GRAB); if (d < limit) { limit = d; best = { kind: state === 'log' ? 'log' : 'trunk', b, id: b.id, d }; } } return best; }
 function nearLog() { let best = null, dist = 2.4; const fx = -Math.sin(me.yaw), fz = -Math.cos(me.yaw); for (const b of sim.timber) { if (b.state !== 'log' || Math.abs(b.y - me.y) > 2.2) continue; const c = Math.cos(b.yaw), s = Math.sin(b.yaw), k = clamp((me.x - b.x) * c + (me.z - b.z) * s, -b.length / 2, b.length / 2), x = b.x + c * k - me.x, z = b.z + s * k - me.z, d = Math.hypot(x, z); if (d < dist && (d < 0.9 || x * fx + z * fz > d * 0.3)) { dist = d; best = b; } } return best; }
-const NEED = { part: () => 3, tree: (t) => Math.round(3 + 3 * t.s), trunk: () => 3, lying: () => 3, swept: () => 3, log: () => 3 };
-const SAY = { part: 'Разобрать: доски вернутся', tree: 'Рубить дерево', trunk: 'Разделать ствол на брёвна', lying: 'Разделать ствол на брёвна', swept: 'Разделать ствол на брёвна', log: 'Расколоть бревно на доски' };
+const NEED = { quarry: () => 4, part: () => 3, tree: (t) => Math.round(3 + 3 * t.s), trunk: () => 3, lying: () => 3, swept: () => 3, log: () => 3 };
+const SAY = { quarry: 'Колоть камень для стены', part: 'Разобрать: доски вернутся', tree: 'Рубить дерево', trunk: 'Разделать ствол на брёвна', lying: 'Разделать ствол на брёвна', swept: 'Разделать ствол на брёвна', log: 'Расколоть бревно на доски' };
 // Чистая вода у прицела: льдины плавают в полынье, поэтому берём ближайший просвет
 function openWater(w, p) { if (!w.holes.length) return null; for (const R of [0, 0.2, 0.4, 0.65, 0.9]) for (let i = 0; i < (R ? 8 : 1); i++) { const x = p.x + R * Math.cos(i * 0.785), z = p.z + R * Math.sin(i * 0.785); if (w.open(x, z) && !w.floeAt(x, z)) return { x, y: p.y, z }; } return null; }
 // Снежок или ком под рукой: тогда обычные цели не ищем
@@ -437,7 +464,7 @@ function aimHand() { // что будет, если ударить сейчас:
     else if (!far || d < 0.35) say = v[19] > .5 && d >= 0.35 && gd >= LINE ? 'Далеко, подойди к воде' : 'Наведи на воду поглубже';
     else { const h = winterMode && sim.winter.iceAt(far.x, far.z, far.y, d, Math.hypot(v[41], v[42])), hole = h ? openWater(w, far) : null; if (h && !hole) say = 'Лёд целый: пробей прорубь топором или камнем'; else { T_ = { kind: 'cast', p: hole || far, depth: d, hole: !!hole, flow: Math.hypot(v[41], v[42]) }; say = hole ? 'Забросить в прорубь' : 'Забросить удочку'; } }
   }
-  else if (S.hand === 'axe') { const P = rayParts(sim.parts, O, D, Math.min(limit, GRAB)); T_ = pick(log, aimBody('fallen', limit), aimTree(limit), P && { kind: 'part', p: P.p, id: partID(P.p), d: P.t }); if (T_) { T_.need = NEED[T_.kind](T_.t); T_.n = hits.get(T_.id) || 0; say = SAY[T_.kind]; if (T_.kind !== 'log' && T_.kind !== 'part' && sim.timber.length + 2 > MAX_TIMBER) { say = 'Слишком много брёвен: расколи или сплавь лишние'; T_ = null; } } }
+  else if (S.hand === 'axe') { const P = rayParts(sim.parts, O, D, Math.min(limit, GRAB)); T_ = pick(log, aimBody('fallen', limit), aimTree(limit), P && { kind: 'part', p: P.p, id: partID(P.p), d: P.t }, grab && { kind: 'quarry', d: grab.d, id: 'камень' }); if (T_) { T_.need = NEED[T_.kind](T_.t); T_.n = hits.get(T_.id) || 0; say = SAY[T_.kind]; if (T_.kind !== 'log' && T_.kind !== 'part' && T_.kind !== 'quarry' && sim.timber.length + 2 > MAX_TIMBER) { say = 'Слишком много брёвен: расколи или сплавь лишние'; T_ = null; } } }
   else if (S.hand === 'hands') { const G_ = grab || life && S.grab, R = G_ && { kind: 'rock', i: G_.i, b: G_.b, t: G_.b || G_.t, d: G_.d }; T_ = pick(log, aimBody('fallen', limit), aimTree(limit), R); if (T_?.kind === 'log') say = 'Бревно'; else if (T_?.kind === 'rock') { say = T_.t.s > 1.15 ? 'Камень не сдвинуть' : 'Толкнуть камень'; } else if (T_?.kind === 'swept') say = 'Толкнуть ствол'; else if (T_) { say = T_.kind === 'tree' ? 'Нужен топор' : 'Ствол тяжёлый, разруби его топором'; } if (life && T_) { if (T_.kind === 'rock') { T_.need = 3; T_.id = 'осколок'; say = 'Отбить осколок'; } else if (T_.kind !== 'log' && T_.kind !== 'trunk') { const left = 4 - (twigs.get(T_.id) || 0); if (left > 0) { T_.twig = T_.id; T_.need = 2; T_.id = 'h' + T_.id; say = 'Отломать ветку'; } else say = 'Веток внизу больше нет, нужен топор'; } if (T_.need) T_.n = hits.get(T_.id) || 0; } if (S.take && !touch) say = 'E взять бревно'; if (S.grab) say = !T_ ? touch ? 'Камень можно взять' : 'E взять камень' : touch ? `${say}, можно взять` : `${say}. E: взять камень`; }
   else if (S.hand === 'dig') {
     const P = winterMode && rayParts(sim.parts.filter(snowy), O, D, Math.min(limit, GRAB)), deep = winterMode && hit && v[40] < 0.08 && !sim.room(hit.x, hit.z, hit.y) ? sim.winter.snowAt(hit.x, hit.z, hit.y, Math.max(0, v[40])) : 0;
@@ -445,8 +472,8 @@ function aimHand() { // что будет, если ударить сейчас:
     else if (hit && hit.y > -3) { T_ = { kind: 'dig', p: hit, snow: deep > 0.09 ? deep : 0 }; if (T_.snow) say = `Набрать снега, есть ${sim.stock.snow || 0}`; }
   }
   else if (S.buildKind !== 'wall') {
-    const far = v[19] > .5 && gd < 14 && gd < wall ? p : null, R = plan(SNOWY[S.buildKind] || S.buildKind, far, sim.parts, O, D, me); if (R.part && SNOWY[S.buildKind]) R.part.mat = matOf(S.buildKind); if (R.part?.kind === 'fire' && v[40] > 0.2) R.why = 'В воде костёр не разжечь'; const cost = R.part && partCost(R.part); // дальше руки показываем, но объясняем, что надо подойти
-    if (R.part) { const ic = iceCost(R.part), sn = snowCost(R.part) || ic, have = sim.stock[ic ? 'ice' : 'snow'] || 0, poor = sn ? have < sn : sim.wood < cost, name = (ic ? 'Ледяная ' : sn ? 'Снежная ' : '') + (sn ? R.part.kind === 'deck' ? 'крыша' : 'стена' : partName[R.part.kind]); guide = { ...R.part, bad: !!R.why || poor }; if (R.why) say = R.why; else if (poor) say = `${name}: ${ic ? `нужно ${blocks(ic)}, есть ${have}. Расколи лёд топором и вытащи куски` : sn ? `нужно ${lumps(sn)}, есть ${have}. Набери лопатой` : POOR(cost)}`; else { T_ = { kind: 'part', part: R.part, p: { x: O.x + D.x * 2.4, y: O.y + D.y * 2.4, z: O.z + D.z * 2.4 } }; say = `${name}, ${R.say}: ${ic ? blocks(ic) : sn ? lumps(sn) : boards(cost)}`; } } else say = R.why;
+    const far = v[19] > .5 && gd < 14 && gd < wall ? p : null, R = plan(SNOWY[S.buildKind] || (HARD[S.buildKind] ? 'panel' : S.buildKind), far, sim.parts, O, D, me); if (R.part && HARD[S.buildKind]) R.part.mat = HARD[S.buildKind]; if (R.part && SNOWY[S.buildKind]) R.part.mat = matOf(S.buildKind); if (R.part?.kind === 'fire' && v[40] > 0.2) R.why = 'В воде костёр не разжечь'; const cost = R.part && partCost(R.part); // дальше руки показываем, но объясняем, что надо подойти
+    if (R.part) { const ic = iceCost(R.part), st = stoneCost(R.part), sn = snowCost(R.part) || ic || st, have = sim.stock[st ? 'stone' : ic ? 'ice' : 'snow'] || 0, poor = sn ? have < sn : sim.wood < cost, name = R.part.mat === 'log' ? 'Частокол' : (st ? 'Каменная ' : ic ? 'Ледяная ' : sn ? 'Снежная ' : '') + (sn ? R.part.kind === 'deck' ? 'крыша' : 'стена' : partName[R.part.kind]); guide = { ...R.part, bad: !!R.why || poor }; if (R.why) say = R.why; else if (poor) say = `${name}: ${st ? `нужно ${rocks_(st)}, есть ${have}. Коли валуны топором` : ic ? `нужно ${blocks(ic)}, есть ${have}. Расколи лёд топором и вытащи куски` : sn ? `нужно ${lumps(sn)}, есть ${have}. Набери лопатой` : POOR(cost)}`; else { T_ = { kind: 'part', part: R.part, p: { x: O.x + D.x * 2.4, y: O.y + D.y * 2.4, z: O.z + D.z * 2.4 } }; say = `${name}, ${R.say}: ${st ? rocks_(st) : ic ? blocks(ic) : sn ? lumps(sn) : boards(cost)}`; } } else say = R.why;
   } else if (sim.L > MAX_HAND_CELL) say = 'Для запруды повысь точность воды в меню'; else if (!hit || hit.y < -2) say = 'Наведи на землю или мелководье';
   else { const s = planHandWall(hit, D, sim.L), d = segmentDistance(me, s.a, s.b), cost = wallCost(sim.L), err = validHydro(sim.hydro, s, sim.N); if (err) say = err; else if (d < .85 || d > REACH) say = 'Подбери место рядом, не под ногами'; else { wallKey = [s.a.x, s.a.z, s.b.x, s.b.z, s.crest].join(':'); if (S.handPreviewKey !== wallKey) S.handPreview = s; if (sim.wood < cost) say = `Запруда: ${POOR(cost)}`; else { T_ = { kind: 'wall', s, cost }; say = `Запруда, держит воду: ${boards(cost)}`; } } }
   S.handPreviewKey = wallKey; if (!wallKey) S.handPreview = null; const gk_ = guide ? partID(guide) + guide.bad : null; if (gk_ !== S.partGuideKey) S.partGuide = guide; S.partGuideKey = gk_; if (!guide) S.partGuide = null;
@@ -495,10 +522,12 @@ function strike() { // удар дошёл до цели
     return;
   }
   if (S.hand === 'axe') {
+    if (T_.kind === 'quarry') { const n = T_.n + 1; hits.set(T_.id, n); sound.hit('stone'); kick(0.012); navigator.vibrate?.(18); h.burst(at.x - D.x * 0.1, at.y, at.z - D.z * 0.1, ROCKC, 10, 2.4, 0.026, me.y); if (n < T_.need) return; hits.delete(T_.id); const was = sim.stock.stone || 0; if (was >= 60) return tip('Больше камней не унести'); sim.stock.stone = Math.min(60, was + 2); sim.markManual(); sound.hit('crack', 0.6); packUI(); handUI(); tip(was < 4 && was + 2 >= 4 ? 'Камней хватает: «Строить», потом «Стена камня»' : `Камней для стены: ${sim.stock.stone}`); return; }
     const n = T_.n + 1; hits.set(T_.id, n); S.mark = { id: T_.id, y: T_.kind === 'tree' ? S.mark?.id === T_.id ? S.mark.y : clamp(at.y, T_.y + 0.5, T_.y + 1.5) : 0 }; h.burst(at.x - D.x * 0.12, at.y, at.z - D.z * 0.12, n % 3 ? CHIP : BARK, 12, 2.6, 0.032, me.y); if (T_.kind === 'tree') h.burst(T_.t.x + (Math.random() - 0.5), T_.y + 4.2 * T_.t.s, T_.t.z + (Math.random() - 0.5), LEAVES, 6, 1, 0.05, me.y); if (T_.kind === 'tree') shedTree(T_.t, 0.55); sound.hit('chop'); kick(0.010); navigator.vibrate?.(18);
     if (n < T_.need) return; hits.delete(T_.id); S.handSnapshot = false; once(); let got = 0;
     if (T_.kind === 'tree') { shedTree(T_.t, 1); if (sim.fellTree(T_.t, T_.y, Math.atan2(T_.t.z - me.z, T_.t.x - me.x))) { sim.lightDirty = 2; sound.hit('crack'); } }
     else if (T_.kind === 'part' && icy(T_.p)) { sim.removePart(T_.p, null, true); sim.stock.ice = Math.min(40, (sim.stock.ice || 0) + 2); sound.hit('shatter', 0.7); h.burst(at.x, at.y, at.z, ICE, 30, 2.6, 0.04, me.y); tip(`Стена разобрана: ${blocks(2)} уцелело`); packUI(); handUI(); }
+    else if (T_.kind === 'part' && T_.p.mat === 'rock') { sim.removePart(T_.p, null, true); sim.stock.stone = Math.min(60, (sim.stock.stone || 0) + 3); sound.hit('stone'); tip('Стена разобрана: вернулось 3 камня'); packUI(); handUI(); }
     else if (T_.kind === 'part') { got = sim.removePart(T_.p, null, true); sim.wood += got; sound.hit('crack'); tip(got ? `Разобрано: ${boards(got)} вернулось` : 'Костёр разобран, доски сгорели'); handUI(); }
     else if (T_.kind === 'log') { got = sim.sawLog(T_.b); if (got) tip(`Доски: +${got}`); }
     else if (T_.kind === 'trunk' ? sim.cutTrunk(T_.b) : sim.cutLying(T_.t, T_.kind === 'swept' ? T_.y : T_.y, T_.yaw, T_.kind === 'swept')) { if (T_.kind === 'swept') { const c = sim.timber.slice(-3).filter((b) => b.id.startsWith(T_.id + '/')), mx = c.reduce((a, b) => a + b.x, 0) / c.length, mz = c.reduce((a, b) => a + b.z, 0) / c.length; for (const b of c) { b.x += T_.x - mx; b.z += T_.z - mz; } } h.burst(at.x, at.y, at.z, CHIP, 26, 3.2, 0.04, me.y); tip('Ствол разделан. Бревно можно взять на плечо'); }
@@ -521,7 +550,7 @@ function strike() { // удар дошёл до цели
     sim.stock.snow = Math.min(40, was + n); sim.markManual(); h.burst(T_.p.x, T_.p.y + T_.snow, T_.p.z, SNOW, 22, 2.4, 0.035, T_.p.y); sound.hit('snow'); sound.hit('flump', 0.35, 0.12); kick(0.004); if (was < 4 && sim.stock.snow >= 4) tip('Снега хватает на стену: «Строить», потом «Стена снега»'); packUI(); return;
   }
   if (T_.kind === 'dig') { once(); sim.brush(1, sim.L * 1.05, .22, true, null, REACH); h.burst(T_.p.x, T_.p.y + 0.1, T_.p.z, DIRT, 16, 2.6, 0.045, T_.p.y); sound.hit('dig'); kick(0.004); return; }
-  S.handSnapshot = false; once(); if (T_.kind === 'part') { if (sim.createPart(T_.part.kind === 'fire' ? { ...T_.part, fuel: 3 * FUEL } : T_.part) && T_.part.base) sim.trample(T_.part.x, T_.part.z); } else if (sim.wood >= T_.cost && !validHydro(sim.hydro, T_.s, sim.N)) { sim.wood -= T_.cost; sim.hydro.push(T_.s); hydroChanged(); } const ic_ = T_.part && icy(T_.part), sn_ = T_.part && snowy(T_.part); sound.hit(ic_ ? 'stone' : sn_ ? 'flump' : 'build', sn_ ? 0.7 : 1); if (T_.p) h.burst(T_.p.x, T_.p.y, T_.p.z, ic_ ? ICE : sn_ ? SNOW : CHIP, sn_ ? 18 : 8, 1.4, 0.03, me.y); S.handSnapshot = false; handUI(); doSave();
+  S.handSnapshot = false; once(); if (T_.kind === 'part') { if (sim.createPart(T_.part.kind === 'fire' ? { ...T_.part, fuel: 3 * FUEL } : T_.part) && T_.part.base) sim.trample(T_.part.x, T_.part.z); } else if (sim.wood >= T_.cost && !validHydro(sim.hydro, T_.s, sim.N)) { sim.wood -= T_.cost; sim.hydro.push(T_.s); hydroChanged(); } const ic_ = T_.part && (icy(T_.part) || T_.part.mat === 'rock'), sn_ = T_.part && snowy(T_.part); sound.hit(ic_ ? 'stone' : sn_ ? 'flump' : 'build', sn_ ? 0.7 : 1); if (T_.p) h.burst(T_.p.x, T_.p.y, T_.p.z, ic_ ? icy(T_.part) ? ICE : ROCKC : sn_ ? SNOW : CHIP, sn_ ? 18 : 8, 1.4, 0.03, me.y); S.handSnapshot = false; handUI(); doSave();
 }
 function putLog() { const b = sim.carried; if (!b) return; const f = { x: -Math.sin(me.yaw), z: -Math.cos(me.yaw) }; Object.assign(b, { x: me.x + f.x * 1.25, z: me.z + f.z * 1.25, y: me.y + 0.7, yaw: Math.atan2(f.x, -f.z), pitch: 0 }); sim.dropLog(); sound.hit('push'); }
 function carryStone(b) { const k = 0.62 + b.s * 1.15, y = -0.40 - b.s * 0.74, l = Math.hypot(D.x, D.z) || 1, dx = D.x / l, dz = D.z / l; Object.assign(b, { x: O.x + dx * k, z: O.z + dz * k, y: O.y + y + clamp(D.y, -0.5, 0.4) * 0.25 + Math.sin(me.bob * 1.6) * 0.012, r: b.r0 + me.yaw, vx: 0, vy: 0, vz: 0 }); }
@@ -630,7 +659,7 @@ function live(dt) {
   if (life?.dead && $('dead').hidden) die();
   if (!life || !$('menu').hidden || life.dead || !sim.ready) return;
   const roof = sim.parts.some((p) => p.kind === 'deck' && p.y > me.y + 1.5 && Math.abs(p.x - me.x) <= 1.2 && Math.abs(p.z - me.z) <= 1.2);
-  life.update(Math.min(dt, 0.5), { winter: winterMode, hour, y: me.y, wind: sim.vals[23] * view.weather.gust, rain: view.weather.at(me.x, me.z), roof, shelter: shelter(S.room), hearth: !!S.room && H.some((p) => p.fuel > 0 && sim.room(p.x, p.z, p.y) === S.room), depth: me.depth || 0, flow: me.flow || 0, fire, run: me.run });
+  life.update(Math.min(dt, 0.5), { winter: winterMode, hour, y: me.y, wind: sim.vals[23] * view.weather.gust, rain: view.weather.at(me.x, me.z), roof, shelter: shelter(S.room), hearth: !!S.room && H.some((p) => p.fuel > 0 && sim.room(p.x, p.z, p.y) === S.room), depth: me.depth || 0, flow: me.flow || 0, flood: !!(sim.tsu || sim.flood > 0), fire, run: me.run });
   if (S.hpWas - life.hp > 4) { sound.hit('hurt'); kick(0.03); navigator.vibrate?.(60); $('hurt').classList.remove('show'); void $('hurt').offsetWidth; $('hurt').classList.add('show'); S.hpWas = life.hp; } else if (life.hp > S.hpWas) S.hpWas = life.hp;
   const say = (k, low, t) => { if (life[k] > low + 15) S.warned[k] = 0; else if (life[k] < low && !S.warned[k]) { S.warned[k] = 1; tip(t); } };
   say('warm', 30, winterMode ? 'Ты мёрзнешь. Разведи костёр: «Строить», потом «Костёр»' : 'Ты мёрзнешь. Нужен костёр или крыша'); say('water', 30, 'Хочется пить. Подойди к реке или озеру'); say('food', 30, 'Хочется есть. Ищи кусты с красными ягодами');
@@ -641,7 +670,7 @@ function die() {
   if (sim.carried) putLog(); if (sim.lifted) putStone(); pack(false); stopHand(); use(false); keys.clear(); document.exitPointerLock?.(); const best = Math.max(+(store.get('best') || 0), life.time); if (!params.has('seed')) store.set('best', best);
   $('deadWhy').textContent = WHY[life.dead]; $('deadInfo').textContent = `Прожито: ${lived(life.time)}. Рекорд: ${lived(best)}.\nОстров, постройки и доски остались.`; $('dead').hidden = false; handUI(); lifeUI(); saveLife();
 }
-$('again').addEventListener('click', () => { if (!life) return; life.revive(); $('dead').hidden = true; S.hpWas = 100; S.warned = {}; hour = life.hour; view.setHour(hour); me.x = island.start.x; me.z = island.start.z; me.y = me.vy = 0; me.yaw = Math.atan2(-me.x, -me.z); me.pitch = -0.12; sim.stale(); sim.winter.reset(); handUI(); lifeUI(); saveLife(); });
+$('again').addEventListener('click', () => { if (!life) return; life.revive(); S.alarm = ''; omen = null; $('dead').hidden = true; S.hpWas = 100; S.warned = {}; hour = life.hour; view.setHour(hour); const st = sim.tsu || sim.flood > 0 ? dryStart() : island.start; me.x = st.x; me.z = st.z; me.y = me.vy = 0; me.yaw = Math.atan2(-me.x, -me.z); me.pitch = -0.12; sim.stale(); sim.winter.reset(); handUI(); lifeUI(); saveLife(); });
 function lifeUI() {
   $('vitals').hidden = !life; if (!life) return; for (const k of ['hp', 'food', 'water', 'warm']) { const e = $('v-' + k), x = Math.ceil(life[k]); e.style.setProperty('--v', x + '%'); e.classList.toggle('low', x < 30); e.setAttribute('aria-valuenow', x); }
   const m = Math.floor(hour * 60), t = Math.round(life.t); $('v-info').textContent = `День ${life.day}, ${m / 60 | 0}:${String(m % 60).padStart(2, '0')}, ${t < 0 ? '−' : ''}${Math.abs(t)}°${shelter(S.room) ? ', дом' : ''}`; $('v-trend').textContent = life.trend < -1 && life.warm < 99.9 ? '▼' : life.trend > 1 && life.warm < 99.9 ? '▲' : '';
@@ -650,7 +679,7 @@ function lifeUI() {
 /* ---------- рюкзак: ветки и осколки, инструменты, еда ---------- */
 function pack(on) { on &&= !!life && !life.dead; $('pack').hidden = !on; $('bag').classList.toggle('on', on); if (!on) return; use(false); $('menu').hidden = true; document.exitPointerLock?.(); packUI(); }
 function packUI() {
-  if ($('pack').hidden || !sim) return; const s = sim.stock; $('packHave').textContent = `Ветки ${s.stick}, осколки камня ${s.flint}, доски ${sim.wood}${s.snow ? `, снег ${s.snow}` : ''}${s.ice ? `, льдины ${s.ice}` : ''}`; $('packHow').hidden = !!(sim.tools.axe && sim.tools.dig && sim.tools.rod);
+  if ($('pack').hidden || !sim) return; const s = sim.stock; $('packHave').textContent = `Ветки ${s.stick}, осколки камня ${s.flint}, доски ${sim.wood}${s.snow ? `, снег ${s.snow}` : ''}${s.ice ? `, льдины ${s.ice}` : ''}${s.stone ? `, камни для стены ${s.stone}` : ''}`; $('packHow').hidden = !!(sim.tools.axe && sim.tools.dig && sim.tools.rod);
   for (const b of document.querySelectorAll('#pack [data-craft]')) { const C = CRAFT[b.dataset.craft], n = sim.tools[b.dataset.craft] || 0, full = n >= C.uses; b.disabled = full || !canCraft(b.dataset.craft, s); b.querySelector('b').textContent = n ? `${C.name}, прочность ${Math.ceil(n / C.uses * 100)}%` : C.name; b.querySelector('span').textContent = full ? 'Новый' : `Ветки ${s.stick}/${C.stick}${C.flint ? `, осколки ${s.flint}/${C.flint}` : ''}. Чтобы ${C.why}`; }
   for (const [k, id] of [['cooked', 'eatCooked'], ['fish', 'eatRaw']]) { $(id).disabled = !s[k]; $(id).querySelector('span').textContent = s[k] ? `Осталось: ${s[k]}` : 'Нет'; }
 }
@@ -662,7 +691,7 @@ for (const [id, k] of [['eatCooked', 'cooked'], ['eatRaw', 'fish']]) $(id).addEv
 let saveT = 0, saving = false, noSave = false;
 async function doSave() {
   if (saving || !S.ready || !sim.edited || params.has('seed')) return; saving = true; const s = sim, seed = S.seed, to = slot(); s.edited = false; saveLife(); // правки во время записи попадут в следующее сохранение
-  try { const d = await s.save(); if (d && s === sim) await saveIsland({ ...d, seed, changed: s.changed, gen: S.gen }, to); else s.edited = true; } catch (e) { s.edited = true; console.warn('Не сохранилось', e); if (!noSave) { noSave = true; tip('Остров не сохраняется: в браузере нет места или включён режим инкогнито'); } } saving = false;
+  try { const d = await s.save(); if (d) keepLand(s, d.data); if (d && s === sim) await saveIsland({ ...d, soak: s.damp?.save(), seed, changed: s.changed, gen: S.gen }, to); else s.edited = true; } catch (e) { s.edited = true; console.warn('Не сохранилось', e); if (!noSave) { noSave = true; tip('Остров не сохраняется: в браузере нет места или включён режим инкогнито'); } } saving = false;
 }
 function autosave(now) { if (now - saveT > 45000 && !S.down) { saveT = now; doSave(); if (clock && !life) store.set('hour', hour.toFixed(2)); } }
 
@@ -754,7 +783,7 @@ let hydroHeight=5, hydroRate=30,hydroLength=0;
 function cancelHydro(){ S.hydroFirst=null;S.hydroTap=null;S.hydroAim=null;S.hydroPreview=null;S.hydroPreviewKey=null; if($('hydroCancel')) $('hydroCancel').hidden=true; }
 function setHydroRange(){
   const p=S.tool===7,r=$('hydroValue');r.min=p?5:1;r.max=p?500:30;r.step=p?5:1;r.value=p?hydroRate:hydroHeight;
-  $('hydroLengthBox').hidden=p; $('hydroLabel').textContent=p?'Расход насоса':hydroLength?'Высота от первой точки':'Высота над берегами';$('hydroV').textContent=r.value+(p?' м³/с':' м');
+  $('hydroLengthBox').hidden=p;$('hydroMatBox').hidden=S.tool!==5; $('hydroLabel').textContent=p?'Расход насоса':hydroLength?'Высота от первой точки':'Высота над берегами';$('hydroV').textContent=r.value+(p?' м³/с':' м');
 }
 function hydroUI(selected){
   const mode=S.tool,items=sim?.hydro||[],list=$('hydroList');$('hydroBox').hidden=mode<5;
@@ -763,8 +792,8 @@ function hydroUI(selected){
   $('hydroHint').textContent=mode===7?(S.hydroFirst?'2. Укажи место выпуска воды':'1. Укажи место водозабора'):(S.hydroFirst?(hydroLength?'2. Укажи направление стены':'2. Укажи второй конец стены'):'1. Укажи первый конец стены');
   const old=selected??list.value;list.replaceChildren();for(let i=0;i<items.length;i++){const o=document.createElement('option');o.value=i;const s=items[i];o.textContent=(s.hand?'Запруда':({dam:'Дамба',gate:'Шлюз',pump:'Насос'}[s.kind]))+' '+(i+1);list.append(o);}
   if(items.length) list.value=Math.min(+old||0,items.length-1);const s=items[+list.value];
-  $('hydroToggle').hidden=!s||s.kind==='dam';$('hydroDelete').disabled=!s;
-  $('hydroInfo').textContent=!s?'Сооружений пока нет':s.kind==='pump'?(s.on?(sim.activePumps.has(+list.value)?'Работает: ':'Неактивен на текущей сетке: '):'Выключен: ')+s.rate+' м³/с':(s.kind==='gate'?(s.open?'Открыт. ':'Закрыт. '):'')+'Гребень: '+s.crest.toFixed(1)+' м над морем';
+  $('hydroToggle').hidden=!s||s.kind==='dam';$('hydroDelete').disabled=!s;$('hydroFix').hidden=!s||!strong(s)||!(worn(s)>0);
+  $('hydroInfo').textContent=!s?'Сооружений пока нет':s.kind==='pump'?(s.on?(sim.activePumps.has(+list.value)?'Работает: ':'Неактивен на текущей сетке: '):'Выключен: ')+s.rate+' м³/с':(s.kind==='gate'?(s.open?'Открыт. ':'Закрыт. '):strong(s)?STRONG[s.mat].name+', '+(s.gone?.length?'прорвана. ':worn(s)>.02?'расшатана. ':'цела. '):'')+'Гребень: '+s.crest.toFixed(1)+' м над морем';
   if(s)$('hydroToggle').textContent=s.kind==='gate'?(s.open?'Закрыть':'Открыть'):(s.on?'Выключить':'Включить');
 }
 function hydroChanged(){sim.setHydro();sim.changed=sim.edited=true;sim.lightDirty=2;sim.readWet();showUndo();hydroUI();doSave();}
@@ -773,7 +802,7 @@ function updateHydroPreview(){
   const s=planHydro(S.tool===5?'dam':'gate',S.hydroFirst,S.hydroAim,hydroHeight,hydroRate,hydroLength);
   const key=[s.kind,Math.round(s.b.x/sim.L),Math.round(s.b.z/sim.L),Math.round(s.crest*4)].join(':');
   if(key===S.hydroPreviewKey)return;
-  S.hydroPreviewKey=key;S.hydroPreview=validHydro(sim.hydro,s,sim.N)?null:s;
+  if(s.kind==='dam'&&STRONG[$('hydroMat').value])s.mat=$('hydroMat').value;S.hydroPreviewKey=key;S.hydroPreview=validHydro(sim.hydro,s,sim.N)?null:s;
 }
 function hydroPoint(v){
   if(v[19]<.5){tip('Точка вне карты');return;}
@@ -781,7 +810,7 @@ function hydroPoint(v){
   if(!kind)return;
   if(b.y < -6 && !(S.hydroFirst&&hydroLength&&kind!=='pump')){tip('Сооружения работают на суше и мелководье');return;}
   if(!S.hydroFirst){S.hydroFirst=b;hydroUI();return;}
-  const a=S.hydroFirst,s=planHydro(kind,a,b,hydroHeight,hydroRate,hydroLength);
+  const a=S.hydroFirst,s=planHydro(kind,a,b,hydroHeight,hydroRate,hydroLength);if(kind==='dam'&&STRONG[$('hydroMat').value])s.mat=$('hydroMat').value;
   const err=validHydro(sim.hydro,s,sim.N);if(err){tip(err);return;}
   sim.snapshot();sim.hydro.push(s);cancelHydro();hydroChanged();tip(NAMES[S.tool]+' построен'+(S.tool===5?'а':'')+'; управление в меню «Креатив»');
 }
@@ -790,6 +819,8 @@ $('hydroLength').addEventListener('input',e=>{hydroLength=+e.target.value;$('hyd
 $('hydroCancel').addEventListener('click',()=>{cancelHydro();hydroUI();});
 $('hydroList').addEventListener('change',()=>hydroUI());
 $('hydroToggle').addEventListener('click',()=>{if(!S.ready)return;const i=+$('hydroList').value,s=sim.hydro[i];if(!s||s.kind==='dam')return;sim.snapshot();if(s.kind==='gate')s.open=!s.open;else s.on=!s.on;hydroChanged();hydroUI(i);});
+$('hydroMat').value=['log','stone',''].includes(store.get('dam'))?store.get('dam'):'stone';$('hydroMat').addEventListener('change',e=>{store.set('dam',e.target.value);S.hydroPreviewKey=null;updateHydroPreview();});
+$('hydroFix').addEventListener('click',()=>{const i=+$('hydroList').value,s=S.ready&&sim.hydro[i];if(!s||!strong(s))return;sim.snapshot();repair(s);hydroChanged();hydroUI(i);sound.hit('build');tip('Дамба снова цела');});
 $('hydroDelete').addEventListener('click',()=>{if(!S.ready)return;const i=+$('hydroList').value;if(!sim.hydro[i])return;sim.snapshot();sim.hydro.splice(i,1);hydroChanged();});
 function setMat(m) { S.mat = m; document.querySelectorAll('#mats button').forEach((b) => { b.classList.toggle('on', b.dataset.m === m); b.setAttribute('aria-pressed', b.dataset.m === m); }); }
 document.querySelectorAll('#mats button').forEach((b) => b.addEventListener('click', () => { setMat(b.dataset.m); store.set('mat', S.mat); })); setMat(MATS[store.get('mat')] ? store.get('mat') : 'dirt');
@@ -818,6 +849,7 @@ function fpsUI() { const p = pace; $('fps').textContent = p.fps ? `Нарисо�
 $('walk').addEventListener('click', () => { if (S.ready && !life) setWalk(!S.walk); $('walk').blur(); });
 $('speed').addEventListener('click', () => { S.speed = { 1: 3, 3: 8, 8: 0, 0: 1 }[S.speed]; $('speed').textContent = S.speed ? `Время ×${S.speed}` : 'Пауза'; $('speed').classList.toggle('on', S.speed !== 1); });
 $('slide').addEventListener('click', () => { $('menu').hidden = true; if (slide) tip('Одна лавина уже идёт'); else if (!startSlide(true)) tip('Здесь нет крутых заснеженных склонов, подойди к горе'); });
+$('mudB').addEventListener('click', () => { $('menu').hidden = true; if (mud) tip('Один сель уже идёт'); else if (!startMud(true)) tip(sim.tsu || sim.flood > 0 ? 'Подожди, пока уйдёт волна' : 'Рядом нет подходящего склона, подойди к горе'); });
 $('tsu').addEventListener('click', () => { $('menu').hidden = true; if (sim.tsu) { sim.calmSea(); return tip('Море успокаивается, вода стекает с острова'); } tsunami(+$('tsuH').value); }); $('mega').addEventListener('click', () => { $('menu').hidden = true; tsunami(62); });
 for (const [id, key] of [['tsuH', 'tsuH'], ['tsuN', 'tsuN'], ['tsuFrom', 'tsuFrom']]) { const v = store.get(key); if (v) $(id).value = v; $(id).addEventListener('input', () => { store.set(key, $(id).value); surgeUI(); }); }
 function surgeUI() { $('tsuHV').textContent = $('tsuH').value + ' м'; $('tsu').textContent = sim?.tsu ? 'Остановить цунами' : 'Пустить цунами'; $('mega').disabled = !!sim?.tsu; } surgeUI();
@@ -837,6 +869,26 @@ function tsunami(high) { // волна приходит с той стороны
   for (const pitch of [0.2, 0.3, 0.42]) for (const a of [0.45, -0.45, 0.8, -0.8, 0.1, 1.1, -1.1]) { if (best) break; let ok = true; for (let d = 40; d <= 250 && ok; d += 8) ok = groundAt(x + Math.sin(yaw + a) * Math.cos(pitch) * d, z + Math.cos(yaw + a) * Math.cos(pitch) * d) + 9 < Math.sin(pitch) * d + 2; /* камера видит берег */ if (ok) best = [a, pitch]; }
   const [a, pitch] = best || [0.45, 0.6]; fly = { x, z, yaw: yaw + a, pitch, dist: mega ? 420 : 235, t: 0 };
 }
+// Редкое цунами в «Выживании»: толчок, море уходит, есть около полутора минут, чтобы подняться
+let omen = null;
+function omenWorld(dt) {
+  const u = sim.u.uEbb, w = sim.tsu, low = omen?.stage === 'ebb' || omen?.stage === 'wave' && w && w.pos < w.hit - 160 ? LOW : 0; if (dt > 0) u.value = Math.abs(low - u.value) < 0.01 ? low : u.value + (low - u.value) * (1 - Math.exp(-dt / (low ? 14 : 5)));
+  if (!life || life.dead || !(dt > 0)) { if (!life) omen = null; return; }
+  if (!omen) { if (!life.wave) life.wave = nextWave(life.clock, true); if (life.clock < life.wave || w || sim.flood > 0 || mud) return; startOmen(); return; }
+  const e = omen.step(dt), t = performance.now() / 1000, k = omen.shake * 0.012; if (k) { view.cam.rotation.x += Math.sin(t * 37) * k; view.cam.rotation.y += Math.sin(t * 31 + 1) * k * 0.8; if ((omen.roar = (omen.roar || 0) - dt) < 0) { omen.roar = 1.6; sound.hit('roar', 0.8); } }
+  if (e === 'ebb') tip(`Море уходит от берега: идёт цунами! Поднимись выше ${omen.safe} м`, 9000);
+  else if (e === 'wave') { const p = omen.from; sim.tsunami(-p.x, -p.z, -p.r, omen.height, omen.waves); stage = ''; surgeUI(); }
+  if (omen.stage !== 'quake' && (w || omen.stage === 'ebb')) { const up = Math.round(me.y); S.alarm = up >= omen.safe ? `Цунами: ты на высоте ${up} м, здесь безопасно` : `Цунами! Ты на высоте ${up} м, нужно выше ${omen.safe} м`; }
+  if (omen.stage === 'wave' && !sim.tsu) { S.alarm = ''; omen = null; if (!life.dead) tip('Волна прошла, ты уцелел. Спускайся осторожно: вода ещё стекает', 7000); }
+}
+function startOmen(from = null) {
+  const a = Math.atan2(me.z, me.x) + (Math.random() - 0.5) * 0.7, p = { x: Math.cos(a), z: Math.sin(a) }; /* с той стороны, где человек */ omen = new Omen({ ...pickWave(), ...from, from: { ...p, r: shoreAt(p.x, p.z) } });
+  life.wave = nextWave(life.clock, false); saveLife(); kick(0.04); navigator.vibrate?.([200, 80, 300]); sound.hit('roar'); sound.hit('thud', 1, 0.2); tip('Земля дрожит! Следи за морем', 6000);
+}
+// Пока волна на суше, начинать заново на берегу нельзя: ищем ближнее высокое ровное место
+function dryStart() { const s = island.start, y = (x, z) => groundAt(x, z); for (let r = 0; r < 1600; r += 25) for (let k = 0; k < 16; k++) { const x = s.x + r * Math.cos(k * 0.3927), z = s.z + r * Math.sin(k * 0.3927), h = y(x, z); if (h > 38 && Math.abs(y(x + 8, z) - h) + Math.abs(y(x, z + 8) - h) < 4 && island.data[(clamp((z / WORLD + 0.5) * N | 0, 0, N - 1) * N + clamp((x / WORLD + 0.5) * N | 0, 0, N - 1)) * 4 + 1] < 0.05) return { x, z }; } return s; }
+// Где берег на луче из центра карты
+const shoreAt = (ox, oz) => { let r = WORLD * 0.49; while (r > 100 && groundAt(ox * r, oz * r) < 0.6) r -= 4; return r; };
 let fly = null; for (const e of ['pointerdown', 'wheel', 'keydown']) addEventListener(e, () => { fly = null; }, { passive: true, capture: true });
 function flight(dt) {
   if (!fly || S.walk) { fly = null; return; } fly.t += dt; const k = 1 - Math.exp(-dt * 1.6); let a = (fly.yaw - orb.yaw) % (Math.PI * 2); if (a > Math.PI) a -= Math.PI * 2; if (a < -Math.PI) a += Math.PI * 2;
@@ -846,7 +898,7 @@ let sure = -1e9;
 $('fresh').addEventListener('click', () => {
   if (performance.now() - sure > 4000) { sure = performance.now(); $('fresh').textContent = 'Этот остров пропадёт. Нажми ещё раз'; setTimeout(() => { $('fresh').textContent = 'Новый остров'; }, 4000); return; }
   sure = -1e9; $('fresh').textContent = 'Новый остров'; $('menu').hidden = true; if (S.walk) setWalk(false); store.set('life', ''); newIsland((Math.random() * 1e9) | 0).catch((e) => { console.error(e); fail('Не получилось создать остров: ' + e.message); }); });
-$('undo').addEventListener('click', () => { if (S.ready && sim.restore()) { S.down = false; stopHand(); handUI();cancelHydro(); hydroUI(); if (stage !== null) stage = null; $('tsuLast').hidden = true; surgeUI(); tip('Вернул как было'); showUndo(); } });
+$('undo').addEventListener('click', () => { if (S.ready && sim.restore()) { S.down = false; stopHand(); handUI();cancelHydro(); hydroUI(); if (stage !== null) stage = null; mud = null; $('tsuLast').hidden = true; surgeUI(); tip('Вернул как было'); showUndo(); } });
 function showUndo() { $('undo').disabled = !sim.undo.length; }
 const sndUI = () => { $('snd').textContent = sound.on ? 'Выключить звук' : 'Включить звук'; };
 $('snd').addEventListener('click', () => { sound.toggle(); store.set('snd', sound.on ? 1 : 0); sndUI(); }); sndUI();
@@ -872,7 +924,7 @@ const helpUI = () => { $('help').textContent = mode === 'survival' ? 'Ешь к�
 setTool(0);
 
 if (boot()) {
-  window.game = { games, startSlide, slideNow: () => slide, shedTree, take, press, strike, angler, plan, getWalls, pack, get life() { return life; }, setMode, live, S, doSave, orb, me, tick, setWalk, setTool, selectHand, get sim() { return sim; }, get view() { return view; }, get island() { return island; }, aim };
+  window.game = { dryStart, games, startSlide, slideNow: () => slide, startMud, mudNow: () => mud, shedTree, press, strike, angler, plan, getWalls, pack, get life() { return life; }, startOmen, get omen() { return omen; }, take,  setMode, live, S, doSave, orb, me, tick, setWalk, setTool, selectHand, get sim() { return sim; }, get view() { return view; }, get island() { return island; }, aim };
   const start = async () => {
     if (!mode) { mode = await pickMode(); store.set('mode', mode); } modeUI();
     const saved = params.has('seed') ? null : await loadIsland(N, slot()).catch(() => null);

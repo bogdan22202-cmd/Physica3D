@@ -13,7 +13,7 @@ export const canCraft = (kind, stock) => stock.stick >= CRAFT[kind].stick && sto
 export function craft(kind, stock, tools) { if (!canCraft(kind, stock) || tools[kind] >= CRAFT[kind].uses) return false; stock.stick -= CRAFT[kind].stick; stock.flint -= CRAFT[kind].flint; tools[kind] = CRAFT[kind].uses; return true; }
 // Удар инструментом. true: он только что сломался
 export function wearTool(kind, tools) { if (!(tools[kind] > 0)) return false; if (--tools[kind] > 0) return false; delete tools[kind]; return true; }
-export const WHY = { cold: 'Ты замёрз', thirst: 'Ты умер от жажды', hunger: 'Ты умер от голода', fall: 'Ты разбился', icicle: 'Тебя убила сосулька', flow: 'Тебя убил поток', slide: 'Тебя накрыла лавина', drown: 'Ты захлебнулся' };
+export const WHY = { cold: 'Ты замёрз', thirst: 'Ты умер от жажды', hunger: 'Ты умер от голода', fall: 'Ты разбился', icicle: 'Тебя убила сосулька', flow: 'Тебя убил поток', slide: 'Тебя накрыла лавина', drown: 'Ты захлебнулся', wave: 'Тебя унесло цунами' };
 
 // Градусы, которые чувствует человек. fire: метры до горящего костра
 export function feels({ winter, hour, y = 0, wind = 0, rain = 0, roof = false, depth = 0, fire = Infinity, run = false, shelter = 0, hearth = false }) {
@@ -30,16 +30,16 @@ export class Life {
   constructor(saved = {}) {
     for (const k of ['hp', 'food', 'water', 'warm']) this[k] = Number.isFinite(saved[k]) ? clamp(saved[k]) : k === 'hp' ? 100 : 85;
     this.time = Math.max(0, +saved.time || 0); this.clock = Math.max(this.time, +saved.clock || 0); // clock не сбрасывается со смертью: по нему растут ягоды
-    this.eaten = new Map(Array.isArray(saved.eaten) ? saved.eaten : []); this.seed = saved.seed; this.pos = saved.pos || null; this.hour = Number.isFinite(saved.hour) ? saved.hour : 9; this.dead = saved.dead || ''; this.t = 10; this.trend = 0;
+    this.wave = Math.max(0, +saved.wave || 0); /* когда придёт цунами, по clock */ this.eaten = new Map(Array.isArray(saved.eaten) ? saved.eaten : []); this.seed = saved.seed; this.pos = saved.pos || null; this.hour = Number.isFinite(saved.hour) ? saved.hour : 9; this.dead = saved.dead || ''; this.t = 10; this.trend = 0;
   }
-  save() { const { seed, hp, food, water, warm, time, clock, pos, hour, dead } = this; return { seed, hp, food, water, warm, time, clock, pos, hour, dead, eaten: [...this.eaten] }; }
+  save() { const { seed, hp, food, water, warm, time, clock, pos, hour, dead, wave } = this; return { wave, seed, hp, food, water, warm, time, clock, pos, hour, dead, eaten: [...this.eaten] }; }
   get day() { return Math.floor(this.time / DAY) + 1; }
   update(dt, env) {
     if (this.dead || !(dt > 0)) return; const m = dt / 60, work = env.run ? 1.35 : 1; this.time += dt; this.clock += dt;
     this.food = clamp(this.food - DROP.food * work * m); this.water = clamp(this.water - DROP.water * work * m * (env.winter ? 0.8 : 1));
     this.t = feels(env); this.trend = this.t < 9 ? Math.max(-45, (this.t - 9) * 0.55) : Math.min(60, (this.t - 9) * 2.2); this.warm = clamp(this.warm + this.trend * m);
     const cold = this.warm ? 0 : 10, dry = this.water ? 0 : 7, empty = this.food ? 0 : 4; this.hurt((cold + dry + empty) * m, cold ? 'cold' : dry ? 'thirst' : 'hunger');
-    if (env.depth > 0.8 && env.flow > 5) this.hurt((env.flow - 5) * 2.2 * dt, 'flow'); // бурный поток бьёт о камни
+    if (env.depth > 0.8 && env.flow > 5) this.hurt((env.flow - 5) * 2.2 * dt, env.flood ? 'wave' : 'flow'); // бурный поток бьёт о камни
     if (this.food > 30 && this.water > 30 && this.warm > 30) this.hp = clamp(this.hp + 6 * m);
   }
   hurt(n, why) { if (this.dead || !(n > 0)) return; this.hp = clamp(this.hp - n); this.hit = (this.hit || 0) + n; if (this.hp <= 0) this.dead = why; }
