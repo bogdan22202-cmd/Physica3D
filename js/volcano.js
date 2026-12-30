@@ -1,25 +1,29 @@
 // Вулкан: где откроется кратер, как идёт извержение и куда летят бомбы. Числа без картинки, саму лаву ведёт js/lava.js.
 import { WORLD } from './island.js';
 import { DAY } from './life.js';
-import { route } from './avalanche.js';
 export const WAKE = 16, OPEN = 7, FLOW = 165, COOL = 150; // секунд: дрожит, открывается, льёт, остывает
-export const CRATER = 21, DEEP = 9, POWER = 520;           // радиус и глубина кратера в метрах, кубометров лавы в секунду
+export const CRATER = 21, DEEP = 9, POWER = 720;           // радиус и глубина кратера в метрах, кубометров лавы в секунду
 export const FIRST = [2.6, 3.4], LATER = [5, 8];            // через сколько суток «Выживания» просыпается
 export const next = (clock, first, rand = Math.random) => { const [a, b] = first ? FIRST : LATER; return clock + DAY * (a + (b - a) * rand()); };
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 // Кратер: высокая вершина, с которой есть спуск к морю. Чем ближе к человеку, тем лучше, но не вплотную
 export function site(ground, near) {
-  let best = null; const S = 56, R = WORLD * 0.44;
+  const S = 56, R = WORLD * 0.44, tops = [];
   for (let x = -R; x <= R; x += S) for (let z = -R; z <= R; z += S) {
-    if (ground(x, z) < 45) continue; let px = x, pz = z, y = ground(x, z);
+    if (ground(x, z) < 38) continue; let px = x, pz = z, y = ground(x, z);
     for (let k = 0; k < 14; k++) { let m = null; for (let a = 0; a < 8; a++) { const u = px + 16 * Math.cos(a * 0.785), v = pz + 16 * Math.sin(a * 0.785), h = ground(u, v); if (h > y) { y = h; m = [u, v]; } } if (!m) break; [px, pz] = m; }
-    const d = Math.hypot(px - near.x, pz - near.z); if (best && Math.hypot(px - best.x, pz - best.z) < 20) continue; let sea = 1e9, dir = 0;
-    for (let a = 0; a < 16; a++) for (let r = 60; r < 1000; r += 30) if (ground(px + r * Math.cos(a * 0.3927), pz + r * Math.sin(a * 0.3927)) < 0.3) { if (r < sea) { sea = r; dir = a * 0.3927; } break; }
-    if (sea > 960) continue; const score = Math.min(y, 170) * 1.6 - 0.16 * sea - 0.10 * d - (d < 190 ? (190 - d) * 3 : 0); if (!best || score > best.score) best = { x: px, z: pz, y, sea, dir, score, d };
+    if (tops.some((t) => Math.hypot(px - t.x, pz - t.z) < 26)) continue; let sea = 1e9; for (let a = 0; a < 16; a++) for (let r = 60; r < 960; r += 30) if (ground(px + r * Math.cos(a * 0.3927), pz + r * Math.sin(a * 0.3927)) < 0.3) { sea = Math.min(sea, r); break; }
+    if (sea < 960) tops.push({ x: px, z: pz, y, sea });
   }
-  if (!best) return null; // куда потечёт: спуск с самым длинным ходом, смотрящий на море
-  let way = null; for (let a = -4; a <= 4; a++) { const q = best.dir + a * 0.3, x = best.x + CRATER * 1.7 * Math.cos(q), z = best.z + CRATER * 1.7 * Math.sin(q), p = route(ground, x, z, 200), e = p[p.length - 1], s = best.y - e.y - 22 * Math.abs(a) * 0.3 + (e.y < 3 ? 30 : 0); if (!way || s > way.s) way = { s, path: p, q }; }
-  return { ...best, dx: Math.cos(way.q), dz: Math.sin(way.q), path: way.path };
+  // из каждой вершины пускаем струйки вниз: хорош тот склон, по которому лава сама дойдёт до моря, не застряв в котловине
+  let best = null; for (const t of tops) { const d = Math.hypot(t.x - near.x, t.z - near.z); for (let a = 0; a < 12; a++) { const q = a * 0.5236, p = flowPath(ground, t.x + CRATER * 1.7 * Math.cos(q), t.z + CRATER * 1.7 * Math.sin(q)), e = p[p.length - 1], wet = e.y < 0.5, score = (wet ? 260 - p.length * 1.4 : -2.2 * e.y - 60) + Math.min(t.y, 150) * 1.1 - 0.09 * d - (d < 190 ? (190 - d) * 3 : 0); if (!best || score > best.score) best = { ...t, d, score, q, path: p }; } }
+  return best && { ...best, dx: Math.cos(best.q), dz: Math.sin(best.q) };
+}
+// Путь вниз с перевалом через мелкие ямы: лава их заполняет и идёт дальше
+function flowPath(ground, x, z) {
+  const P = [{ x, y: ground(x, z), z }]; let fx = 0, fz = 0;
+  for (let i = 0; i < 130; i++) { const a = P[P.length - 1]; if (a.y < 0.2) break; let b = null; for (let k = 0; k < 16; k++) { const c = Math.cos(k * 0.3927), s = Math.sin(k * 0.3927); if (i && c * fx + s * fz < -0.2) continue; const u = a.x + 9 * c, v = a.z + 9 * s, y = Math.min(ground(u, v), ground(a.x + 18 * c, a.z + 18 * s) + 1); if (!b || y < b.y) b = { x: u, y, z: v, c, s }; } if (!b || b.y > a.y + 1.2) break; fx = b.c; fz = b.s; P.push({ x: b.x, y: ground(b.x, b.z), z: b.z }); }
+  return P;
 }
 export class Eruption {
   constructor(place, power = 1) { Object.assign(this, place); this.t = 0; this.power = power; this.stage = 'wake'; this.bombT = 3; }

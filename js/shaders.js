@@ -71,7 +71,7 @@ vec3 entryWave(sampler2D heights,sampler2D flow,ivec2 cell,vec2 offset,vec4 h){
   float amp=hit*smoothstep(.28,.55,along)*(1.-smoothstep(.79,1.,length(offset)));
   float phase=16.*r-7.4*uFlowClock;
   return vec3(radial/max(r,.02)*sin(phase),cos(phase))*amp;
-} out vec3 vAt; out vec2 vQ; out float vH,vT; uniform float uEbb; ${LS}${TSU}` : TRAIL_GLSL+'uniform sampler2D s1a,s1,tRelief,tWash; out vec3 vWash; uniform vec4 uRelief; out vec3 vRel; out float vDrift,vRawDepth; out vec4 vSurface,vFlow;'}
+} out vec3 vAt; out vec2 vQ; out float vH,vT; uniform float uEbb; ${LS}${TSU}` : TRAIL_GLSL+'uniform sampler2D s1a,s1,tRelief,tWash; out vec4 vWash; uniform vec4 uRelief; out vec3 vRel; out float vDrift,vRawDepth; out vec4 vSurface,vFlow;'}
 // Покрытие считаем до интерполяции. Глубина реки не должна расширять её на сухой берег.
 // При переливе тонкий слой покрывает ячейку со стороны притока.
 // Равномерное мелководье, сухой грунт и стоячие лужи сохраняют прежнюю кромку.
@@ -141,7 +141,7 @@ void main(){ vec2 g=position.xz, w=aN.xy+g*aN.z; float d=length(vec3(w-uCam.xz,u
   vRawDepth=vSurface.y;
   vSurface.yz*=shore;
   vP=vec3(w.x,h.y,w.y); vD=edgeDepth;
-  vWash=textureLod(tWash,uv,0.).xyz;
+  vWash=textureLod(tWash,uv,0.);
   vDrift=0.;vRel=vec3(0.);
   if(uWinter>.5){
     float extra=0.;
@@ -183,7 +183,7 @@ void main(){ vA=0.; vM=0.; vU=position.xy; gl_Position=vec4(2.,2.,2.,1.); float 
   vec3 P=vec3(p.x,max(H.x,H.y),p.y); vec2 d=vW>.5?v/max(sp,.1):-g/max(length(g),.1); float D=distance(P,uCam); P.xz+=d*t*(vW>.5?9.:14.); float bg=sqrt(uFlH); P.y+=vW>.5?(t*15.-t*t*15.)*bg+.5:1.+t*6.; float R=vW>.5?(2.+7.*t)*bg*(.6+.8*aG.w):(3.+9.*t)*(.7+.6*aG.w); vA=a*smoothstep(0.,.15,t)*smoothstep(1.,.4,t)*(vW>.5?.42:.34)*smoothstep(3.,14.,D)*smoothstep(S*.95,S*.6,D); vec4 q=viewMatrix*vec4(P,1.); q.xy+=position.xy*R; gl_Position=projectionMatrix*q; }`;
 export const PUFF_F = `${PREC} in vec2 vU; in float vA,vW,vM; out vec4 o; uniform vec3 uSunC,uAmbT,uSun; uniform sampler2D tNoise; void main(){ float r=length(vU); if(r>1.||vA<=0.) discard; float a=vA*(1.-r*r)*(.3+1.2*texture(tNoise,vU*.16+vA*.5).r); vec3 c=mix(vec3(.42,.31,.21),mix(vec3(1.),vec3(.30,.21,.13),vM),vW); o=vec4((uSunC*max(uSun.y,.1)*.34+uAmbT*.8)*c*a,a); }`;
 export const LAND_F = `${COMMON}${ICE_GLSL}${SHADOW}${ROOM_GLSL}${CELLS}
-in vec3 vPack,vSilt; in vec3 vP; in float vD; layout(location=0) out vec4 o; in float vDrift,vRawDepth; in vec3 vWash; in vec4 vSurface,vFlow; uniform float uMix,uFlowClock; uniform sampler2D s0a,s0,tLight,tTrees,tP1,tH,tSoil,tSoil0; uniform sampler2DArray tMat; uniform float uR,uFin; uniform int uTool,N,uTier;
+in vec3 vPack,vSilt; in vec3 vP; in float vD; layout(location=0) out vec4 o; in float vDrift,vRawDepth; in vec4 vWash; in vec4 vSurface,vFlow; uniform float uMix,uFlowClock; uniform sampler2D s0a,s0,tLight,tTrees,tP1,tH,tSoil,tSoil0; uniform sampler2DArray tMat; uniform float uR,uFin; uniform int uTool,N,uTier;
 float soilAt(vec2 uv){ vec2 q=uv*float(N)-.5; ivec2 i=ivec2(floor(q)); vec2 f=q-vec2(i); ivec2 m=ivec2(N-1),X=ivec2(1,0),Y=ivec2(0,1); return mix(mix(texelFetch(tH,clamp(i,ivec2(0),m),0).w,texelFetch(tH,clamp(i+X,ivec2(0),m),0).w,f.x),mix(texelFetch(tH,clamp(i+Y,ivec2(0),m),0).w,texelFetch(tH,clamp(i+X+Y,ivec2(0),m),0).w,f.x),f.y); }
 // два масштаба прячут повтор узора; выборки идут только для слоёв, которые здесь видны
 vec4 mt(vec2 u, float l, float far, vec2 dx, vec2 dy){ if(uTier<1) return textureGrad(tMat,vec3(u,l),dx,dy); const mat2 M=mat2(.76,.65,-.65,.76); vec4 b=textureGrad(tMat,vec3(M*u*.23+.31,l),M*dx*.23,M*dy*.23); if(far>.98) return b; vec4 a=textureGrad(tMat,vec3(u,l),dx,dy); return vec4(mix(a.xy,b.xy,.25+.75*far),mix(a.z,b.z,.3+.7*far),mix(a.w,b.w,.5+.5*far)); }
@@ -196,14 +196,14 @@ void main(){ vec3 gx=dFdx(vP),gy=dFdy(vP); vec2 uv=vP.xz/${W}+.5; float dist=len
   vec4 a=mix(texture(s0a,uv),texture(s0,uv),uMix), b=vSurface, g=vFlow; vec3 gn=normalize(vec3(-a.x,1.,-a.y));
   vec4 n1=texture(tNoise,vP.xz*.0117), n2=texture(tNoise,mat2(.8,.6,-.6,.8)*vP.xz*.057), n0=texture(tNoise,vP.xz*.0021); float slope=length(a.xy), far=smoothstep(12.,uTier>1?140.:80.,dist); // на телефоне мелкий узор убираем раньше
   vec4 so=texture(tSoil0,uv), sp_=texture(tSoil,uv); so.rgb=mix(so.rgb,sp_.rgb,smoothstep(.02,.15,sp_.a)); float jt=(n2.r-.5)*.55+(n1.g-.5)*.35; bool lime=so.a+jt*.8<.5, clay=so.r+jt>.5, grav=so.b+jt*1.2>.68; // границы грунтов рваные, поэтому хватает одной выборки на слой
-  float ws=max(smoothstep(3.8,1.3,vP.y+n1.r*2.2-1.1+n2.r*.8-.4)*smoothstep(.02,.30,so.g+jt*.2+smoothstep(-1.,-6.,vP.y)),smoothstep(.40,.62,so.g+jt*.8)), wr=smoothstep(.58,.92,slope+(n2.r-.5)*.4+smoothstep(70.,150.,vP.y)*.25); wr=max(wr*(1.-smoothstep(.1,.4,sp_.a)),smoothstep(.45,.03,soilAt(uv)+jt*.5)*.95); /* насыпанный слой прячет скалу под собой */
-  float edge=vD+(n2.r-.5)*.34+(n1.g-.5)*.2, wg=smoothstep(.22,.62,g.z+(n2.g-.5)*.45)*smoothstep(-.10,-.42,edge)*(1.-smoothstep(.72,1.02,slope+(n2.r-.5)*.3)), ub=smoothstep(.04,.25,b.y)*smoothstep(.6,1.6,vP.y);
+  float ws=max(smoothstep(3.8,1.3,vP.y+n1.r*2.2-1.1+n2.r*.8-.4)*smoothstep(.02,.30,so.g+jt*.2+smoothstep(-1.,-6.,vP.y)),smoothstep(.40,.62,so.g+jt*.8)), wr=smoothstep(.58,.92,slope+(n2.r-.5)*.4+smoothstep(70.,150.,vP.y)*.25); wr=max(wr*(1.-smoothstep(.1,.4,sp_.a)),smoothstep(.45,.03,soilAt(uv)+jt*.5)*.95); float bas=smoothstep(.50,.62,vWash.w+jt*.12); wr=max(wr,bas); /* насыпанный слой прячет скалу под собой, застывшая лава прячет всё */
+  float edge=vD+(n2.r-.5)*.34+(n1.g-.5)*.2, wg=smoothstep(.22,.62,g.z+(n2.g-.5)*.45)*smoothstep(-.10,-.42,edge)*(1.-smoothstep(.72,1.02,slope+(n2.r-.5)*.3))*(1.-bas), ub=smoothstep(.04,.25,b.y)*smoothstep(.6,1.6,vP.y);
   float e_=uTier>1?.012:.09; if(uWinter>.5&&vDrift>.3&&gn.y>.93) e_=2.; // под глубоким снегом грунт не виден, его выборки не нужны
   vec4 rk=vec4(.5,.5,0.,.5),sd=rk,gr=rk,di=rk; vec3 rn=gn, cr=vec3(0.),cs=vec3(0.),cd=vec3(0.),cg=vec3(0.);
   if(wr>e_){ vec3 bw=pow(abs(gn),vec3(6.)); bw=max(bw/(bw.x+bw.y+bw.z)-(uTier>1?.12:.2),0.); bw/=bw.x+bw.y+bw.z; vec3 rp=vP*.115,rx_=gx*.115,ry_=gy*.115; vec4 rx=vec4(.5),rz=vec4(.5),ry=vec4(.5); if(bw.x>0.) rx=mt(rp.zy,lime?9.:0.,far,rx_.zy,ry_.zy); if(bw.z>0.) rz=mt(rp.xy,lime?9.:0.,far,rx_.xy,ry_.xy); if(bw.y>0.) ry=mt(rp.xz,0.,far,rx_.xz,ry_.xz); rk=rx*bw.x+rz*bw.z+ry*bw.y;
     rn=normalize(gn+1.15*vec3((ry.x*2.-1.)*bw.y+(rz.x*2.-1.)*bw.z,(rx.y*2.-1.)*bw.x+(rz.y*2.-1.)*bw.z,(ry.y*2.-1.)*bw.y+(rx.x*2.-1.)*bw.x));
     float strat=.5+.5*sin(vP.y*.75+n2.r*5.+rk.z*2.2); cr=lime?mix(vec3(.150,.118,.086),vec3(.500,.435,.335),clamp(rk.z*.85+rk.w*.42-.16+strat*.10,0.,1.)):mix(vec3(.050,.048,.050),vec3(.235,.222,.210),clamp(rk.z*.8+rk.w*.35-.12+strat*.12,0.,1.)); cr=mix(cr,cr*vec3(1.16,.96,.76),smoothstep(.45,.75,n2.g)*.55); float ra=so.a+jt*.25; if(ra>.2&&ra<.5) cr=mix(cr,mix(vec3(.17,.066,.036),vec3(.50,.245,.135),clamp(rk.z*.7+rk.w*.4+strat*.35-.15,0.,1.)),smoothstep(.20,.26,ra)); else if(ra>=.5&&ra<.8) cr=mix(cr,mix(vec3(.022,.023,.027),vec3(.118,.118,.128),clamp(rk.z*.9+rk.w*.25-.1,0.,1.)),smoothstep(.8,.74,ra));
-    cr=mix(cr,vec3(.075,.10,.030),smoothstep(.56,.80,n2.r+gn.y*.28-.10)*smoothstep(.3,.6,rk.z)*.65*(1.-smoothstep(50.,130.,vP.y)*.8)); }
+    cr=mix(cr,vec3(.075,.10,.030),smoothstep(.56,.80,n2.r+gn.y*.28-.10)*smoothstep(.3,.6,rk.z)*.65*(1.-smoothstep(50.,130.,vP.y)*.8)); if(bas>0.) cr=mix(cr,mix(vec3(.010,.010,.012),vec3(.082,.076,.075),clamp(rk.z*.95+rk.w*.3-.12,0.,1.)),bas); }
   if(ws*(1.-wr)*(1.-wg)>e_||ub>.01){ sd=mt(vP.xz*.21,1.,far,gx.xz*.21,gy.xz*.21); cs=mix(vec3(.40,.305,.185),vec3(.62,.515,.355),clamp(sd.w*.55+sd.z*.55,0.,1.))*(.86+.3*n1.g); }
   if((1.-ws)*(1.-wr)*(1.-wg)>e_||ub>.01){ di=mt(vP.xz*.17,grav?8.:clay?7.:3.,far,gx.xz*.17,gy.xz*.17); cd=mix(vec3(.070,.050,.034),vec3(.215,.158,.106),di.z*.75+di.w*.35); cd=mix(cd,mix(vec3(.16,.145,.13),vec3(.30,.27,.235),di.w),smoothstep(.46,.60,di.z)*.8); if(grav) cd=mix(vec3(.060,.052,.045),mix(mix(vec3(.185,.172,.155),vec3(.315,.275,.222),fract(di.w*5.3)),vec3(.13,.13,.14),step(.72,di.w)),smoothstep(.18,.55,di.z)); else if(clay) cd=mix(vec3(.075,.027,.013),vec3(.285,.122,.062),clamp(di.z*.75+di.w*.45-.10,0.,1.))*(.85+.3*n1.r); }
   if(wg>e_){ gr=mt(vP.xz*.30,2.,far,gx.xz*.30,gy.xz*.30); cg=mix(vec3(.036,.066,.017),vec3(.150,.190,.052),clamp(gr.z*.75+gr.w*.35,0.,1.)); cg=mix(cg,cg*vec3(1.38,1.14,.85),smoothstep(.45,.80,n1.g*.6+n2.g*.4)*.75); cg*=(.78+.5*n1.r)*(.80+.42*n0.g); cg=mix(cg,cg*vec3(1.25,1.02,.80),smoothstep(60.,130.,vP.y)); cg=mix(cg,cg*vec3(1.75,1.28,.95),smoothstep(.12,.5,so.g)*.8); cg*=mix(vec3(1.),vec3(.80,.95,.90),so.r*.7); cg=turf(cg,n2.g); }
@@ -216,6 +216,7 @@ void main(){ vec3 gx=dFdx(vP),gy=dFdy(vP); vec2 uv=vP.xz/${W}+.5; float dist=len
     vec3 cs_=mix(mix(vec3(.075,.054,.035),vec3(.20,.152,.102),clamp(n2.g*.7+n1.r*.5-.1+hx*.25,0.,1.)),mix(vec3(.235,.185,.130),vec3(.345,.285,.210),clamp(n2.g*.8+n1.r*.4-.1,0.,1.)),dry); float cover_=silt*(.62+.3*n2.r); cover_=mix(cover_,min(1.,silt*1.15),dry);
     if(dry>.05&&dist<130.){ float k=0.; vec2 tilt=vec2(0.); vec2 wb=(texture(tNoise,vP.xz*.31).rg-.5)*.42+(texture(tNoise,vP.zx*1.7).rg-.5)*.10; vec4 A=crack(vP.xz*.62+wb+n1.rg*.9), B=vec4(1.,0.,0.,.5); float nr=1.-smoothstep(28.,60.,dist), wd=max(.022+.016*n2.r,dist*.0014); k=smoothstep(wd*(1.1+dry),wd*.35,A.x); if(nr>.01){ B=crack(vP.xz*2.35+wb*2.4+n2.rg*.8); k=max(k,.75*nr*smoothstep(max(.030,dist*.0045)*(.6+dry),.008,B.x)*smoothstep(.25,.55,A.w+n2.g*.5)); tilt=(A.yz*.35*smoothstep(.34,.06,A.x)+B.yz*.55*nr*smoothstep(.30,.05,B.x))*dry; } k*=dry*(1.-smoothstep(80.,130.,dist)); cs_*=(.86+.28*mix(A.w,B.w,.5*nr)); cs_=mix(cs_,vec3(.040,.029,.020),k*.92); n=normalize(n+vec3(tilt.x,0.,tilt.y)*cover_); hx=mix(hx,.8-.8*k,cover_); } // плитки загибаются краями вверх
     c=mix(c,cs_,cover_); n=normalize(mix(n,normalize(gn+vec3(n.x-gn.x,0.,n.z-gn.z)*.55),cover_*.8)); }
+  float burn=smoothstep(.07,.34,vWash.w+jt*.16)*(1.-bas)*smoothstep(.3,1.2,vP.y); if(burn>.01) c=mix(c,mix(vec3(.013,.011,.010),vec3(.125,.118,.112),smoothstep(.52,.78,n2.g*.55+hx*.3+n1.r*.2)),burn*(.80+.2*n2.r)); // гарь: чёрная земля с серым пеплом
   vec4 room=roomAt(vP.xz); float house=vP.y<room.g?room.a:0.; float lip=smoothstep(-.62,-.10,edge), wet=clamp(max(b.w*.8,lip)*(1.-w.w*.4)+max(uRainy*.35,rainAt(vP.xz)*step(uWinter,.5))*.6*(house>1.5?0.:1.),0.,1.); c*=mix(vec3(1.),vec3(.36,.335,.32),wet);
   // Влажный камень и тёмные прожилки на берегах рек.
   float inlandBank=smoothstep(.6,2.,vP.y)*(1.-w.w)*(1.-smoothstep(110.,290.,dist));
@@ -431,12 +432,14 @@ float stars(vec3 d){ vec3 a=abs(d); vec2 u=a.y>a.x&&a.y>a.z?d.xz/a.y:a.x>a.z?d.y
 /* ---------- деревья, кусты, валуны ---------- */
 // aE: u, v, вид. 0 кора, 1 еловая лапа, 2 пальмовый лист, 3 листва, 4 дальняя ель
 export const TREE_V = (sh) => `${PREC}
-in vec3 position,normal,color,aE; in vec4 aT; in float aB; uniform mat4 viewMatrix,projectionMatrix,uShM; uniform sampler2D tH,tG,tGa,tWind,tNoise; uniform float uMixG; uniform vec4 uTs; uniform vec4 uWind; uniform vec2 uGO; uniform float uClock; uniform int N; uniform vec3 uCam; uniform float uWinter,uLoad; uniform vec3 uYear; uniform vec3 uBare[8]; uniform int uBareN;
+in vec3 position,normal,color,aE; in vec4 aT; in float aB; uniform mat4 viewMatrix,projectionMatrix,uShM; uniform sampler2D tH,tG,tGa,tWind,tNoise,tWash; uniform float uMixG; uniform vec4 uTs; uniform vec4 uWind; uniform vec2 uGO; uniform float uClock; uniform int N; uniform vec3 uCam; uniform float uWinter,uLoad; uniform vec3 uYear; uniform vec3 uBare[8]; uniform int uBareN;
 out vec3 vP,vN,vC; out vec3 vE; out float vY,vLoad;
 void main(){ ivec2 c=ivec2((aT.xy/${W}+.5)*float(N)); vec4 h=texelFetch(tH,c,0);
   float lost=aB-h.y, lean=smoothstep(.7,2.,abs(lost)); float dead=mix(texelFetch(tGa,c,0).z,texelFetch(tG,c,0).z,uMixG), fall=smoothstep(.02,.72,dead); fall*=fall; float gone=1.-max(smoothstep(3.2,4.4,abs(lost)),smoothstep(.80,.98,dead)); // вода валит деревья по ходу волны и уносит
   float s=sin(aT.w),k=cos(aT.w); vec3 p=position*aT.z*gone, n=normal; p.xz*=.85+.3*fract(aT.w*3.7);
   vec2 wv=textureLod(tWind,aT.xy/${W}+.5,0.).xy*uWind.z; float ws=length(wv), gu=textureLod(tNoise,(aT.xy-uGO)*.0062,0.).r, gust=min(.35+ws*(.35+gu*.9),2.6);
+  float ash=textureLod(tWash,aT.xy/${W}+.5,0.).w, ch=smoothstep(.12,.40,ash+(fract(aT.w*5.7)-.5)*.16); if(ash>.56) p*=0.; // огонь съедает листву и чернит ствол, лава забирает дерево целиком
+  if(ch>0.&&aE.z>.5){ float hv=fract(sin(float(gl_VertexID/3)*12.9898+aT.x)*43758.55); if(hv<ch*(aE.z>3.5?.55:1.05)) p*=0.; }
   vLoad=0.;
   if(uWinter>.5&&aE.z>.5){ // снег на ветках: порывы его сдувают, осыпавшееся дерево стоит зелёным, лапа без груза поднимается
     vLoad=uLoad*(1.-.24*smoothstep(1.4,3.,ws))*(.82+.36*fract(aT.w*9.1));
@@ -450,6 +453,7 @@ void main(){ ivec2 c=ivec2((aT.xy/${W}+.5)*float(N)); vec4 h=texelFetch(tH,c,0);
   float sw=sin(uWind.w*1.15+aT.x*.7+aT.y*.4), be=min(ws*(.25+gu*1.15+.22*sw)*.022*hy*hy,.5*hy)*(1.-lean); p.xz+=wv/max(ws,.01)*be+vec2(-wv.y,wv.x)*sin(uWind.w*.9+aT.x)*.0018*ws*hy*hy*(1.-lean); p.y-=be*be/(2.*max(hy,1.)); // крона клонится по ветру, порыв проходит волной
   vP=p+vec3(aT.x,h.y-.15,aT.y); vN=n; vE=aE; vY=position.y; vC=color*(.75+.45*fract(aT.w*7.3))*mix(vec3(1.),vec3(1.25,1.02,.70),fract(aT.w*5.1));
   if(aE.z>2.5&&aE.z<3.5){ float q=fract(aT.w*11.3), turn=smoothstep(q*.45,q*.45+.5,uYear.x), l=dot(vC,vec3(.35,.55,.1)); vec3 hue=q<.45?vec3(3.3,2.05,.22):q<.75?vec3(3.6,1.25,.14):vec3(3.9,.62,.18); vC=mix(vC,hue*l,turn*.92); vC=mix(vC,vC*vec3(.92,1.12,.84),uYear.z); }
+  if(ch>0.) vC*=mix(vec3(1.),aE.z<.5?vec3(.13,.12,.12):vec3(.16,.09,.06),smoothstep(0.,.45,ch));
   gl_Position=${sh ? 'uShM' : 'projectionMatrix*viewMatrix'}*vec4(vP,1.); }`;
 const LEAF = `uniform sampler2DArray tMat;
 float leafA(vec3 e, float y, out float q){ q=.6; if(e.z<.5) return 1.;
@@ -505,13 +509,13 @@ export const EMPTY_F = `${PREC} out vec4 o; void main(){ o=vec4(1.); }`;
 
 /* ---------- трава и цветы ---------- */
 export const GRASS_V = `${PREC}
-in vec3 position; in float aF; in vec4 aG; uniform float uS; uniform mat4 viewMatrix,projectionMatrix; uniform sampler2D tH,s0,s2,tNoise,tWind; uniform vec4 uWind; uniform vec2 uGO; uniform vec3 uCam; uniform float uClock; uniform int N; uniform vec4 uGr; uniform vec2 uFw,uPile; uniform float uWinter; uniform vec3 uYear; // внутр. радиус, рост, ширина; сдвиг вперёд по взгляду
+in vec3 position; in float aF; in vec4 aG; uniform float uS; uniform mat4 viewMatrix,projectionMatrix; uniform sampler2D tH,s0,s2,tNoise,tWind,tWash; uniform vec4 uWind; uniform vec2 uGO; uniform vec3 uCam; uniform float uClock; uniform int N; uniform vec4 uGr; uniform vec2 uFw,uPile; uniform float uWinter; uniform vec3 uYear; // внутр. радиус, рост, ширина; сдвиг вперёд по взгляду
 out vec3 vP,vN,vF; out float vT,vR;
 void main(){ float S=uS; vec2 cc=uCam.xz+uFw*S*.30, p=aG.xy*S; p+=S*floor((cc-p)/S+.5); vec2 cell=floor(p/S-aG.xy+.5);
   float rnd=fract(aG.z+fract(sin(dot(cell,vec2(12.98,78.23)))*437.5)); vec2 uv=p/${W}+.5, q=uv*float(N)-.5; ivec2 i=ivec2(floor(q)); vec2 f=q-vec2(i);
   vec4 h=mix(mix(texelFetch(tH,i,0),texelFetch(tH,i+ivec2(1,0),0),f.x),mix(texelFetch(tH,i+ivec2(0,1),0),texelFetch(tH,i+ivec2(1,1),0),f.x),f.y);
   vec2 g=textureLod(s0,uv,0.).xy; float veg=textureLod(s2,uv,0.).z, d=distance(vec3(p.x,h.y,p.y),uCam);
-  float k=smoothstep(.45,.8,veg+(rnd-.5)*.3)*(1.-smoothstep(.55,.85,length(g)))*(1.-smoothstep(S*.32,S*.49,distance(p,cc)))*(1.-smoothstep(S*.6,S*.85,d))*smoothstep(uGr.x*.7,uGr.x,d+.001)*smoothstep(-.22,-.5,h.x-h.y)*(1.-uWinter*smoothstep(.02,.28,uPile.x));
+  float k=smoothstep(.45,.8,veg+(rnd-.5)*.3)*(1.-smoothstep(.55,.85,length(g)))*(1.-smoothstep(S*.32,S*.49,distance(p,cc)))*(1.-smoothstep(S*.6,S*.85,d))*smoothstep(uGr.x*.7,uGr.x,d+.001)*smoothstep(-.22,-.5,h.x-h.y)*(1.-uWinter*smoothstep(.02,.28,uPile.x))*(1.-smoothstep(.08,.28,textureLod(tWash,uv,0.).w));
   float cl=textureLod(tNoise,p*.045,0.).g, big=textureLod(tNoise,p*.011+.3,0.).r; float H_=(.15+.36*rnd*cl+.16*cl)*k*uGr.y, a=aG.w*6.283, s=sin(a), c=cos(a);
   float fl=aF*step(.80,fract(rnd*7.7))*smoothstep(.50,.66,big); if(aF>.5&&(fl<.5||uYear.y>.4)) k=0.;
   vec3 v=vec3(position.x*c+position.z*s,position.y,position.z*c-position.x*s); float t=min(position.y,1.); v.xz*=.6+.6*rnd; float hs=aF>.5?.35+H_*.4:H_/.35; v*=vec3(hs*uGr.z,aF>.5?max(H_*1.15,.2):H_,hs*uGr.z);

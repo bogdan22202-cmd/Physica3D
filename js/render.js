@@ -238,7 +238,7 @@ export class View {
     r.setRenderTarget(po.a); r.setClearColor(0, 1); r.clear(true, true, false); r.render(this.scene, c);
     po.copy(c); u.tScene.value = po.a.texture; u.tDepth.value = po.a.depthTexture; r.setRenderTarget(po.b); r.render(this.wet, c);
     const s = f.copy(SUN).multiplyScalar(9000).add(c.position).applyMatrix4(this.pm), on = Math.max(0, 1 - Math.max(0, Math.max(Math.abs(s.x), Math.abs(s.y)) - 1) * 3) * (s.z < 1 ? 1 : 0) * (1 - rainy); this.sunS.set(s.x * 0.5 + 0.5, s.y * 0.5 + 0.5, on * (0.55 + 0.9 * Math.max(0, 1 - SUN.y * 2)) * (1 - 0.7 * this.night), 0);
-    po.finish(this.exp, this.sunS, this.warm); this.n++;
+    po.finish(this.exp * (1 + (this.flash || 0)), this.sunS, this.warm); this.n++;
   }
   // Программы видеокарты собираются заранее и параллельно, пока процессор строит остров
   compile() { const mats = [...Object.values(this.post.m), this.sky.m, this.mLit, ...Object.values(this.ocean.m)]; for (const s of [this.scene, this.wet, this.shade]) this.r.compile(s, this.cam); this.P.compile(mats); }

@@ -1,7 +1,7 @@
 // Пожар: клетки земли, по которым идёт огонь. Числа без картинки: что горит, куда перекидывается, когда гаснет.
 import { WORLD } from './island.js';
 export const M = 512, CELL = WORLD / M; // клетка 10,5 м, та же, что у карты следов (WASHN в sim.js)
-export const MAX_FIRES = 200, LIFE = 420;  // клеток горит сразу и секунд, за которые большой пожар выдыхается сам
+export const MAX_FIRES = 180, LIFE = 260;  // клеток горит сразу и секунд, за которые большой пожар выдыхается сам
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v)), AROUND = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]];
 export const index = (x) => clamp(Math.floor((x + WORLD / 2) / CELL), 0, M - 1), centre = (i) => (i + 0.5) * CELL - WORLD / 2;
 export class Blaze {
@@ -26,7 +26,7 @@ export class Blaze {
       for (const [a, b] of AROUND) {
         const l = Math.hypot(a, b), x = c.x + a * CELL, z = c.z + b * CELL, i = c.i + a, j = c.j + b; if (i < 0 || j < 0 || i >= M || j >= M || this.cells.has(j * M + i) || this.burnt.has(j * M + i)) continue;
         const f = world.fuel(x, z), fuel = f.trees ? 1 + 0.25 * Math.min(4, f.trees) : f.grass > 0.3 ? 0.5 * f.grass : 0; if (!fuel) continue;
-        const along = (a * wind.x + b * wind.z) / l * Math.min(2.5, wind.v), up = (world.y(x, z) - c.y) / (CELL * l), p = 0.030 * c.power * fuel * tired * Math.exp(clamp(1.0 * along, -2.6, 1.9)) * Math.exp(clamp(1.6 * up, -0.8, 1.2)) * (1 - Math.min(1, world.wet(x, z) * 1.6)) / l;
+        const along = (a * wind.x + b * wind.z) / l * Math.min(2.5, wind.v), up = (world.y(x, z) - c.y) / (CELL * l), p = 0.021 * c.power * fuel * tired * Math.exp(clamp(1.0 * along, -2.6, 1.9)) * Math.exp(clamp(1.6 * up, -0.8, 1.2)) * (1 - Math.min(1, world.wet(x, z) * 1.6)) / l;
         if (this.rand() < 1 - Math.exp(-p * T)) { const n = this.light(x, z, world); if (n) on('light', n); }
       }
     }
