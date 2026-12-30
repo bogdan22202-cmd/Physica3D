@@ -49,9 +49,13 @@ vec3 snowCover(vec3 c,float depth,float hx,float can,float dist,vec3 gn,vec3 V,v
   vec2 p=vP.xz,w=W*p,wx=W*gx.xz,wy=W*gy.xz;
   // Три размера рельефа: надувы, заструги, комки с крупинками. Далёкие мелочи гаснут сами.
   vec2 big=texture(tWaves,w*vec2(.011,.026)).xy*2.-1.;
-  const vec2 S2=vec2(.052,.15); vec4 mid=snowTex(w*S2,wx*S2,wy*S2);
+  const vec2 S2=vec2(.052,.15); vec2 warped=w+big*.68;
+  vec4 mid=snowTex(warped*S2,wx*S2,wy*S2);
+  mat2 turn=mat2(.6,.8,-.8,.6);
+  vec4 across=snowTex(turn*warped*.117+.31,turn*wx*.117,turn*wy*.117);
+  mid=mix(mid,across,.48+.26*big.y);
   float close=1.-smoothstep(14.,46.,dist); vec4 fine=vec4(.5,.5,.42,.5);
-  if(close>.01)fine=mix(fine,snowTex(p*.47,gx.xz*.47,gy.xz*.47),close);
+  if(close>.01)fine=mix(fine,snowTex((p+.23*big)*.47,gx.xz*.47,gy.xz*.47),close);
   // Камни и корни торчат там, где снег тонкий или склон крутой.
   // У самой воды на мокрой земле видны остатки снега без подъёма геометрии.
   float shoreWet=smoothstep(-.32,-.025,vD)*(1.-smoothstep(-.01,.012,vD));

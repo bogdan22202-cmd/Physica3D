@@ -66,9 +66,9 @@ console.log('OK: 48 секунд движения объектов и 720 шаг
 
 const river = Object.create(Sim.prototype);
 Object.assign(river, {
-  DT: .105, time: 0, flood: 0, tsu: null,
-  u: Object.fromEntries('dt uTime uWave uRain uEro uFl uTs uRiverBoost'.split(' ').map(k => [k, {}])),
-  used: () => [], other: () => ({}), tsuAt() {}, run(pass) { assert.equal(pass, 'FLUX'); }
+  DT: .105, time: 0, flood: 0, tsu: null,tsuAt(){},
+  u: Object.fromEntries('dt uTime uWave uRain uEro uFl uTs uOcean uRiverBoost'.split(' ').map(k => [k, {}])),
+  used: () => [], other: () => ({}), run(pass) { assert.equal(pass, 'FLUX'); }
 });
 function checkDrive(expected) {
   river.task(0);
@@ -94,4 +94,20 @@ for (const n of [256,384,512,768,1024,1536]) {
     assert(Math.abs(sim.hh[1].state + sim.mix - frame/4) < 1e-7);
   }
   assert.equal(sim.hh[1].state,15);
+}
+
+// Один проход смещения на каждую волну, без повторной подпитки.
+for(const waves of [1,2,3])for(const stop of [false,true]){
+  const sim=Object.create(Sim.prototype),calls=[],kicks=[];
+  const u=new Proxy({uTs:{value:{set(x,z,from,h){this.w=h;}}}},{get:(o,k)=>o[k]??={value:0}});
+  Object.assign(sim,{DT:.5,time:0,steps:0,u,wash:[{textures:[{}]},{textures:[{}]}],
+    afloat:()=>0,rolled:()=>0,soakLand(){},other:()=>({texture:{},textures:[{},{}]}),
+    run(name){if(name==='DISPLACE')calls.push(u.uTs.value.w);
+      if(name==='KICK'){kicks.push(u.uTs.value.w);assert.equal(kicks.length,calls.length);}}});
+  sim.tsunami(1,0,-1100,24,waves);
+  for(let k=0;k<1300;k++){if(k===12&&stop)sim.calmSea();sim.task(0);sim.task(1);sim.mark();sim.tsuShown(u.uTs.value);}
+  assert.deepEqual(calls,[24,24*.72,12].slice(0,stop?1:waves));
+  assert.deepEqual(kicks,calls);
+  assert.equal(u.uOcean.value,1);
+  assert.equal(sim.tsu,null);
 }

@@ -43,9 +43,19 @@ export class Bank {
       }
       if(h&&bank&&speed>1.2&&d>.1&&d<.95){
         // Динамическое давление ρv²/2, прочность при изгибе растёт с квадратом толщины.
-        const pressure=500*speed*speed,limit=1050+135000*h*h;
-        c.stress=Math.max(0,c.stress+dt*(Math.min(4,pressure/limit)-1)/8);
-        if(c.stress>=1&&(!candidate||candidate.c.stress<c.stress)&&!w.open(x,z))candidate=p;
+        // Напор к берегу и сдвиг между соседними струями нагружают край
+        // сильнее равномерного течения вдоль него.
+        let normal=0,shear=0;
+        for(const q of ns){
+          if(q.d<.075)normal=Math.max(normal,vx*(q.x-x)+vz*(q.z-z));
+          else shear=Math.max(shear,Math.hypot(q.vx-vx,q.vz-vz));
+        }
+        const pressure=500*(speed*speed+.65*normal*normal+.32*shear*shear);
+        const flaw=.95+.09*Math.sin(x*1.71+z*.87)*Math.cos(z*2.6-x*.34);
+        const limit=(1050+135000*h*h)*flaw;
+        c.stress=Math.max(0,c.stress+dt*(Math.min(4.5,pressure/limit)-1)/8);
+        p.loadRatio=pressure/limit;
+        if(i%SIDE>=4&&i%SIDE<SIDE-4&&(i>>5)>=4&&(i>>5)<SIDE-4&&c.stress>=1&&(!candidate||candidate.c.stress<c.stress||candidate.c.stress===c.stress&&candidate.loadRatio<p.loadRatio)&&!w.open(x,z))candidate=p;
       }else c.stress*=Math.exp(-dt*.35);
       // Поток подрезает опору. После срыва оставшаяся часть навеса уходит в воду.
       if(base>.01&&c.lost<.999&&(!h||w.open(x,z))){
@@ -81,7 +91,8 @@ export class Bank {
     }
     if(candidate&&w.clock>=(this.nextBreak||0)&&w.pieces.length<36&&w.queue.length<3){
       const p=candidate;
-      if(w.detach(p)){this.nextBreak=w.clock+3;}
+      const outline=bankOutline(p,a,w.rand,w.iceAt.bind(w));
+      if(outline&&w.detach(p,outline))this.nextBreak=w.clock+1.8+w.rand()*4;
       p.c.stress=0;
     }
     for(let i=0;i<count;i++){
@@ -93,4 +104,55 @@ export class Bank {
     }
     this.rev++;
   }
+}
+
+// Поперечные сечения ледяной полосы. На суше и за границей льда
+// контур обрывается. Вдоль берега остаётся ломаная линия излома.
+export function bankOutline(p,grid,rand,iceAt){
+  const ox=p.x-grid[0].x,oz=p.z-grid[0].z;
+  if(ox<4||oz<4||ox>=SIDE-4||oz>=SIDE-4)return null;
+  const cell=(i,j)=>grid[(oz+j)*SIDE+ox+i];
+  const dx=cell(1,0).d-cell(-1,0).d,dz=cell(0,1).d-cell(0,-1).d;
+  const l=Math.hypot(dx,dz);
+  if(l<.025)return null;
+  const nx=dx/l,nz=dz/l;
+  const at=(u,v)=>[p.x+nz*u+nx*v,p.z-nx*u+nz*v];
+  function valid(u,v){
+    const [x,z]=at(u,v),a=x-p.x,b=z-p.z,i=Math.floor(a),j=Math.floor(b);
+    const f=a-i,t=b-j;
+    const A=cell(i,j),B=cell(i+1,j),C=cell(i,j+1),D=cell(i+1,j+1);
+    const sample=k=>(1-t)*((1-f)*A[k]+f*B[k])+t*((1-f)*C[k]+f*D[k]);
+    const d=sample('d'),y=sample('b')+d;
+    return Math.abs(y-p.b-p.d)<.25&&iceAt(x,z,y,d,Math.hypot(sample('vx'),sample('vz')))>0;
+  }
+  const inner=[],outer=[];
+  const size=(rand()+rand()+rand())%1;
+  const length=.95+3.55*size**1.25+Math.min(.6,3*p.h);
+  const bias=rand()*.4-.2,notch=rand()*8+2,depth=.10+.29*rand();
+  for(let k=0;k<=12;k++){
+    const u=length*(k-6+(k===0||k===12?0:(rand()-.5)*.58))/12;
+    let center=0;
+    if(!valid(u,0)){
+      let found=false;
+      for(let j=1;j<=8&&!found;j++)for(const sign of [-1,1]){
+        if(valid(u,j*.085*sign)){center=j*.085*sign;found=true;break;}
+      }
+      if(!found){if(k<=6){inner.length=outer.length=0;continue;}break;}
+    }
+    let lo=center,hi=center;
+    while(lo>-.94&&valid(u,lo-.045))lo-=.045;
+    while(hi<1.65&&valid(u,hi+.045))hi+=.045;
+    if(hi-lo<.16){if(k<=6){inner.length=outer.length=0;continue;}break;}
+    const side=Math.abs(k-6)/6,span=hi-lo;
+    const crack=lo+span*(.045+.15*rand()+.15*side**4+depth*Math.exp(-((k-notch)**2)/2)+bias*(k-6)/12+.08);
+    inner.push(at(u,k===6?Math.min(crack,-.035):crack));
+    // Если сечение дошло до открытой воды, не оставляем за льдиной
+    // тонкую висячую перемычку. Внутри широкого поля край остаётся рваным.
+    if(hi<1.65){
+      for(let step=.0225;step>.001;step*=.5)if(valid(u,hi+step))hi+=step;
+      outer.push(at(u,hi));
+    }else outer.push(at(u,hi-span*(.055*rand()+(.12+rand()*.23)*side**5)));
+  }
+  if(inner.length<5)return null;
+  return {nodes:inner.concat(outer.reverse()),count:inner.length,rough:true,nx,nz};
 }

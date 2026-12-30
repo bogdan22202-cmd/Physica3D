@@ -1,0 +1,17 @@
+import assert from 'node:assert/strict';
+import { Winter,snowLoad } from '../js/winter.js';
+import { iceBars } from '../js/rafting.js';
+const w=new Winter(null,53);
+w.detach({x:0,z:0,b:6,d:1,h:.18,vx:0,vz:0});
+w.stress(.32,()=>{});
+const p=w.pieces[0];
+snowLoad(p,0);
+const before=w.carries(p);
+snowLoad(p,.05);
+assert(w.carries(p)<before);
+w.afloat(p,6.95,.05,0,0);
+assert(iceBars([p],1024,5376).size);
+w.afloat(p,6,1,0,0);
+assert(!iceBars([p],1024,5376).size);
+const saved=new Winter(w.save(),53);
+assert(Math.abs(saved.pieces[0].powder-p.powder)<1e-4);

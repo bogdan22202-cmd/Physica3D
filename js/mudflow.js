@@ -20,13 +20,13 @@ export class Soak {
   save() { return Uint8Array.from(this.v, (x) => Math.round(x * 255)); }
 }
 // Склон для селя. ground(x,z) высота, soil(x,z) рыхлый слой в метрах, wet(x,z) сырость (без неё подойдёт любой)
-export function pickMud(ground, soil, near, { wet = null, rand = Math.random, from = 60, to = 460 } = {}) {
+export function pickMud(ground, soil, near, { rockfall = false, wet = null, rand = Math.random, from = 60, to = 460 } = {}) {
   let best = null;
   for (let i = 0; i < 320; i++) {
     const a = rand() * 6.2832, r = from + (to - from) * Math.sqrt(rand()), x = near.x + r * Math.cos(a), z = near.z + r * Math.sin(a);
-    if (Math.max(Math.abs(x), Math.abs(z)) > WORLD * 0.47) continue; const y = ground(x, z); if (y < 16) continue; const g = slope(ground, x, z, 12); if (g.s < 0.36 || g.s > 1.35) continue;
+    if (Math.max(Math.abs(x), Math.abs(z)) > WORLD * 0.47) continue; const y = ground(x, z); if (y < 16 || (!rockfall && soil(x, z) < .15)) continue; const g = slope(ground, x, z, 12); if (rockfall ? g.s < .57 || soil(x,z)>2.2 : g.s < .36 || g.s > 1.35) continue;
     if (wet && wet(x, z) < RIPE) continue; const p = route(ground, x, z, 110), e = p[p.length - 1], drop = y - e.y; if (p.length < 12 || drop < 16) continue;
-    const d = Math.min(...p.map((q) => Math.hypot(q.x - near.x, q.z - near.z))), fold = (ground(x - g.gz / g.s * 32, z + g.gx / g.s * 32) + ground(x + g.gz / g.s * 32, z - g.gx / g.s * 32)) / 2 - y, score = 9 * clamp(fold, -6, 6) + Math.min(110, drop) + Math.min(180, p.length * 3) + 14 * Math.min(4, soil(x, z)) - 0.6 * Math.abs(d - 40) - 0.1 * r;
+    const d = Math.min(...p.map((q) => Math.hypot(q.x - near.x, q.z - near.z))), fold = (ground(x - g.gz / g.s * 32, z + g.gx / g.s * 32) + ground(x + g.gz / g.s * 32, z - g.gx / g.s * 32)) / 2 - y, score = 9 * clamp(fold, -6, 6) + Math.min(110, drop) + Math.min(180, p.length * 3) + (rockfall ? 65*Math.min(1.3,g.s)-22*soil(x,z) : 14*Math.min(4,soil(x,z))) - 0.6 * Math.abs(d - 40) - 0.1 * r;
     // fold: ложбина собирает грязь в язык, на гребне она расползлась бы
     if (!best || score > best.score) best = { path: p, score, d, x, z, y, gx: g.gx / g.s, gz: g.gz / g.s, s: g.s };
   }
@@ -34,5 +34,5 @@ export function pickMud(ground, soil, near, { wet = null, rand = Math.random, fr
 }
 // Пятно, которое размокает: вытянуто вдоль склона. k: сила, 0.6..1.5
 export function source(way, k = 1) { return { x: way.x - way.gx * 14, z: way.z - way.gz * 14, dx: way.gx, dz: way.gz, a: 46 * k, b: 24 * k, rate: 0.36, t: 0 }; }
-// Скорость разжижения: начинается с трещины внизу, потом срывается всё
+// Скорость разжижения: начинается с трещины внизу, затем срываются боковые участки
 export const pour = (t) => t < 0 || t > POUR ? 0 : Math.min(1, t / 2.5) * Math.min(1, (POUR - t) / 3);

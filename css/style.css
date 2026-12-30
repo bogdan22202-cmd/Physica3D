@@ -132,9 +132,31 @@ body.handBuildMode #ride{bottom:calc(292px + var(--s))}
 @media(pointer:fine){#ride{bottom:calc(24px + var(--s))}body.handBuildMode #ride{bottom:calc(24px + var(--s))}}
 @media(max-width:430px){#handTools{gap:3px}#handTools button{width:min(60px,calc((100vw - 34px)/6))}}
 @media(max-height:480px){#ride,body.handBuildMode #ride{bottom:calc(168px + var(--s))}}
-/* Стройка: одиннадцать деталей не помещаются в один ряд */
-@media(max-width:430px),(max-height:480px){#handBuild{grid-auto-flow:row;grid-template-columns:repeat(6,1fr);grid-auto-columns:auto}#handBuild button{min-height:38px}}
-@media(max-width:430px) and (min-height:481px){body.handBuildMode #act,body.handBuildMode #take{bottom:calc(184px + var(--s))}body.handBuildMode #jump{bottom:calc(282px + var(--s))}body.handBuildMode #stick{bottom:calc(186px + var(--s))}body.handBuildMode #ride{bottom:calc(336px + var(--s))}body.handBuildMode #winterInfo{top:50%!important}}
+
+/* Панель деталей остаётся в пределах экрана, в том числе с зимними рецептами. */
+#hands{--available:calc(100vw - 16px - env(safe-area-inset-left,0px) - env(safe-area-inset-right,0px));max-width:var(--available);grid-template-columns:minmax(0,1fr)}
+#handBuild:not([hidden]){display:flex;justify-self:center;width:max-content;max-width:var(--available);overflow-x:auto;scroll-snap-type:x proximity;overscroll-behavior-x:contain;touch-action:pan-x}
+#handBuild button{flex:none;min-width:66px;min-height:44px;font-size:12px;scroll-snap-align:start}
+body.handBuildMode #act,body.handBuildMode #take{bottom:calc(154px + var(--s))}
+body.handBuildMode #stick{bottom:calc(154px + var(--s))}
+body.handBuildMode #jump{bottom:calc(248px + var(--s))}
+body.handBuildMode #ride{bottom:calc(300px + var(--s))}
+@media(max-width:350px){
+  #top{gap:4px}#top .chip{padding-inline:7px;font-size:13px}
+  #vitals{width:144px}
+  #take{right:112px;width:64px;height:64px}
+  #stick{left:6px}
+}
+@media(max-height:480px) and (orientation:landscape){
+  #hands{left:calc(50% - 32px);--available:calc(100vw - 352px - env(safe-area-inset-left,0px) - env(safe-area-inset-right,0px));width:var(--available)}
+  #handTools{max-width:100%;gap:2px;overflow-x:auto;touch-action:pan-x}
+  #handTools button{flex:none;min-width:52px}
+  #act,body.handBuildMode #act,#take,body.handBuildMode #take{bottom:calc(18px + var(--s))}
+  #stick,body.handBuildMode #stick{bottom:calc(20px + var(--s))}
+  #jump,body.handBuildMode #jump{bottom:calc(114px + var(--s))}
+  #ride,body.handBuildMode #ride{bottom:calc(168px + var(--s))}
+}
+@media(pointer:fine){body.handBuildMode #ride{bottom:calc(24px + var(--s))}}
 #hydroMatBox{flex-wrap:wrap;min-width:0;max-width:100%}#hydroMat{width:0;min-width:100%;box-sizing:border-box;text-overflow:ellipsis}
 
 /* Подсказка не ложится на панель дамбы: низ экрана в виде сверху свободен */

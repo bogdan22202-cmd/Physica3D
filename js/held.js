@@ -2,9 +2,18 @@
 import * as T from '../lib/three.min.js';
 import { FIRE_GLSL } from './camp.js';
 
-const V = `precision highp float; in vec3 position,normal,color; uniform mat4 modelMatrix,viewMatrix,projectionMatrix; out vec3 vN,vC,vP; void main(){ vN=mat3(modelMatrix)*normal; vC=color; vP=(modelMatrix*vec4(position,1.)).xyz; gl_Position=projectionMatrix*viewMatrix*vec4(vP,1.); }`;
-const F = `precision highp float; uniform vec3 uSunC,uAmbT,uAmbB,uSun; ${FIRE_GLSL} in vec3 vN,vC,vP; out vec4 o; void main(){ vec3 n=normalize(vN); if(!gl_FrontFacing) n=-n; o=vec4(vC*(mix(uAmbB,uAmbT,n.y*.5+.5)+uSunC*max(dot(n,uSun),0.)*.75+fireLit(vP,n)),1.); }`;
-const CHIP_V = `precision highp float; in vec3 position,aCol; in vec4 aG; uniform mat4 viewMatrix,projectionMatrix; out vec3 vC,vN,vP; void main(){ float a=aG.w*61.+aG.x*3.+aG.y*5., c=cos(a), s=sin(a); vec3 p=position; p.xy=mat2(c,s,-s,c)*p.xy; p.yz=mat2(c,-s,s,c)*p.yz; vC=aCol; vN=normalize(vec3(s,.6,c)); vP=aG.xyz+p*aG.w; gl_Position=projectionMatrix*viewMatrix*vec4(vP,1.); }`;
+const V = `precision highp float; in vec3 position,normal,color; uniform mat4 modelMatrix,viewMatrix,projectionMatrix; out vec3 vN,vC,vP,vLocal; void main(){ vLocal=position; vN=mat3(modelMatrix)*normal; vC=color; vP=(modelMatrix*vec4(position,1.)).xyz; gl_Position=projectionMatrix*viewMatrix*vec4(vP,1.); }`;
+const F = `precision highp float; uniform vec3 uSunC,uAmbT,uAmbB,uSun; ${FIRE_GLSL} in vec3 vN,vC,vP,vLocal; uniform vec3 uCam; uniform bool uHD; uniform highp sampler2DArray tMat; out vec4 o; void main(){ vec3 n=normalize(vN); if(!gl_FrontFacing) n=-n; vec3 base=vC;
+  if(uHD){
+    float metal=step(.29,vC.r)*step(vC.r,vC.b);
+    float handle=1.-step(.002,distance(vC,vec3(.34,.20,.09)));
+    vec2 uv=vec2(vLocal.z+.31*vLocal.x,vLocal.y+.65*vLocal.x)*vec2(2.,5.);
+    vec4 finish=texture(tMat,vec3(uv,13.+metal));
+    base*=1.+(finish.w-.5)*(.8*handle+.55*metal);
+    base+=metal*.29*pow(max(dot(n,normalize(uSun+normalize(uCam-vP))),0.),36.);
+  }
+  o=vec4(base*(mix(uAmbB,uAmbT,n.y*.5+.5)+uSunC*max(dot(n,uSun),0.)*.75+fireLit(vP,n)),1.); }`;
+const CHIP_V = `precision highp float; in vec3 position,aCol; in vec4 aG; uniform mat4 viewMatrix,projectionMatrix; out vec3 vC,vN,vP,vLocal; void main(){ vLocal=position; float a=aG.w*61.+aG.x*3.+aG.y*5., c=cos(a), s=sin(a); vec3 p=position; p.xy=mat2(c,s,-s,c)*p.xy; p.yz=mat2(c,-s,s,c)*p.yz; vC=aCol; vN=normalize(vec3(s,.6,c)); vP=aG.xyz+p*aG.w; gl_Position=projectionMatrix*viewMatrix*vec4(vP,1.); }`;
 
 export function shape() {
   const P = [], N = [], C = [], tri = (a, b, c, col) => { const u = b.map((v, i) => v - a[i]), w = c.map((v, i) => v - a[i]), n = [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]], l = Math.hypot(...n) || 1; for (const p of [a, b, c]) { P.push(...p); N.push(...n.map((v) => v / l)); C.push(...col); } };

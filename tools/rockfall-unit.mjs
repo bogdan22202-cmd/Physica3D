@@ -1,0 +1,28 @@
+import assert from 'node:assert/strict';
+import {release,formation,mass,contacts,advance} from '../js/debris.js';
+import {pickMud} from '../js/mudflow.js';
+const basalt=[0,0,.1,.98],lime=[0,0,.1,.04],clay=[.95,0,0,.2],sand=[0,.95,0,.2];
+const cap=(mat,wet)=>formation(mat,.2,wet,.81,true);
+assert(cap(basalt,0).maxR>10);
+assert(cap(basalt,0).strength>cap(lime,0).strength);
+assert(cap(basalt,1).maxR<cap(basalt,0).maxR);
+assert(formation(clay,6,.4,.6).maxR>formation(clay,6,1,.6).maxR);
+assert(formation(clay,6,1,.6).maxR>formation(sand,6,1,.6).maxR);
+assert.equal(formation(basalt,0,1,.8).maxR,0);
+const hill=(x,z)=>Math.max(1,120-x*.79),start={x:0,z:0};
+let seed=19;
+const rand=()=> (seed=seed*16807%2147483647)/2147483647;
+assert(pickMud(hill,()=>0,start,{rockfall:true,rand}));
+assert.equal(pickMud(hill,()=>0,start,{rand}),null);
+assert.equal(pickMud(hill,()=>0,start,{rockfall:true,wet:()=>0,rand}),null);
+const s={...start,dx:-1,dz:0,a:53,b:27,rockfall:true};
+const blocks=release(s,hill,()=>.2,()=>.2,rand,()=>basalt);
+assert(blocks.some(b=>b.r>5));
+for(const b of blocks)for(const a of blocks)if(a!==b)
+  assert(Math.hypot(a.x-b.x,a.z-b.z)>=a.r+b.r);
+const sum=()=>blocks.reduce((q,b)=>q+mass(b),0),initial=sum();
+advance(blocks,11,hill,[{kind:'dam',crest:200,a:{x:60,z:-100},b:{x:60,z:100}}]);
+assert(Math.abs(sum()-initial)<1e-6);
+assert(blocks.every(b=>Number.isFinite(b.y)&&b.x<60));
+assert(contacts(blocks).length<=16);
+console.log('OK: порода, влажность, обвал на скале, исходные расстояния и масса.');

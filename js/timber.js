@@ -38,7 +38,23 @@ export function stepTimber(b,dt,samples,walls=[]){
     if(b.angle>=stop){b.angle=stop;b.omega=0;b.state='fallen';changed=true;}
     return changed;
   }
-  if(b.state==='fallen'){b.y=mid.g;return false;}
+  if(b.state==='fallen'){
+    // У дерева координаты заданы у комля, у бревна — в центре.
+    // Переносим целый ствол, сохраняя возможность распилить его после паводка.
+    if(a.d<=b.radius*.95&&b.y<=mid.g+.05&&Math.hypot(b.vx,b.vz)<.025){
+      b.y=mid.g;return false;
+    }
+    const half=b.length*.5,span=half*Math.sin(b.angle);
+    const body={...b,state:'log',x:b.x+span*Math.cos(b.yaw),z:b.z+span*Math.sin(b.yaw),
+      y:b.y+half*Math.cos(b.angle)+b.radius,pitch:Math.PI/2-b.angle};
+    const moving=stepTimber(body,dt,[a,mid,z],walls);
+    b.angle=Math.PI/2-body.pitch;b.yaw=body.yaw;
+    b.x=body.x-half*Math.sin(b.angle)*Math.cos(b.yaw);
+    b.z=body.z-half*Math.sin(b.angle)*Math.sin(b.yaw);
+    b.y=Math.max(mid.g,body.y-b.radius-half*Math.cos(b.angle));
+    b.vx=body.vx;b.vy=body.vy;b.vz=body.vz;
+    return moving;
+  }
   const wet=mid.d>b.radius*.95, floor=mid.g+b.radius, floating=mid.g+mid.d-b.radius*.20;
   const support=wet?Math.max(floor,floating):floor;
   const floorA=a.g+b.radius,floorB=z.g+b.radius,ya=wet?Math.max(floorA,a.g+a.d-b.radius*.20):floorA,yb=wet?Math.max(floorB,z.g+z.d-b.radius*.20):floorB;
@@ -47,7 +63,7 @@ export function stepTimber(b,dt,samples,walls=[]){
   const slope=(z.g-a.g)/b.length,slide=wet?0:Math.abs(slope)>.18?-Math.sign(slope)*Math.min(2,(Math.abs(slope)-.18)*3):0;
   const vx=wet?mid.vx*.85:Math.cos(b.yaw)*slide,vz=wet?mid.vz*.85:Math.sin(b.yaw)*slide,ax=Math.cos(b.yaw),az=Math.sin(b.yaw);
   // Поперёк бревно катится легко, вдоль ползёт с трением; в полёте не тормозит
-  if(wet){const drag=1-Math.exp(-dt*2.3);b.vx+=(vx-b.vx)*drag;b.vz+=(vz-b.vz)*drag;}
+  if(wet){const drag=1-Math.exp(-dt*2.3*clamp(.24/b.radius,.4,1.5));b.vx+=(vx-b.vx)*drag;b.vz+=(vz-b.vz)*drag;}
   else if(!fly){let u=b.vx*ax+b.vz*az,w=-b.vx*az+b.vz*ax;u+=(slide-u)*(1-Math.exp(-dt*5));w*=Math.exp(-dt*1.5);if(Math.abs(w)<.05)w=0;b.vx=u*ax-w*az;b.vz=u*az+w*ax;b.spin=(b.spin||0)+w*dt/b.radius;}
   const old={x:b.x,z:b.z},limit=WORLD*.49;b.x=clamp(b.x+b.vx*dt,-limit,limit);b.z=clamp(b.z+b.vz*dt,-limit,limit);
   const moved={x:b.x,z:b.z,y:b.y-b.radius};for(const wall of walls)collideWall(old,moved,{...wall,radius:wall.radius+b.radius});
