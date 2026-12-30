@@ -64,6 +64,9 @@
 <div id="menu" hidden>
   <div class="mode survivalOnly" role="group" aria-label="Режим игры"><button data-mode="creative">Креатив</button><button data-mode="survival">Выживание</button></div>
   <p id="fps"></p>
+  <p id="speedLog" hidden></p>
+  <button id="speedCopy" class="wide" hidden>Скопировать замер скорости</button>
+  <textarea id="speedText" readonly hidden rows="7" aria-label="Замер скорости"></textarea>
   <label class="row">Сезон<select id="season"><option value="winter">Зима</option><option value="thaw">Оттепель</option><option value="summer">Лето</option></select></label>
   <label class="row creative">Погода
     <select id="sky"><option value="auto">Меняется сама</option><option value="calm">Штиль</option><option value="clear">Ясно</option><option value="windy">Ветрено</option><option value="rain">Дождь</option><option value="storm">Шторм</option></select>

@@ -41,6 +41,8 @@ input[type=range]{accent-color:var(--on);height:28px;margin:0}
 #tip.show{opacity:1}
 #cross{position:fixed;left:50%;top:50%;width:8px;height:8px;margin:-4px;border-radius:50%;border:2px solid rgba(255,255,255,.85);pointer-events:none}
 #stick{position:fixed;width:120px;height:120px;left:calc(22px + env(safe-area-inset-left,0px));bottom:calc(46px + var(--s));border-radius:50%;border:2px solid rgba(255,255,255,.35);background:rgba(10,30,38,.25);pointer-events:none}
+#stick.dash{border-color:var(--on)}#stick.dash i{background:var(--on)}
+#speedLog{white-space:pre-line}#speedText{width:100%;box-sizing:border-box;font:12px/1.4 monospace}
 #stick i{position:absolute;left:50%;top:50%;width:50px;height:50px;margin:-25px;border-radius:50%;background:rgba(255,255,255,.55)}
 #act{position:fixed;right:calc(24px + env(safe-area-inset-right,0px));bottom:calc(60px + var(--s));width:84px;height:84px;border-radius:50%;background:var(--on);color:#23180a;touch-action:none;font-size:14px;font-weight:650}
 #jump{position:fixed;right:calc(24px + env(safe-area-inset-right,0px));bottom:calc(158px + var(--s));touch-action:none}
@@ -134,3 +136,6 @@ body.handBuildMode #ride{bottom:calc(292px + var(--s))}
 @media(max-width:430px),(max-height:480px){#handBuild{grid-auto-flow:row;grid-template-columns:repeat(6,1fr);grid-auto-columns:auto}#handBuild button{min-height:38px}}
 @media(max-width:430px) and (min-height:481px){body.handBuildMode #act,body.handBuildMode #take{bottom:calc(184px + var(--s))}body.handBuildMode #jump{bottom:calc(282px + var(--s))}body.handBuildMode #stick{bottom:calc(186px + var(--s))}body.handBuildMode #ride{bottom:calc(336px + var(--s))}body.handBuildMode #winterInfo{top:50%!important}}
 #hydroMatBox{flex-wrap:wrap;min-width:0;max-width:100%}#hydroMat{width:0;min-width:100%;box-sizing:border-box;text-overflow:ellipsis}
+
+/* Подсказка не ложится на панель дамбы: низ экрана в виде сверху свободен */
+@media(min-height:481px){body:has(#edit.on) #tip{top:auto;bottom:calc(40px + var(--s))}}

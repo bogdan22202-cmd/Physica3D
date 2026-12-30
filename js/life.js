@@ -13,7 +13,7 @@ export const canCraft = (kind, stock) => stock.stick >= CRAFT[kind].stick && sto
 export function craft(kind, stock, tools) { if (!canCraft(kind, stock) || tools[kind] >= CRAFT[kind].uses) return false; stock.stick -= CRAFT[kind].stick; stock.flint -= CRAFT[kind].flint; tools[kind] = CRAFT[kind].uses; return true; }
 // Удар инструментом. true: он только что сломался
 export function wearTool(kind, tools) { if (!(tools[kind] > 0)) return false; if (--tools[kind] > 0) return false; delete tools[kind]; return true; }
-export const WHY = { cold: 'Ты замёрз', thirst: 'Ты умер от жажды', hunger: 'Ты умер от голода', fall: 'Ты разбился', icicle: 'Тебя убила сосулька', flow: 'Тебя убил поток', slide: 'Тебя накрыла лавина', drown: 'Ты захлебнулся', wave: 'Тебя унесло цунами' };
+export const WHY = { cold: 'Ты замёрз', thirst: 'Ты умер от жажды', hunger: 'Ты умер от голода', fall: 'Ты разбился', icicle: 'Тебя убила сосулька', flow: 'Тебя убил поток', slide: 'Тебя накрыла лавина', drown: 'Ты захлебнулся', wave: 'Тебя унесло цунами', mud: 'Тебя накрыл сель' };
 
 // Градусы, которые чувствует человек. fire: метры до горящего костра
 export function feels({ winter, hour, y = 0, wind = 0, rain = 0, roof = false, depth = 0, fire = Infinity, run = false, shelter = 0, hearth = false }) {
@@ -40,6 +40,7 @@ export class Life {
     this.t = feels(env); this.trend = this.t < 9 ? Math.max(-45, (this.t - 9) * 0.55) : Math.min(60, (this.t - 9) * 2.2); this.warm = clamp(this.warm + this.trend * m);
     const cold = this.warm ? 0 : 10, dry = this.water ? 0 : 7, empty = this.food ? 0 : 4; this.hurt((cold + dry + empty) * m, cold ? 'cold' : dry ? 'thirst' : 'hunger');
     if (env.depth > 0.8 && env.flow > 5) this.hurt((env.flow - 5) * 2.2 * dt, env.flood ? 'wave' : 'flow'); // бурный поток бьёт о камни
+    else if (env.mire > 0.4 && env.depth > 0.5 && env.flow > 2) this.hurt((env.flow - 1) * 3 * env.mire * dt, env.flood ? 'wave' : 'mud'); // грязь несёт камни и брёвна
     if (this.food > 30 && this.water > 30 && this.warm > 30) this.hp = clamp(this.hp + 6 * m);
   }
   hurt(n, why) { if (this.dead || !(n > 0)) return; this.hp = clamp(this.hp - n); this.hit = (this.hit || 0) + n; if (this.hp <= 0) this.dead = why; }
