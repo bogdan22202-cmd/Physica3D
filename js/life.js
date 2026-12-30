@@ -30,9 +30,9 @@ export class Life {
   constructor(saved = {}) {
     for (const k of ['hp', 'food', 'water', 'warm']) this[k] = Number.isFinite(saved[k]) ? clamp(saved[k]) : k === 'hp' ? 100 : 85;
     this.time = Math.max(0, +saved.time || 0); this.clock = Math.max(this.time, +saved.clock || 0); // clock не сбрасывается со смертью: по нему растут ягоды
-    this.wave = Math.max(0, +saved.wave || 0); /* когда придёт цунами, по clock */ this.vent = Math.max(0, +saved.vent || 0); /* когда проснётся вулкан */ this.eaten = new Map(Array.isArray(saved.eaten) ? saved.eaten : []); this.seed = saved.seed; this.pos = saved.pos || null; this.hour = Number.isFinite(saved.hour) ? saved.hour : 9; this.dead = saved.dead || ''; this.t = 10; this.trend = 0;
+    this.wave = Math.max(0, +saved.wave || 0); /* когда придёт цунами, по clock */ this.vent = Math.max(0, +saved.vent || 0); /* когда проснётся вулкан */ this.eaten = new Map(Array.isArray(saved.eaten) ? saved.eaten : []); this.seed = saved.seed; this.pos = saved.pos || null; this.hour = Number.isFinite(saved.hour) ? saved.hour : 9; this.dead = saved.dead || ''; this.t = 10; this.village = saved.village || null; this.trend = 0;
   }
-  save() { const { seed, hp, food, water, warm, time, clock, pos, hour, dead, wave, vent } = this; return { wave, vent, seed, hp, food, water, warm, time, clock, pos, hour, dead, eaten: [...this.eaten] }; }
+  save() { const { seed, hp, food, water, warm, time, clock, pos, hour, dead, wave, vent } = this; return { village: this.village, wave, vent, seed, hp, food, water, warm, time, clock, pos, hour, dead, eaten: [...this.eaten] }; }
   get day() { return Math.floor(this.time / DAY) + 1; }
   update(dt, env) {
     if (this.dead || !(dt > 0)) return; const m = dt / 60, work = env.run ? 1.35 : 1; this.time += dt; this.clock += dt;

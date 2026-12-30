@@ -33,12 +33,22 @@ function bird() {
   const g = shape(), w = [0.72, 0.73, 0.74], d = [0.17, 0.18, 0.20]; g.ball([0, 0, 0], [0.075, 0.07, 0.24], w, [0, 0, 0], null, 7, 5); g.ball([0, 0.03, -0.24], [0.052, 0.05, 0.07], w, [0, 0, 0], null, 6, 4); g.tube([0, 0.02, -0.29], [0, 0.005, -0.37], 0.018, 0.004, [0.55, 0.30, 0.05], [0, 0, 0], 5); g.leaf([[-0.03, 0, 0.18], [0.03, 0, 0.18], [0.08, 0, 0.38], [-0.08, 0, 0.38]], w, [0, 0, 0]);
   for (const s of [-1, 1]) { const a = [s < 0 ? 6 : 7, 0.02, 0]; g.leaf([[s * 0.04, 0.02, -0.11], [s * 0.36, 0.02, -0.16], [s * 0.36, 0.02, 0.05], [s * 0.04, 0.02, 0.11]], w, a); g.leaf([[s * 0.36, 0.02, -0.16], [s * 0.72, 0.02, -0.04], [s * 0.74, 0.02, 0.02], [s * 0.36, 0.02, 0.05]], d, a); } return g;
 }
+// Человек: штаны и обувь одни на всех, рубаха красится у каждого своя (красный канал меньше нуля)
+function man() {
+  const g = shape(), skin = [0.50, 0.30, 0.20], cloth = [-1, 1, 1], legs = [0.075, 0.070, 0.068], boot = [0.055, 0.036, 0.022], hair = [0.07, 0.042, 0.025], B = [0, 0, 0], H = [5, 1.52, 0];
+  const ring = (R, c, a) => { for (let i = 0; i < R.length - 1; i++) g.tube([0, R[i][0], 0], [0, R[i + 1][0], 0], R[i][1], R[i + 1][1], c, a, 10); };
+  const at = g.P.length; ring([[0.84, 0.150], [0.92, 0.172], [1.10, 0.150], [1.32, 0.186], [1.42, 0.150], [1.47, 0.070]], cloth, B); for (let i = at + 2; i < g.P.length; i += 3) g.P[i] *= 0.66; g.tube([0, 0.955, 0], [0, 0.995, 0], 0.178, 0.176, boot, B, 10); for (let i = g.P.length - 1; i > g.P.length - 66; i -= 3) g.P[i] *= 0.68;
+  g.tube([0, 1.44, 0], [0, 1.56, -0.01], 0.052, 0.050, skin, H, 7); g.ball([0, 1.645, -0.012], [0.082, 0.108, 0.098], skin, H, null, 10, 8); g.ball([0, 1.680, 0.014], [0.092, 0.096, 0.102], hair, H, null, 10, 7); g.ball([0, 1.632, -0.112], [0.013, 0.018, 0.018], skin, H, null, 5, 4); for (const s of [-1, 1]) g.ball([s * 0.032, 1.655, -0.100], [0.010, 0.010, 0.010], [0.01, 0.01, 0.01], H, null, 5, 4);
+  for (const [s, k] of [[-1, 1], [1, 2]]) { const a = [k, 0.88, 0], x = s * 0.085; g.tube([x, 0.90, 0], [x, 0.48, -0.005], 0.085, 0.060, legs, a, 8); g.tube([x, 0.49, -0.005], [x, 0.09, 0.01], 0.060, 0.045, legs, a, 8); g.ball([x, 0.045, -0.035], [0.050, 0.048, 0.115], boot, a, null, 8, 5); g.tube([x, 0.05, 0.01], [x, 0.20, 0.01], 0.052, 0.056, boot, a, 7); }
+  for (const [s, k] of [[-1, 3], [1, 4]]) { const a = [k, 1.38, 0], x = s * 0.205; g.ball([x - s * 0.01, 1.375, 0], [0.062, 0.062, 0.062], cloth, a, null, 7, 5); g.tube([x, 1.38, 0], [x + s * 0.03, 1.11, 0.005], 0.054, 0.044, cloth, a, 7); g.tube([x + s * 0.03, 1.12, 0.005], [x + s * 0.035, 0.90, -0.03], 0.043, 0.032, cloth, a, 7); g.ball([x + s * 0.035, 0.855, -0.035], [0.030, 0.050, 0.034], skin, a, null, 6, 5); }
+  return g;
+}
 function fish() { const g = shape(), c = [0.20, 0.25, 0.27], b = [0.62, 0.66, 0.66]; g.ball([0, 0, 0], [0.045, 0.085, 0.23], c, [0, 0, 0], b, 8, 6); g.leaf([[0, 0, 0.17], [0, 0.10, 0.34], [0, 0.02, 0.29], [0, -0.09, 0.34]], c, [0, 0, 0]); g.leaf([[0, 0.07, -0.06], [0, 0.14, 0.05], [0, 0.06, 0.09]], c, [0, 0, 0]); return g; }
 
 // iA: место и поворот. iB: размер, фаза шага, размах (или взмах крыльев), поза: целое 1 ест, дробь лежит. uKind: 0 зверь, 1 птица, 2 рыба
 const VS = `${PREC} in vec3 position,normal,color,aP; in vec4 iA,iB; uniform mat4 viewMatrix,projectionMatrix; uniform float uKind,uTall; out vec3 vP,vN,vC; out float vY;
 vec3 rx(vec3 p, float a){ float c=cos(a),s=sin(a); return vec3(p.x,p.y*c-p.z*s,p.y*s+p.z*c); } vec3 rz(vec3 p, float a){ float c=cos(a),s=sin(a); return vec3(p.x*c-p.y*s,p.x*s+p.y*c,p.z); }
-void main(){ vec3 p=position,n=normalize(normal); float part=aP.x, f=iB.y, amp=iB.z; vC=color; vY=position.y;
+void main(){ vec3 p=position,n=normalize(normal); float part=aP.x, f=iB.y, amp=iB.z; vC=color; if(color.r<0.){ int k=int(-iB.w-.5); vC=k==0?vec3(.34,.10,.07):k==1?vec3(.10,.19,.32):k==2?vec3(.36,.27,.12):k==3?vec3(.12,.24,.13):k==4?vec3(.42,.38,.32):vec3(.26,.13,.26); } vY=position.y;
   if(uKind<.5){ float eat=clamp(iB.w,0.,1.), lie=clamp(iB.w-2.,0.,1.); if(iB.w>=2.) eat=0.; float gal=smoothstep(.45,.9,amp);
     if(part>.5&&part<4.5){ float w=mix(part<1.5||part>3.5?0.:3.14159,part<2.5?(part-1.)*.5:2.6+(part-3.)*.5,gal), a=amp*sin(f+w)*.95; vec3 h=vec3(0.,aP.y,aP.z); float k=max(0.,cos(f+w))*amp; p-=h; p.y*=mix(1.,.30,lie); p.y*=1.-.20*k*smoothstep(0.,-aP.y,p.y); p=rx(p,-a)+h; n=rx(n,-a); if(lie>0.) p.z+=lie*(aP.y-p.y)*.8*(part<2.5?-1.:-.6); }
     if(part>4.5&&part<5.5){ float a=-eat*1.55+.10*amp*sin(f*2.)-.18*gal; vec3 h=vec3(0.,aP.y,aP.z); p=rx(p-h,a)+h; n=rx(n,a); }
@@ -47,15 +57,15 @@ void main(){ vec3 p=position,n=normalize(normal); float part=aP.x, f=iB.y, amp=i
   else { p.x+=(.018+.05*smoothstep(-.1,.3,p.z))*sin(f-p.z*9.)*(1.+amp); p=rx(p,iB.w); n=rx(n,iB.w); }
   float c=cos(iA.w),s=sin(iA.w); p*=iB.x; p=vec3(p.x*c+p.z*s,p.y,-p.x*s+p.z*c); n=vec3(n.x*c+n.z*s,n.y,-n.x*s+n.z*c); vP=p+iA.xyz; vN=n; gl_Position=projectionMatrix*viewMatrix*vec4(vP,1.); }`;
 const FS = `${COMMON}${SHADOW} in vec3 vP,vN,vC; in float vY; out vec4 o; uniform float uKind,uTall; uniform sampler2D tLight;
-void main(){ vec3 n=normalize(vN); if(uKind>.5&&!gl_FrontFacing) n=-n; vec3 c=vC; if(uKind<.5){ float k=texture(tNoise,vP.xz*.9+vP.y*.7).r; c*=.82+.36*k; if(uWinter>.5) c=mix(c,uTall<.5?vec3(.62,.64,.67):c*vec3(.86,.90,.97)*1.12,.8); }
+void main(){ vec3 n=normalize(vN); if(uKind>.5&&!gl_FrontFacing) n=-n; vec3 c=vC; if(uKind<.5){ float k=texture(tNoise,vP.xz*.9+vP.y*.7).r; c*=.82+.36*k; if(uWinter>.5&&uTall<1.2) c=mix(c,uTall<.5?vec3(.62,.64,.67):c*vec3(.86,.90,.97)*1.12,.8); }
   float li=1.; if(uKind<1.5){ li=uKind<.5?texture(tLight,vP.xz/${WORLD.toFixed(1)}+.5).x:1.; if(uKind<.5&&li>.01) li*=treeShadow(vP,n,2.); } float nl=max(dot(n,uSun),0.), back=.25*max(dot(-n,uSun),0.); vec3 V=normalize(uCam-vP); float rim=pow(1.-max(dot(n,V),0.),3.);
   c=c*(uSunC*(nl+back*.4)*li+amb(n)*(uKind<.5?mix(.55,1.,smoothstep(0.,uTall,vY)):1.)); c+=rim*amb(n)*.05; if(uKind>1.5) c+=pow(max(dot(reflect(-V,n),uSun),0.),24.)*uSunC*.35; c+=vC*fireLit(vP,n); o=vec4(fog(c,vP),1.); }`;
-const CAP = { deer: 26, stag: 8, hare: 16, bird: 34, fish: 56 };
+const CAP = { deer: 26, stag: 8, man: 8, hare: 16, bird: 34, fish: 56 };
 export class HerdView {
   constructor(view) {
     this.view = view; const mk = (name, g, kind, tall) => { const n = CAP[name], x = new T.InstancedBufferGeometry(); for (const [k, a] of [['position', g.P], ['normal', g.N], ['color', g.C], ['aP', g.A]]) x.setAttribute(k, new T.BufferAttribute(new Float32Array(a), 3)); x.setIndex(new T.BufferAttribute(new Uint16Array(g.I), 1)); const iA = new T.InstancedBufferAttribute(new Float32Array(n * 4), 4), iB = new T.InstancedBufferAttribute(new Float32Array(n * 4), 4); for (const [k, a] of [['iA', iA], ['iB', iB]]) { a.setUsage(T.DynamicDrawUsage); x.setAttribute(k, a); } x.instanceCount = 0;
       const m = new T.RawShaderMaterial({ glslVersion: T.GLSL3, side: T.DoubleSide, vertexShader: VS, fragmentShader: FS, uniforms: { ...view.u, uKind: { value: kind }, uTall: { value: tall } } }), o = view.add(view.scene, new T.Mesh(x, m), 2); o.visible = false; let z = null; if (kind < 1) { z = view.add(view.shade, new T.Mesh(x, new T.RawShaderMaterial({ glslVersion: T.GLSL3, side: T.DoubleSide, vertexShader: VS, fragmentShader: EMPTY_F, uniforms: m.uniforms })), 1); z.visible = false; } return { x, iA, iB, o, z, n: 0, cap: n }; };
-    this.sets = { deer: mk('deer', deer(false), 0, 0.92), stag: mk('stag', deer(true), 0, 0.92), hare: mk('hare', hare(), 0, 0.15), bird: mk('bird', bird(), 1, 1), fish: mk('fish', fish(), 2, 1) };
+    this.sets = { deer: mk('deer', deer(false), 0, 0.92), stag: mk('stag', deer(true), 0, 0.92), hare: mk('hare', hare(), 0, 0.15), bird: mk('bird', bird(), 1, 1), fish: mk('fish', fish(), 2, 1), man: mk('man', man(), 0, 1.3) };
   }
   start() { for (const k in this.sets) this.sets[k].n = 0; }
   put(name, x, y, z, yaw, size, phase, amp, pose) { const s = this.sets[name]; if (s.n >= s.cap) return; s.iA.setXYZW(s.n, x, y, z, yaw); s.iB.setXYZW(s.n++, size, phase, amp, pose); }
