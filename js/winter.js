@@ -121,7 +121,7 @@ export class Winter {
     this.sheet=Sheet.from(data?.ice?.sheet);
     this.holes=(data?.ice?.holes||[]).map((p,i)=>Object.assign(this.hole(p),{young:data.ice.young?.[i]||0}));
     this.wounds=data?.ice?.wounds?.slice(-64)||[];
-    this.pieces=(data?.ice?.floes||[]).map(f=>this.floe(Sheet.from(f.g),f)).filter(Boolean);
+    this.pieces=(data?.ice?.floes||[]).map(({g,...state})=>this.floe(Sheet.from(g),state)).filter(Boolean);
     for(const [i,p] of this.pieces.entries()){
       const j=data?.ice?.floes?.[i]?.over;
       if(j>=0&&j!==i&&this.pieces[j])p.over=this.pieces[j];
