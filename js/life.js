@@ -8,19 +8,21 @@ const DROP = { food: 4.0, water: 5.2 }; // сколько процентов у�
 export const CRAFT = {
   axe: { name: 'Топор', stick: 2, flint: 2, uses: 90, why: 'рубить деревья и лёд, добывать доски' },
   dig: { name: 'Лопата', stick: 2, flint: 1, uses: 120, why: 'копать' },
+  pick: { name: 'Кирка', stick: 3, flint: 3, uses: 260, why: 'рубить пещеры, шахты и камень' },
   rod: { name: 'Удочка', stick: 3, flint: 0, uses: 20, why: 'ловить рыбу в реке, озере или проруби' },
 };
 export const canCraft = (kind, stock) => stock.stick >= CRAFT[kind].stick && stock.flint >= CRAFT[kind].flint;
 export function craft(kind, stock, tools) { if (!canCraft(kind, stock) || tools[kind] >= CRAFT[kind].uses) return false; stock.stick -= CRAFT[kind].stick; stock.flint -= CRAFT[kind].flint; tools[kind] = CRAFT[kind].uses; return true; }
 // Удар инструментом. true: он только что сломался
 export function wearTool(kind, tools) { if (!(tools[kind] > 0)) return false; if (--tools[kind] > 0) return false; delete tools[kind]; return true; }
-export const WHY = { cold: 'Ты замёрз', thirst: 'Ты умер от жажды', hunger: 'Ты умер от голода', fall: 'Ты разбился', icicle: 'Тебя убила сосулька', flow: 'Тебя убил поток', slide: 'Тебя накрыла лавина', drown: 'Ты захлебнулся', wave: 'Тебя унесло цунами', mud: 'Тебя накрыл сель', fire: 'Ты сгорел', lava: 'Ты сгорел в лаве' };
+export const WHY = { cold: 'Ты замёрз', thirst: 'Ты умер от жажды', hunger: 'Ты умер от голода', fall: 'Ты разбился', icicle: 'Тебя убила сосулька', flow: 'Тебя убил поток', slide: 'Тебя накрыла лавина', drown: 'Ты захлебнулся', wave: 'Тебя унесло цунами', mud: 'Тебя накрыл сель', fire: 'Ты сгорел', lava: 'Ты сгорел в лаве', cave: 'Тебя завалило' };
 
 // Градусы, которые чувствует человек. fire: метры до горящего костра
-export function feels({ winter, air = winter ? -7 : 18, hour, y = 0, wind = 0, rain = 0, roof = false, depth = 0, fire = Infinity, run = false, shelter = 0, hearth = false, place = null }) {
+export function feels({ winter, air = winter ? -7 : 18, hour, y = 0, wind = 0, rain = 0, roof = false, depth = 0, fire = Infinity, run = false, shelter = 0, hearth = false, place = null, cave = null }) {
   const cover = shelter ? 0.25 * (1 - shelter) + 0.03 : roof ? 0.25 : 1, sun = Math.sin((hour - 8) / 24 * 2 * Math.PI); // теплее всего в 14 часов
   let t = air + (place ? airAt({ ...place, air: 0, hour, y, winter, rain: 0 }) : (winter ? 4 : 6) * sun - Math.max(0, y) * 0.03) - 2 * Math.min(4, wind) * cover - 3 * rain * cover + (run ? 3 : 0) + (winter ? 9 : 2) * shelter; // стены и крыша держат тепло
-  if (depth > 0.5) t = Math.min(t - 6, winter ? -45 : 6);
+  if (cave) t += (cave.t - t) * cave.k; // под землёй ни мороза, ни жары
+  if (depth > 0.5) t = Math.min(t - 6, winter && !(cave?.k > 0.5) ? -45 : 6);
   if (fire < 10 && depth <= 0.5) t = Math.max(t, Math.min(30, t + 40 / (1 + (fire / 3.5) ** 2)));
   if (hearth && shelter && depth <= 0.5) t = Math.max(t, 12 + 12 * shelter); // костёр греет весь дом
   return t;

@@ -12,4 +12,6 @@ export function waterAt({ air, depth = 0, sea = false, ice = false, warm = 0 }) 
   const top = sea ? clamp(6 + 0.62 * air, 1, 24) : ice ? 0.2 : clamp(2 + 0.8 * air, 0.5, 26), deep = sea ? 5 : 4;
   return deep + (top - deep) * Math.exp(-Math.max(0, depth) / (sea ? 22 : 7)) + warm;
 }
+// Под землёй: глубже трёх метров держится среднегодовое тепло этого места, дальше в глубину чуть теплее
+export const caveAir = (y, depth) => 10 - Math.max(0, y) * LAPSE * 0.6 + Math.max(0, depth) * 0.03;
 export const degrees = (t) => { const r = Math.round(t); return (r < 0 ? '−' : r > 0 ? '+' : '') + Math.abs(r) + '°'; };

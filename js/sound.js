@@ -32,12 +32,12 @@ export class Sound {
   pause(h) { if (this.c) h || !this.on ? this.c.suspend() : this.c.resume(); }
   update(sim, S, view, dt) {
     if (!this.c || !this.on) return; this.t += dt; const cam = view.cam, c = this.c.currentTime, v = sim.vals, set = (p, x) => p.setTargetAtTime(x, c, 0.18);
-    const h = Math.max(0, cam.position.y - Math.max(0, v[12])), near = 1 / (1 + h / 45), run = S.speed ? 1 : 0; this.rain = sim.rain && view.weather ? view.weather.at(cam.position.x, cam.position.z) : 0;
-    set(this.sea.g, run * Math.max(1.5 * (S.roar || 0), Math.min(1, v[21] / 9) * near) * (0.55 + 0.35 * Math.sin(this.t * 0.75) + 0.12 * Math.sin(this.t * 1.7)));
-    set(this.river.g, run * Math.min(0.6, v[20] / 14) * near);
+    const h = Math.max(0, cam.position.y - Math.max(0, v[12])), near = 1 / (1 + h / 45), run = S.speed ? 1 : 0; this.rain = sim.rain && view.weather ? view.weather.at(cam.position.x, cam.position.z) : 0; const out = 1 - 0.94 * (S.muff || 0); this.rain *= out; // под землёй ветра и дождя почти не слышно
+    set(this.sea.g, out * run * Math.max(1.5 * (S.roar || 0), Math.min(1, v[21] / 9) * near) * (0.55 + 0.35 * Math.sin(this.t * 0.75) + 0.12 * Math.sin(this.t * 1.7)));
+    set(this.river.g, out * run * Math.min(0.6, v[20] / 14) * near);
     // ветер: сила у ушей берётся из карты ветра (на вершине сильнее, за горой тихо), порывы плавают, на высоте появляется свист
-    const t = this.t, gust = 0.72 + 0.28 * Math.sin(t * 0.43) * Math.sin(t * 0.19 + 2) + 0.22 * Math.sin(t * 1.1 + Math.sin(t * 0.37) * 3), w = run * Math.max(0, (sim.ready ? v[23] : 1) * (view.weather?.gust ?? 1)) * gust, up = Math.min(1, Math.max(0, cam.position.y - 25) / 90), s = 1 - Math.exp(-w * 0.55);
+    const t = this.t, gust = 0.72 + 0.28 * Math.sin(t * 0.43) * Math.sin(t * 0.19 + 2) + 0.22 * Math.sin(t * 1.1 + Math.sin(t * 0.37) * 3), w = out * run * Math.max(0, (sim.ready ? v[23] : 1) * (view.weather?.gust ?? 1)) * gust, up = Math.min(1, Math.max(0, cam.position.y - 25) / 90), s = 1 - Math.exp(-w * 0.55);
     set(this.wind.g, 0.03 + s * (0.34 + 0.5 * up) + 0.12 * this.rain); set(this.wind.f, 210 + 330 * s + 160 * up * gust); set(this.howl.g, s * s * up * 0.75); set(this.howl.f, 430 + 420 * s * gust + 60 * Math.sin(t * 0.9)); set(this.leaves.g, 0.26 * this.rain + 0.10 * s * (1 - up) * gust); const use = S.down;
-    set(this.fall.g, run * Math.min(1.1, (v[28] || 0) / 5)); set(this.dig.g, use && S.tool < 3 ? 0.5 + 0.35 * Math.sin(this.t * 23) * Math.sin(this.t * 7.3) : 0); set(this.pour.g, use && S.tool === 3 ? 0.4 : 0);
+    set(this.fall.g, out * run * Math.min(1.1, (v[28] || 0) / 5)); set(this.dig.g, use && S.tool < 3 ? 0.5 + 0.35 * Math.sin(this.t * 23) * Math.sin(this.t * 7.3) : 0); set(this.pour.g, use && S.tool === 3 ? 0.4 : 0);
   }
 }

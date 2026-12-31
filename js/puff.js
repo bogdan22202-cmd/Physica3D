@@ -13,7 +13,7 @@ void main(){
 // aC: цвет и насколько клуб светится сам. aQ: плотность, зерно, поворот, размер для мягкого края у земли
 const F=`${COMMON}
 in vec2 vU;in vec3 vP;in vec4 vQ,vC;in float vZ;out vec4 o;
-uniform sampler2D tDepth;uniform vec4 uRes;uniform float uZN,uFireK;
+uniform sampler2D tDepth;uniform vec4 uRes,uGloom;uniform vec3 uTorchC;uniform float uZN,uFireK;
 void main(){
   float r=length(vU);if(r>1.)discard;
   float n=texture(tNoise,vU*.21+vQ.y).r*.62+texture(tNoise,vU*.55+vQ.y*3.1).g*.38;
@@ -21,7 +21,7 @@ void main(){
   float z=80000.*uZN/(40000.+uZN-(texture(tDepth,gl_FragCoord.xy*uRes.zw).r*2.-1.)*(40000.-uZN));
   a*=clamp((z-vZ)/max(vQ.w*.35,.05),0.,1.)*smoothstep(.25,1.4,vZ);
   if(a<.004)discard;
-  vec3 c=vC.rgb*(uAmbT*(.78+.30*n)+uSunC*(.36+.50*max(uSun.y,0.)+.16*vU.y)*(.75+.5*n));
+  vec3 c=vC.rgb*(uAmbT*(.78+.30*n)+uSunC*(.36+.50*max(uSun.y,0.)+.16*vU.y)*(.75+.5*n))*(1.-.98*uGloom.x)+vC.rgb*uTorchC*uGloom.y*.10/(1.+vZ*vZ*.1);
   c+=vec3(2.6,.62,.09)*vC.a*(.35+n)*uFireK;o=vec4(fog(c,vP)*a,a);
 }`;
 const WHITE=[1.02,1.08,1.16];

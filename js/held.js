@@ -3,7 +3,7 @@ import * as T from '../lib/three.min.js';
 import { FIRE_GLSL } from './camp.js';
 
 const V = `precision highp float; in vec3 position,normal,color; uniform mat4 modelMatrix,viewMatrix,projectionMatrix; out vec3 vN,vC,vP,vLocal; void main(){ vLocal=position; vN=mat3(modelMatrix)*normal; vC=color; vP=(modelMatrix*vec4(position,1.)).xyz; gl_Position=projectionMatrix*viewMatrix*vec4(vP,1.); }`;
-const F = `precision highp float; uniform vec3 uSunC,uAmbT,uAmbB,uSun; ${FIRE_GLSL} in vec3 vN,vC,vP,vLocal; uniform vec3 uCam; uniform bool uHD; uniform highp sampler2DArray tMat; out vec4 o; void main(){ vec3 n=normalize(vN); if(!gl_FrontFacing) n=-n; vec3 base=vC;
+const F = `precision highp float; uniform vec3 uSunC,uAmbT,uAmbB,uSun,uTorchC; uniform vec4 uGloom; ${FIRE_GLSL} in vec3 vN,vC,vP,vLocal; uniform vec3 uCam; uniform bool uHD; uniform highp sampler2DArray tMat; out vec4 o; void main(){ vec3 n=normalize(vN); if(!gl_FrontFacing) n=-n; vec3 base=vC;
   if(uHD){
     float metal=step(.29,vC.r)*step(vC.r,vC.b);
     float handle=1.-step(.002,distance(vC,vec3(.34,.20,.09)));
@@ -12,7 +12,7 @@ const F = `precision highp float; uniform vec3 uSunC,uAmbT,uAmbB,uSun; ${FIRE_GL
     base*=1.+(finish.w-.5)*(.8*handle+.55*metal);
     base+=metal*.29*pow(max(dot(n,normalize(uSun+normalize(uCam-vP))),0.),36.);
   }
-  o=vec4(base*(mix(uAmbB,uAmbT,n.y*.5+.5)+uSunC*max(dot(n,uSun),0.)*.75+fireLit(vP,n)),1.); }`;
+  o=vec4(base*((mix(uAmbB,uAmbT,n.y*.5+.5)+uSunC*max(dot(n,uSun),0.)*.75)*(1.-.985*uGloom.x)+uTorchC*uGloom.y*.34*(.55+.45*n.y)+fireLit(vP,n)),1.); }`;
 const CHIP_V = `precision highp float; in vec3 position,aCol; in vec4 aG; uniform mat4 viewMatrix,projectionMatrix; out vec3 vC,vN,vP,vLocal; void main(){ vLocal=position; float a=aG.w*61.+aG.x*3.+aG.y*5., c=cos(a), s=sin(a); vec3 p=position; p.xy=mat2(c,s,-s,c)*p.xy; p.yz=mat2(c,-s,s,c)*p.yz; vC=aCol; vN=normalize(vec3(s,.6,c)); vP=aG.xyz+p*aG.w; gl_Position=projectionMatrix*viewMatrix*vec4(vP,1.); }`;
 
 export function shape() {
@@ -38,6 +38,8 @@ const MODELS = {
   hands() { const b = shape(); arm(b, 0.17, 0, -0.05, 1); arm(b, -0.17, 0, -0.05, -1); return b.done(); },
   one() { const b = shape(); arm(b, 0, 0, 0, 1); return b.done(); }, // придерживает бревно на плече
 };
+// Кирка: длинный клюв впереди, лопатка сзади; бьёт клювом вниз
+MODELS.pick = () => { const b = shape(); handle(b, 0.14, -0.60); const z = -0.55, Q = [[-0.27, 0.115, 0.003, 0.004, EDGE], [-0.17, 0.045, 0.014, 0.017, STEEL], [-0.05, 0.006, 0.024, 0.026, STEEL], [0.05, 0.006, 0.024, 0.026, STEEL], [0.15, 0.040, 0.016, 0.026, STEEL], [0.215, 0.085, 0.004, 0.036, EDGE]]; for (let i = 0; i < Q.length - 1; i++) { const [y, k, x, w] = Q[i], [Y, K, X, W, c] = Q[i + 1], a = [[-x, y, z + k - w], [x, y, z + k - w], [x, y, z + k + w], [-x, y, z + k + w]], e = [[-X, Y, z + K - W], [X, Y, z + K - W], [X, Y, z + K + W], [-X, Y, z + K + W]]; for (let j = 0; j < 4; j++) b.quad(a[j], a[(j + 1) % 4], e[(j + 1) % 4], e[j], i === 0 ? EDGE : c); } arm(b, 0, 0, 0.02, 1); arm(b, 0, 0, -0.27, -1); return b.done(); };
 MODELS.rod = () => { const b = shape(); b.loft([[[0, 0, 0.26], 0.015], [[0, 0.01, -0.30], 0.012], [[0, 0.05, -0.95], 0.007], [[0, 0.13, -1.55], 0.003]], 6, WOOD); arm(b, 0, 0, 0.02, 1); arm(b, 0, 0, -0.20, -1); return b.done(); };
 MODELS.lift = () => { const b = shape(); arm(b, 0.24, 0, -0.10, 1); arm(b, -0.24, 0, -0.10, -1); return b.done(); }; // держит камень перед собой
 MODELS.snow = () => { const b = shape(); arm(b, 0, 0, 0.03, 1); return b.done(); }; // снежок в ладони рисует snow-view.js
@@ -74,6 +76,7 @@ export class Held {
       const m = this.m[kind] ||= this.add(kind.endsWith('Stone') ? rough(MODELS[kind.slice(0, -5)]) : MODELS[kind]()), life = kind.endsWith('Stone'); if (life) kind = kind.slice(0, -5); m.visible = true; const w = Math.min(0.30, Math.tan(cam.fov * Math.PI / 360) * cam.aspect * 0.46), t = swing ?? 0, up = ease(0, 0.36, t) * (1 - ease(0.36, 0.52, t)), hit = ease(0.36, 0.52, t) * (1 - ease(0.60, 1, t)), low = 1 - ease(0, 1, this.draw);
       let x = w, y = -0.27, z = -0.56, rx = 0.62, ry = 0.18, rz = 0.10;
       if (kind === 'axe') { rx += up * 0.95 - hit * 1.05; ry += up * -0.35 + hit * 0.45; rz += up * -0.30 + hit * 0.55; x -= hit * w * 0.75; y += up * 0.13 + hit * 0.07; z -= hit * 0.16; }
+      else if (kind === 'pick') { rx += 0.10 + up * 1.05 - hit * 1.15; ry += up * -0.12 + hit * 0.10; x -= hit * w * 0.8; y += up * 0.16 + hit * 0.05; z -= hit * 0.22 - up * 0.06; }
       else if (kind === 'dig') { rx = -0.35 + up * 0.30 + hit * 0.45; ry = 0.22; y += up * 0.08 - hit * 0.02; z -= hit * 0.34 - up * 0.10; x -= hit * w * 0.5; }
       else if (kind === 'wall') { rx += up * 0.8 - hit * 0.95; y += up * 0.10; z -= hit * 0.14; x -= hit * w * 0.6; }
       else if (kind === 'hands') { x = 0; y = -0.40 + up * 0.05 + hit * 0.16; z = -0.46 + up * 0.10 - hit * 0.30; rx = 0.25; ry = rz = 0; m.scale.x = Math.min(1, w / 0.22); }
