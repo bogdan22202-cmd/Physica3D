@@ -170,7 +170,7 @@ export class Winter {
     return drop*(1-this.melt);
   }
   // Насколько засыпан след: свежий 0, под новым снегом 1.
-  filled(t){return clamp((this.fall-(t.f||0))/(t.kind ? .58 : t.run ? .5 : .34),0,1);}
+  filled(t){return clamp((this.fall-(t.f||0))/(t.kind ? 1.74 : t.run ? 1.5 : 1.02),0,1);}
   // fall: снегопад над человеком 0..1, wind: сила ветра. Снег прибывает минуты, оседает десятки минут, следы заносит и сухой позёмкой.
   snowfall(dt,fall,wind=0){
     if(!(dt>0))return;
@@ -181,7 +181,7 @@ export class Winter {
       if(depth!==p.powder)snowLoad(p,depth);
     }
     if(this.temp>0){this.pile=clamp(this.pile-dt/200,0,1);return;} // в оттепель не наметает
-    this.pile=clamp(this.pile+dt*(fall/240-(1-fall)/2400),0,1);this.melt=clamp(this.melt-dt*fall/150,0,1);
+    this.pile=clamp(this.pile+dt*(fall/240-(1-fall)/2400),0,1);this.melt=clamp(this.melt-dt*fall/250,0,1);
     this.fall+=dt*(fall/150+.10*Math.max(0,wind-.9)/150);
     // Полностью засыпанные следы больше не храним.
     if(this.tracks.some(t=>this.filled(t)>=1)){this.tracks=this.tracks.filter(t=>this.filled(t)<1);this.revision++;}
@@ -192,7 +192,7 @@ export class Winter {
     // Квадрат толщины нарастает пропорционально накопленному морозу.
     this.cold=Math.sqrt(clamp(this.cold**2-dt*temp/(temp<0?520:1200),0,1.45));
     // Снег сходит за несколько минут тепла, а на морозе ложится обратно. Сосульки растут, пока снегу есть откуда течь.
-    this.melt=clamp(this.melt+dt*(temp>0?temp/1500:-1/700),0,1);
+    this.melt=clamp(this.melt+dt*(temp>0?temp/1500:-1/1500),0,1);
     const want=temp>0?this.melt<.75?1:0:.35;this.icicle+=(want-this.icicle)*(1-Math.exp(-dt/(temp>0?45:400)));
     if(temp>0){
       this.meltT=(this.meltT||0)+dt;

@@ -87,10 +87,11 @@ const choice = +(store.get('g4') ?? (touch ? 1 : 2)), cap = () => { const [b, t]
 let tier = params.has('g') ? +params.get('g') : Math.min(choice, cap()); if (![0, 1, 2, 3].includes(tier)) tier = 1;
 let hd = store.get("textures") === "1";
 let renderer, view, sim, island, hour = +(params.get('hour') || store.get('hour') || 9.5), clock = !params.has('hour') && store.get('clock') !== '0';
-// Режим игры: у креатива и выживания свои острова. life есть только в выживании
+// Режим меняется на том же острове. life есть только в выживании, в креативе она отложена в rested
 let noStore = false; const guest = () => noStore || params.has('seed'); // играем без записи: острова на устройстве не читаем и не затираем
 let mode = ['creative', 'survival'].includes(params.get('mode')) ? params.get('mode') : params.has('seed') ? 'creative' : store.get('mode') || '', life = null;
-const slot = () => mode === 'survival' ? '.survival' : '';
+let rested = null, home = store.get('world'); // home: в какой записи лежит этот остров. Раньше у каждого режима был свой
+const slot = () => home ?? (mode === 'survival' ? '.survival' : '');
 let dayMinutes=+(store.get('dayMinutes')||90); if(![30,60,90,120,180].includes(dayMinutes))dayMinutes=90;
 const S = { tool: 0, hand: 'hands', buildKind: 'bar', handDown: false, handPreview: null, size: 7, speed: 1, walk: false, down: false, fresh: true, px: innerWidth / 2, py: innerHeight / 2, hover: !touch, springTap: false, ready: false, paused: false };
 // Камера: облёт вокруг точки или вид от первого лица
@@ -186,7 +187,7 @@ function frame(now) {
 }
 let clockT = 0;
 function weather(dt) { // погода, время суток и всё, что от них зависит
-  const w = view.weather, k = S.speed ? 1 : 0; w.update(dt * k); view.waves = w.wave; sim.wave = 0.35 + w.wave * 0.42; sim.rain = winterMode&&!thawMode?0:w.rain; if (winterMode || sim.meltwater > 0) { const run = thawMode ? clamp(sim.winter.melt * 5, 0, 1) * clamp((1 - sim.winter.melt) * 6, 0, 1) : 0; sim.meltwater = (sim.meltwater || 0) + (run - (sim.meltwater || 0)) * (1 - Math.exp(-dt * S.speed / 20)); if (sim.meltwater < 0.01 && !run) sim.meltwater = 0; } // талая вода поднимает реки
+  const w = view.weather, k = S.speed ? 1 : 0; w.update(dt * k); view.waves = w.wave; sim.wave = 0.35 + w.wave * 0.42; sim.rain = winterMode&&!thawMode?0:w.rain; sim.u.uSnowing.value = !winterMode ? -1 : thawMode ? 0 : 1; sim.u.uGrow.value = winterMode ? 0 : GROW[year.name] / 2700; if (winterMode || sim.meltwater > 0) { const run = thawMode ? clamp(sim.winter.melt * 5, 0, 1) * clamp((1 - sim.winter.melt) * 6, 0, 1) : 0; sim.meltwater = (sim.meltwater || 0) + (run - (sim.meltwater || 0)) * (1 - Math.exp(-dt * S.speed / 20)); if (sim.meltwater < 0.01 && !run) sim.meltwater = 0; } // талая вода поднимает реки
   // Дождь только под тучей: в стороне от неё лишь чуть пасмурно
   const c = view.cam.position, high = clamp((c.y - 160) / 320, 0, 1), here = w.at(c.x, c.z) * (1 - 0.55 * high); w.focus = S.walk ? me : { x: clamp(orb.x, -1500, 1500), z: clamp(orb.z, -1500, 1500) }; if (dt) S.wetHere = (S.wetHere || 0) + (here - (S.wetHere || 0)) * (1 - Math.exp(-dt * 0.9)); else S.wetHere = here; view.u.uRainy.value = Math.min(1, 0.16 * w.wet + 0.84 * (S.wetHere || 0)); w.put(sim.u.uCells.value); if (sim.rain > 0 || sim.meltwater > 0 || sim.soak?.size) sim.feed(dt * S.speed, (x, z) => w.at(x, z));
   if (!clock || !S.speed) return; hour = advanceHour(hour,dt,life ? DAY_MINUTES : dayMinutes); clockT += dt; if (clockT < 1) return; clockT = 0; view.setHour(hour, true); $('menu').hidden || hourUI();
@@ -717,34 +718,39 @@ const town = villageWorld({ me, S, sound, tip, wild, volcano, world: landW, life
 const herds = herdWorld({ folk: town, me, orb, S, sound, tip, wild, volcano, life: () => life, view: () => view, island: () => island, trees: treesNear, omen: () => omen, mud: () => mud, night: () => hour < 5.5 || hour > 21, ground: (x, z) => slideGround(x, z) });
 
 /* ---------- режимы: креатив и выживание ---------- */
+const GROW = { winter: 0, thaw: 1.6, summer: 1, autumn: .4 }; // трава: летом зарастает минут за 45, весной быстрее, зимой никак
 const firstSeed = () => mode === 'survival' ? (Math.random() * 1e9) | 0 : 9;
 const pickMode = () => new Promise((ok) => { $('msg').textContent = 'Во что играем?'; $('bar').hidden = true; $('pick').hidden = false; $('pick').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; $('pick').hidden = true; $('bar').hidden = false; ok(b.dataset.mode); }; });
 function modeUI() { document.body.classList.toggle('survival', mode === 'survival'); for (const b of document.querySelectorAll('.mode button')) { const k = b.dataset.mode === mode; b.classList.toggle('on', k); b.setAttribute('aria-pressed', k); } helpUI(); }
 // Правила режима. В выживании погода, время и размыв идут сами, иначе это был бы тот же креатив
-function enterMode(seed, checkpoint) {
-  const on = mode === 'survival'; let old = {}; if (on && !params.has('seed')) try { old = JSON.parse(store.get('life') || '{}') || {}; } catch { /* запись испорчена */ }
+function enterMode(seed, checkpoint, here) { // here: режим сменили на ходу, час и место прежние
+  const on = mode === 'survival'; let old = {}; if (on && !here && !params.has('seed')) try { old = JSON.parse(store.get('life') || '{}') || {}; } catch { /* запись испорчена */ }
   if (checkpoint?.seed === seed) old = checkpoint;
-  life = on ? new Life(old.seed === seed ? old : {}) : null; modeUI(); $('dead').hidden = true; S.hpWas = 100; S.warned = {};
+  rested = !on && old.seed === seed ? old : null; life = on ? new Life(old.seed === seed ? old : {}) : null; modeUI(); $('dead').hidden = true; S.hpWas = 100; S.warned = {};
   if (on) { life.seed = seed; S.speed = 1; $('speed').textContent = 'Время ×1'; $('speed').classList.remove('on'); editor(false); clock = !params.has('hour'); if (clock) { hour = life.hour; view.setHour(hour); hourUI(); } if (!params.has('weather')) { view.weather.set('auto'); $('sky').value = 'auto'; } }
   else if (S.wasLife) { clock = store.get('clock') !== '0'; hour = +(store.get('hour') || 9.5); view.setHour(hour); hourUI(); const w = store.get('weather') || 'auto'; view.weather.set(KINDS[w] ? w : 'auto'); $('sky').value = view.weather.mode; }
   S.wasLife = on; applyEro(); clockUI(); lifeUI();
 }
-async function setMode(to) {
-  if (to === mode || !S.ready || S.switching) return; S.switching = true; $('menu').hidden = true;
-  try {
-    while (saving) await nextFrame(); if (!guest()) { sim.edited = true; if (!await doSave()) return tip('Остров не сохранился, поэтому режим не меняю'); }
-    const saved = guest() ? null : await loadIsland(N, to === 'survival' ? '.survival' : '');
-    if (!life && clock) store.set('hour', hour.toFixed(2)); S.ready = false; $('load').classList.remove('off'); life = null; if (S.walk) setWalk(false); orb.dt = 1900; mode = to; store.set('mode', to); modeUI();
-    const fresh = !saved || !saved.life && to !== 'survival' && saved.changed === false && (saved.gen !== GEN || saved.moved);
-    await newIsland(saved ? saved.seed : +(params.get('seed') || firstSeed()), fresh ? undefined : saved);
-  } catch (e) { console.error(e); fail('Не получилось сменить режим: ' + e.message + '. Обнови страницу'); } finally { S.switching = false; }
+// Остров, вода, постройки и место человека остаются: меняются только правила и кнопки
+function setMode(to) {
+  if (to === mode || !S.ready || S.switching) return false;
+  $('menu').hidden = true; pack(false); resetInput(); editor(false);
+  const from = LONG[mode], place = slot(); rested = lifeRecord(); S.alarm = ''; if (life) omen = null;
+  store.set('hour', hour.toFixed(2)); if (rested) rested.hour = hour;
+  home = place; if (!guest()) store.set('world', place);
+  mode = to; store.set('mode', to); year.t *= LONG[to] / from;
+  if (seasonPick !== 'auto' && seasonPick !== year.name) { seasonPick = 'auto'; store.set('season2', 'auto'); }
+  const walked = S.walk; enterMode(S.seed, rested, true); seasonUI(); hydroUI(); showUndo();
+  if (life) { life.hour = hour; if (!walked) { const p = life.pos || island.start; me.x = p.x; me.z = p.z; me.look = life.pos ? p.yaw : Math.atan2(-me.x, -me.z); setWalk(true); } }
+  handUI(); lifeUI(); sim.edited = true; doSave();
+  tip(life ? 'Выживание. Остров тот же, береги себя' : 'Креатив. Остров тот же, инструменты справа вверху', 5000); return true;
 }
 document.querySelectorAll('.mode button').forEach((b) => b.addEventListener('click', () => setMode(b.dataset.mode)));
 let lifeT = 0;
 // Жизнь и запасы посёлка пишутся в той же транзакции, что и остров.
 function saveLife() { if (life && sim && !guest()) sim.edited = true; }
 function lifeRecord() {
-  if (!life) return null;
+  if (!life) return rested; // креатив: жизнь ждёт возвращения
   life.hour = hour; if (S.walk && !life.dead) life.pos = { x: me.x, z: me.z, yaw: me.yaw };
   life.village = town.V ? town.save() : life.village;
   return JSON.parse(JSON.stringify(life.save()));
