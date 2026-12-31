@@ -5,6 +5,7 @@ const run = async (mode, f) => { const db = await open(); try { return await new
 // Новый большой остров лежит под своим именем: сохранение прежнего маленького не трогаем
 // У каждого режима свой остров: slot '' это креатив, '.survival' выживание
 export const saveIsland = (d, slot = '') => run('readwrite', (s) => s.put(d, 'island2' + slot));
+export const hasIsland = async (slot = '') => !!await run('readonly', (s) => s.count('island2' + slot));
 // То, что долго придумывать (рельеф, деревья, камни), хранится рядом и берётся готовым при следующем запуске
 export const saveMade = (key, m, slot = '') => run('readwrite', (s) => s.put({ key, ...m }, 'made' + slot));
 export async function loadMade(key, slot = '') { const d = await run('readonly', (s) => s.get('made' + slot)); return d?.key === key ? d : null; }
@@ -65,5 +66,5 @@ export function resample(d, N) {
       for(let c=0;c<4;c++)mud[(j*N+i)*4+c]=source[k+c];
     }
   }
-  const soil = d.soil && d.layer ? W === WORLD ? d.soil : Uint8Array.from(stretch(d.soil, 4, 1024, 1024, W, [0, 0, 0, 0])) : null; /* насыпанный грунт */ return { ...d, mud, soil, N, world: WORLD, moved: !same, data: conserveGrid(d.data, M, N, W), veg };
+  const soil = d.soil && d.layer ? W === WORLD ? d.soil : Uint8Array.from(stretch(d.soil, 4, 1024, 1024, W, [0, 0, 0, 0])) : null; /* насыпанный грунт */ return { ...d, frost: same ? d.frost : null, mud, soil, N, world: WORLD, moved: !same, data: conserveGrid(d.data, M, N, W), veg };
 }

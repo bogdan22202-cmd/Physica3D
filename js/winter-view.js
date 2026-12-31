@@ -18,7 +18,7 @@ void main(){brightness=light;world=position;home=rest.xy;under=rest.z;vFloeSnow=
 // Верх льдины берёт узор с того места поля, откуда она откололась.
 export const SHARD_F=`${COMMON}${ICE_GLSL}${CUT_GLSL}
 in float brightness;in vec3 world;in vec2 home;in float under;in float vFloeSnow;
-uniform sampler2D tLight,s1,s1a,s2,s2a,tBank;
+uniform sampler2D tLight,s1,s1a,s2,s2a,tBank,tFrost;
 uniform float uMix;
 uniform vec4 uPatch;
 uniform int uTier;
@@ -30,7 +30,7 @@ bool belowSheet(vec2 x){
   vec2 flow=mix(textureLod(s2a,uv,0.).xy,textureLod(s2,uv,0.).xy,uMix);
   vec2 tile=x-uPatch.xy;
   float border=min(min(tile.x,tile.y),uPatch.z-1.-max(tile.x,tile.y));
-  float age=1.-textureLod(tBank,(tile+.5)/uPatch.z,0.).b*smoothstep(0.,3.,border);
+  float age=mix(textureLod(tFrost,uv,0.).x,1.-textureLod(tBank,(tile+.5)/uPatch.z,0.).b,smoothstep(0.,3.,border));
   return visibleIce(x,bed.x+bed.y,bed.y,length(flow),age*uPatch.w)>0.;
 }
 out vec4 o;

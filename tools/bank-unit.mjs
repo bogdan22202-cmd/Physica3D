@@ -6,7 +6,7 @@ cold.thaw();mild.thaw();
 for(let i=0;i<60;i++){cold.climate(.5,-11);mild.climate(.5,-3);}
 assert(cold.iceAt(0,0,7,1,0)>mild.iceAt(0,0,7,1,0));
 assert.equal(cold.iceAt(0,0,.3,1,0),0);
-const thick=cold.cold;cold.climate(60,5);assert(cold.cold<thick&&cold.cold>0,'В оттепель лёд тает постепенно');for(let i=0;i<10;i++)cold.climate(60,5);assert.equal(cold.cold,0);
+const thick=cold.cold;cold.climate(12,5);assert(cold.cold<thick&&cold.cold>0,'В оттепель лёд тает постепенно');for(let i=0;i<20;i++)cold.climate(60,5);assert.equal(cold.cold,0);
 const r=new Float32Array(4*SIDE**2);
 function profile(speed){
  for(let i=0;i<SIDE**2;i++){
@@ -46,3 +46,14 @@ refreeze.shoreline(-16,-16,profile(0),.1);
 assert.equal(refreeze.iceAt(2,0,7,1,0),0);
 for(let i=0;i<60;i++)refreeze.shoreline(-16,-16,r,.2);
 assert(refreeze.iceAt(2,0,7,1,0)>.025);
+// Озеро наполняется: возраст льда и смытый снег берём у видеокарты, поднявшаяся вода ломает плиту
+{
+  const {Winter}=await import('../js/winter.js'),n=SIDE*SIDE,raw=new Float32Array(n*8),w=new Winter(null,3);
+  const fill=(d,age,lost)=>{for(let i=0;i<n;i++){raw.set([10,d,0,0],i*4);raw.set([age,lost,d,0],(n+i)*4);}};
+  fill(1,1,1);w.clock=10;w.shoreline(0,0,raw,.2);if(w.queue.length)throw Error('Лёд сломался на тихой воде');
+  fill(1.1,1,1);w.shoreline(0,0,raw,.2);if(w.queue.length)throw Error('Лёд сломался от десяти сантиметров');
+  fill(1.5,1,1);w.shoreline(0,0,raw,.2);if(!w.queue.length)throw Error('Поднявшаяся вода не сломала лёд');
+  if(!(w.iceAt(10,10,11.5,1.5,0)>.1))throw Error('Старый лёд пропал');
+  fill(1.5,0,1);w.shoreline(0,0,raw,.2);if(w.iceAt(10,10,11.5,1.5,0))throw Error('Новая вода сразу покрылась льдом');
+  fill(0,1,1);w.shoreline(0,0,raw,.2);if(w.snowAt(10,10,10,0,0)>.01)throw Error('Смытый снег вернулся');
+}

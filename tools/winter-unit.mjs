@@ -161,7 +161,7 @@ for(let k=0;k<100;k++){
   const w=new Winter();w.stamp(0,0,0,false);
   assert.equal(w.filled(w.tracks[0]),0,'Свежий след не засыпан');
   const before=w.snowAt(3,4,7,0,0);
-  for(let i=0;i<40;i++)w.snowfall(1,1,1);
+  for(let i=0;i<120;i++)w.snowfall(1,1,1);
   assert(w.filled(w.tracks[0])>.3&&w.filled(w.tracks[0])<1);
   const size=TRAIL.size,center={x:0,y:0},deep=(left)=>{const d=new Uint8Array(size*size).fill(TRAIL.flat);bootprint(d,w.tracks[0],center,left);return d.reduce((a,b)=>Math.max(a,b),0);};
   assert(deep(1)>deep(.4)&&deep(.4)>TRAIL.flat&&deep(0)===TRAIL.flat,'Под снегом след мельче');

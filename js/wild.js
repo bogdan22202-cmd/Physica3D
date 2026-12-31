@@ -22,7 +22,7 @@ export function wildWorld(C) {
   }
   function storm(dt) { // молнии бьют из грозовых туч, чаще в высокое. Под самым ливнем огонь не займётся, а у края тучи может
     const w = C.view().weather; if (sim.winter.active || w.kind !== 'storm') { stormT = Math.max(stormT, 5); return; } if ((stormT -= dt) > 0) return; stormT = 5 + 13 * Math.random();
-    const L = w.cells.filter((c) => c.k > 0.5); if (!L.length) return; const c = L[Math.random() * L.length | 0]; let best = null; for (let i = 0; i < 5; i++) { const a = Math.random() * 6.283, r = c.r * (0.25 + 0.95 * Math.sqrt(Math.random())), x = c.x + r * Math.cos(a), z = c.z + r * Math.sin(a); if (Math.max(Math.abs(x), Math.abs(z)) > WORLD * 0.47) continue; const h = C.ground(x, z) + 8 * Math.min(1, C.trees(x, z, 6).length) + 15 * Math.random(); if (!best || h > best.h) best = { x, z, h }; } if (best) { const T = C.trees(best.x, best.z, 9)[0]; strike(T ? T.x : best.x, T ? T.z : best.z); }
+    const L = w.cells.filter((c) => c.p > 0.5); if (!L.length) return; const c = L[Math.random() * L.length | 0]; let best = null; for (let i = 0; i < 5; i++) { const a = Math.random() * 6.283, r = c.r * (0.25 + 0.95 * Math.sqrt(Math.random())), x = c.x + r * Math.cos(a), z = c.z + r * Math.sin(a); if (Math.max(Math.abs(x), Math.abs(z)) > WORLD * 0.47) continue; const h = C.ground(x, z) + 8 * Math.min(1, C.trees(x, z, 6).length) + 15 * Math.random(); if (!best || h > best.h) best = { x, z, h }; } if (best) { const T = C.trees(best.x, best.z, 9)[0]; strike(T ? T.x : best.x, T ? T.z : best.z); }
   }
   function step(dt, real) {
     if (!sim) return; const S = C.S, me = C.me, life = C.life(), view = C.view(); if (!fv || fv.view !== view) fv = view.fires = new FireView(view);

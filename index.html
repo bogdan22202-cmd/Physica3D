@@ -35,12 +35,16 @@
 </div>
 
 <div id="hurt"></div>
+<div id="skip" aria-hidden="true"></div>
+<div id="left">
 <div id="vitals" hidden>
   <div class="v" id="v-hp" role="meter" aria-label="Здоровье" aria-valuemin="0" aria-valuemax="100"><svg viewBox="0 0 24 24"><path d="M12 20C5 15 3 11.500 3 8.500A4.500 4.500 0 0 1 12 7a4.500 4.500 0 0 1 9 1.500C21 11.500 19 15 12 20z"/></svg><i></i></div>
   <div class="v" id="v-food" role="meter" aria-label="Сытость" aria-valuemin="0" aria-valuemax="100"><svg viewBox="0 0 24 24"><circle cx="8" cy="15" r="4"/><circle cx="16.500" cy="16" r="4"/><path d="M8 11c0-4 3-7 8-8-1 3-1 6 .5 9"/></svg><i></i></div>
   <div class="v" id="v-water" role="meter" aria-label="Вода" aria-valuemin="0" aria-valuemax="100"><svg viewBox="0 0 24 24"><path d="M12 3c4 5 6 8 6 11a6 6 0 0 1-12 0c0-3 2-6 6-11z"/></svg><i></i></div>
   <div class="v" id="v-warm" role="meter" aria-label="Тепло" aria-valuemin="0" aria-valuemax="100"><svg viewBox="0 0 24 24"><path d="M12 3c1 4 6 6 6 11.500a6 6 0 0 1-12 0c0-2.500 1.500-4 2.500-5.500.5 1.500 1.500 2 2 2C11 9 10.500 6 12 3z"/></svg><i></i></div>
   <p><span id="v-info"></span> <b id="v-trend"></b></p>
+</div>
+<button id="thermo" hidden aria-label="Температура здесь"><svg viewBox="0 0 24 24"><path d="M9.500 14V5a2.500 2.500 0 0 1 5 0v9a4.500 4.500 0 1 1-5 0z"/><path class="mercury" d="M12 17.500V7"/><circle cx="12" cy="17.500" r="1.800"/></svg><b></b><span></span></button>
 </div>
 <div id="dead" hidden role="alertdialog" aria-labelledby="deadWhy"><div><h2 id="deadWhy"></h2><p id="deadInfo"></p><button id="again">Начать снова</button></div></div>
 
@@ -63,45 +67,68 @@
   <div class="two" id="give" hidden><button id="giveFood"><b>Отдать еду</b><span></span></button><button id="giveWood"><b>Отдать доски</b><span></span></button></div>
   <button id="packClose">Закрыть</button>
 </div>
-<div id="menu" hidden>
-  <div class="mode survivalOnly" role="group" aria-label="Режим игры"><button data-mode="creative">Креатив</button><button data-mode="survival">Выживание</button></div>
-  <p id="fps"></p>
-  <p id="speedLog" hidden></p>
-  <button id="speedCopy" class="wide" hidden>Скопировать замер скорости</button>
-  <textarea id="speedText" readonly hidden rows="7" aria-label="Замер скорости"></textarea>
-  <label class="row creative">Сезон<select id="season"><option value="auto">Меняются сами</option><option value="winter">Зима</option><option value="thaw">Весна</option><option value="summer">Лето</option><option value="autumn">Осень</option></select></label>
-  <label class="row creative">Погода
-    <select id="sky"><option value="auto">Меняется сама</option><option value="calm">Штиль</option><option value="clear">Ясно</option><option value="windy">Ветрено</option><option value="rain">Дождь</option><option value="storm">Шторм</option></select>
-  </label>
-  <p id="windV"></p>
-  <label class="row creative">Размыв земли <b id="eroV"></b><input id="ero" type="range" min="0" max="3" step="1"></label>
-  <label class="row creative">Время суток <b id="hourV"></b><input id="hour" type="range" min="0" max="23.75" step="0.25" value="9.5"></label>
-  <label class="row creative">Длительность суток <select id="dayMinutes"><option value="30">30 мин</option><option value="60">60 мин</option><option value="90" selected>90 мин</option><option value="120">120 мин</option><option value="180">180 мин</option></select></label>
-  <button id="clock" class="wide creative">Время идёт само</button>
-  <button id="slide" class="wide creative">Спустить лавину</button>
-  <button id="rockfallB" class="wide creative">Вызвать обвал</button>
-  <button id="mudB" class="wide creative">Спустить сель</button>
-  <button id="ventB" class="wide creative">Разбудить вулкан</button>
-  <button id="boltB" class="wide creative">Ударить молнией</button>
-  <label class="row creative">Высота волны <b id="tsuHV"></b><input id="tsuH" type="range" min="8" max="80" step="2" value="24"></label>
-  <label class="row creative">Волн подряд <select id="tsuN"><option value="1">Одна</option><option value="2" selected>Две</option><option value="3">Три</option></select></label>
-  <label class="row creative">Откуда волна <select id="tsuFrom"><option value="near">С ближнего берега</option><option value="look">Оттуда, куда смотрю</option><option value="any">Случайно</option></select></label>
-  <button id="tsu" class="wide creative">Пустить цунами</button>
-  <button id="mega" class="wide creative">Пустить мегацунами</button>
-  <p id="tsuLast" class="creative" hidden></p>
-  <button id="full" class="wide" hidden>Во весь экран</button>
-  <button id="snd" class="wide">Выключить звук</button>
-  <button id="fresh" class="wide">Новый остров</button>
-  <label class="row">Графика
-    <select id="gfx"><option value="0">Простая</option><option value="1">Красивая</option><option value="2">Высокая</option><option value="3">Максимальная</option></select>
-  </label>
-  <label class="row">Текстуры
-    <select id="textures"><option value="0">Обычные</option><option value="1">HD · 1024²</option></select>
-  </label>
-  <label class="row">Точность воды
-    <select id="qual"><option value="768">Низкая</option><option value="1024">Средняя</option><option value="1536">Высокая</option></select>
-  </label>
-  <p id="help"></p>
+<div id="menu" hidden role="dialog" aria-label="Меню">
+  <header><b>Меню</b><button id="menuX" aria-label="Закрыть меню"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></header>
+  <nav role="tablist" aria-label="Разделы меню">
+    <button role="tab" data-tab="game"><svg viewBox="0 0 24 24"><path d="M3 19h18M6 19l5-11 4 6 2-3 4 8M14 5h.01"/></svg>Игра</button>
+    <button role="tab" data-tab="sky" class="creative"><svg viewBox="0 0 24 24"><path d="M7 18a4 4 0 0 1 .5-8 5.500 5.500 0 0 1 10.500 1.500 3.300 3.300 0 0 1 0 6.500z"/></svg>Погода</button>
+    <button role="tab" data-tab="wrath" class="creative"><svg viewBox="0 0 24 24"><path d="M2 18c3 0 3-2 5-2s2 2 5 2 3-2 5-2 2 2 5 2M3 13c2-7 8-10 14-7-4 0-5 3-3 5"/></svg>Стихии</button>
+    <button role="tab" data-tab="set"><svg viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg>Настройки</button>
+  </nav>
+  <section data-page="game">
+    <h3>Режим</h3>
+    <div class="mode" role="group" aria-label="Режим игры"><button data-mode="creative">Креатив</button><button data-mode="survival">Выживание</button></div>
+    <p>Остров при смене режима остаётся тем же.</p>
+    <h3>Остров</h3>
+    <button id="other" class="wide" hidden>Перейти на второй остров</button>
+    <button id="fresh" class="wide">Новый остров</button>
+    <details><summary>Как играть</summary><p id="help"></p></details>
+  </section>
+  <section data-page="sky">
+    <h3>Время года</h3>
+    <select id="season" data-seg><option value="auto">Само</option><option value="winter">Зима</option><option value="thaw">Весна</option><option value="summer">Лето</option><option value="autumn">Осень</option></select>
+    <h3>Погода</h3>
+    <select id="sky" data-seg><option value="auto">Сама</option><option value="calm">Штиль</option><option value="clear">Ясно</option><option value="windy">Ветрено</option><option value="rain">Дождь</option><option value="storm">Шторм</option></select>
+    <p id="windV"></p>
+    <h3>Время суток <b id="hourV"></b></h3>
+    <input id="hour" type="range" min="0" max="23.75" step="0.25" value="9.5" aria-label="Время суток">
+    <button id="clock" class="wide">Время идёт само</button>
+    <label class="row">Сутки длятся <select id="dayMinutes"><option value="30">30 мин</option><option value="60">60 мин</option><option value="90" selected>90 мин</option><option value="120">120 мин</option><option value="180">180 мин</option></select></label>
+  </section>
+  <section data-page="wrath">
+    <h3>Цунами <b id="tsuHV"></b></h3>
+    <input id="tsuH" type="range" min="8" max="80" step="2" value="24" aria-label="Высота волны">
+    <div class="pair"><span>Волн</span><select id="tsuN" data-seg><option value="1">Одна</option><option value="2" selected>Две</option><option value="3">Три</option></select></div>
+    <div class="pair"><span>Откуда</span><select id="tsuFrom" data-seg><option value="near">Ближний берег</option><option value="look">Куда смотрю</option><option value="any">Случайно</option></select></div>
+    <div class="two"><button id="tsu" class="go">Пустить цунами</button><button id="mega" class="go mega">Мегацунами</button></div>
+    <p id="tsuLast" hidden></p>
+    <h3>Горы и небо</h3>
+    <div class="cards">
+      <button id="slide"><svg viewBox="0 0 24 24"><path d="M2 20 13 5l9 15M9 11l3 2 2-2 3 2M6 20h.01M10 18h.01M14 20h.01"/></svg>Лавина</button>
+      <button id="rockfallB"><svg viewBox="0 0 24 24"><path d="M3 21 9 4h4M14 9l4 1 1 4-4 2-3-3zM17 19l3-1 1 3h-4zM10 18l2-1 1 2-2 2z"/></svg>Обвал</button>
+      <button id="mudB"><svg viewBox="0 0 24 24"><path d="M3 5c5 0 5 5 9 6s5 4 9 8M3 11c4 0 5 4 8 5s4 2 6 4M3 17c2 0 4 1 6 3"/></svg>Сель</button>
+      <button id="ventB"><svg viewBox="0 0 24 24"><path d="M2 21 9 10h6l7 11M9 10c1 2 2 1 3 3s2-1 3-3M10 6c0-2 2-2 2-4M15 6c0-1 1-1 1-3"/></svg>Вулкан</button>
+      <button id="boltB"><svg viewBox="0 0 24 24"><path d="M13 2 5 14h6l-1 8 8-12h-6z"/></svg>Молния</button>
+    </div>
+    <h3>Размыв земли <b id="eroV"></b></h3>
+    <input id="ero" type="range" min="0" max="3" step="1" aria-label="Размыв земли">
+  </section>
+  <section data-page="set">
+    <h3>Графика</h3>
+    <select id="gfx" data-seg><option value="0">Простая</option><option value="1">Красивая</option><option value="2">Высокая</option><option value="3">Максимум</option></select>
+    <h3>Текстуры</h3>
+    <select id="textures" data-seg><option value="0">Обычные</option><option value="1">HD</option></select>
+    <h3>Точность воды</h3>
+    <select id="qual" data-seg><option value="768">Низкая</option><option value="1024">Средняя</option><option value="1536">Высокая</option></select>
+    <h3>Звук и экран</h3>
+    <button id="snd" class="wide">Выключить звук</button>
+    <button id="full" class="wide" hidden>Во весь экран</button>
+    <details><summary>Скорость игры</summary>
+      <p id="fps"></p><p id="speedLog" hidden></p>
+      <button id="speedCopy" class="wide" hidden>Скопировать замер скорости</button>
+      <textarea id="speedText" readonly hidden rows="7" aria-label="Замер скорости"></textarea>
+    </details>
+  </section>
 </div>
 
 <button id="edit" class="chip creative" aria-expanded="false" aria-label="Меню креатива"><svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16zM13 7l4 4"/></svg>Креатив</button>

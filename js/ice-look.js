@@ -29,6 +29,13 @@ vec4 shoreCrust(vec2 p,float want,vec3 light){
   vec3 al=mix(vec3(.25,.38,.49),vec3(.62,.70,.79),dry)*(.62+.72*grain);
   return vec4(al*light,a);
 }
+// Лёд нарастает и ломается плитами: у каждой свой порог. age: 0 открытая вода, 1 целое поле
+float plates(vec2 p,float age){
+  if(age>.93)return 1.;if(age<.03)return 0.;
+  p*=.27;p+=.16*vec2(sin(p.y*2.3),sin(p.x*2.7));vec2 i=floor(p),best=vec2(9.,0.);
+  for(int b=-1;b<=1;b++)for(int a=-1;a<=1;a++){vec2 c=i+vec2(a,b);vec3 h=fract(sin(vec3(dot(c,vec2(127.1,311.7)),dot(c,vec2(269.5,183.3)),dot(c,vec2(41.7,97.3))))*43758.5);float r=distance(p,c+.15+.7*h.xy);if(r<best.x)best=vec2(r,h.z);}
+  float t=.06+.70*best.y;return smoothstep(t,t+.14,age)*mix(.55,1.,smoothstep(.15,.7,age));
+}
 vec3 bankSlush(vec3 water,vec2 p,float d,float bed,float speed,float lit,out float solid){
   solid=0.;
   if(d>=.14||bed<.4||speed>=3.85)return water;

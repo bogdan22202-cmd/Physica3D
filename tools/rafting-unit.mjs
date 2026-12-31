@@ -21,11 +21,11 @@ w.stamp(0,0,0);
 assert(w.packed(0,0));
 w.snowfall(5,0);
 assert.equal(w.filled(w.tracks[0]),0);
-w.snowfall(25,1);
+w.snowfall(75,1);
 assert(w.filled(w.tracks[0])>.45);
 const next=new Winter(w.save(),53);
 assert(next.filled(next.tracks[0])>.45);
-next.snowfall(26.5,1);
+next.snowfall(80,1);
 assert(!next.packed(0,0)&&!next.tracks.length);
 
 // Противоположные потоки не должны протаскивать одну плиту сквозь другую.

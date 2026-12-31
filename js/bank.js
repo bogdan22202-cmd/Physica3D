@@ -5,21 +5,22 @@ const sat=x=>Math.max(0,Math.min(1,x));
 const fresh=()=>({lost:0,load:0,cut:0,stress:0,age:1});
 export class Bank {
   constructor(data){
+    this.base=1; // лёд там, где карту ещё не читали
     this.cells=new Map((data||[]).map(([k,a])=>[k,{...a}]));this.rev=0;this.x=this.z=0;
     this.bytes=new Uint8Array(SIDE*SIDE*4);this.wait=0;
     this.outflow=0;this.melt=0;this.eroded=0;this.falls=0;
   }
-  save(){return [...this.cells].filter(([,a])=>a.lost||a.load||a.cut||a.age<1).map(([k,a])=>[k,{...a}]);}
+  save(){return [...this.cells].filter(([,a])=>a.lost||a.load||a.cut||a.age<.98).map(([k,a])=>[k,{...a}]);}
   sample(x,z,k){
     const i=Math.floor(x),j=Math.floor(z),u=x-i,v=z-j;
-    const at=(a,b)=>this.cells.get(key(a,b))?.[k]??(k==='age'?1:0);
+    const at=(a,b)=>this.cells.get(key(a,b))?.[k]??(k==='age'?this.base:0);
     return (1-v)*((1-u)*at(i,j)+u*at(i+1,j))+v*((1-u)*at(i,j+1)+u*at(i+1,j+1));
   }
   // Значения пробы: отметка дна, глубина, две компоненты скорости.
   step(X,Z,raw,dt,w,snow){
     if(!(dt>0))return;
     this.x=X;this.z=Z;
-    const a=[],count=SIDE*SIDE;
+    const a=[],count=SIDE*SIDE,known=raw.length>=8*count,relax=1-Math.exp(-dt/150);let heave=null,most=.17;
     for(let i=0;i<count;i++){
       const x=X+i%SIDE,z=Z+(i>>5),id=key(x,z),b=raw[4*i],d=raw[4*i+1],vx=raw[4*i+2],vz=raw[4*i+3];
       let c=this.cells.get(id);
@@ -27,9 +28,18 @@ export class Bank {
       this.cells.delete(id);this.cells.set(id,c);
       if(!c.wet&&d>.08)c.age=0;
       c.wet=d>.06;
-      if(c.wet)c.age=sat(c.age+dt*Math.max(0,-w.temp)/240);
+      if(known){const q=(raw[4*(count+i)+1]-.55)/.4,g=sat(q);c.age=sat(raw[4*(count+i)]);c.gone=g*g*(3-2*g);} // видеокарта помнит весь остров
+      else if(c.wet)c.age=sat(c.age+dt*Math.max(0,-w.temp)/600);
+      if(!c.wet&&w.snowing>0&&c.lost>0)c.lost=Math.max(0,c.lost-dt*w.snowing/700);
       const speed=Math.hypot(vx,vz),base=snow(x,z,b,0);
-      a.push({x,z,b,d,vx,vz,speed,c,base,h:w.iceAt(x,z,b+d,d,speed),next:0});
+      const h=w.iceAt(x,z,b+d,d,speed);
+      a.push({x,z,b,d,vx,vz,speed,c,base,h,next:0});
+      // Вода поднялась или ушла из-под льда: плиту гнёт, тонкую и у берега ломает первой
+      if(h>0&&c.level!==undefined&&!(w.settling>0)){
+        const s=Math.abs(d-c.level);c.level+=(d-c.level)*relax;
+        const k=s*(.75+.6*w.rand())*(d<.6?1.35:1);
+        if(k>most&&i%SIDE>2&&i%SIDE<SIDE-3&&(i>>5)>2&&(i>>5)<SIDE-3&&!w.open(x,z)){most=k;heave=a[i];}
+      }else c.level=d;
     }
     while(this.cells.size>8192)this.cells.delete(this.cells.keys().next().value);
     let candidate=null;
@@ -82,6 +92,11 @@ export class Bank {
           else {const dest=a[zz*SIDE+xx];(dest.d>.01?dest:p).next+=m;}
         }
       }
+    }
+    if(heave&&w.clock>=(this.nextHeave||0)&&w.pieces.length<64&&w.queue.length<3){
+      this.nextHeave=w.clock+.3+.5*w.rand();const p=heave,r=2.4+1.6*w.rand();
+      w.strike({x:p.x,z:p.z,y:p.b+p.d,h:p.h,vx:p.vx,vz:p.vz,power:1.5+.9*w.rand(),size:1.5+2.2*w.rand(),dir:w.rand()*6.28,deepen:1,heave:true});
+      for(const q of a)if(Math.hypot(q.x-p.x,q.z-p.z)<r)q.c.level=q.d;
     }
     // Ледоход: в оттепель течение разламывает подтаявший лёд кусками, начиная с быстрых мест
     if(w.temp>0&&w.clock>=(this.nextRift||0)&&w.pieces.length<30&&w.queue.length<2){

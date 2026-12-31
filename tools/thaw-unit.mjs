@@ -4,11 +4,11 @@ import {Avalanche,route,pick} from '../js/avalanche.js';
 import {partCost,snowCost,partBox,wear,partBack} from '../js/build.js';
 import {findRooms} from '../js/house.js';
 const run=(w,s,t,fall=0)=>{for(let i=0;i<s;i++){w.climate(1,t);w.snowfall(1,fall,.5);}};
-// Оттепель: снег сходит за минуты, мороз и снегопад возвращают его.
+// Оттепель: снег сходит за минуты, мороз и снегопад возвращают его медленнее.
 const w=new Winter(null,5),full=w.snowAt(3,3,20,0),other=w.snowAt(9,9,20,0);w.relief.add(3,3,2,1);
 run(w,60,6);const mid=w.melt;assert(mid>.15&&mid<.4,'melt '+mid);assert(w.snowAt(9,9,20,0)<w.snowAt(3,3,20,0));assert(w.icicle>.7);
 run(w,300,6);assert(w.melt===1&&w.snowAt(9,9,20,0)===0&&w.cold===0&&w.icicle<.35);assert(w.relief.at(3,3)<.4);
-run(w,60,-8,1);assert(w.melt<.6&&w.cold>0);run(w,300,-8,1);assert(w.melt===0&&w.snowAt(9,9,20,0)>=.9*other&&w.snowAt(3,3,20,0)>=full*.9);
+run(w,60,-8,1);assert(w.melt>.6&&w.melt<.9&&w.cold>0,"снег ложится не разом");run(w,300,-8,1);assert(w.melt===0&&w.snowAt(9,9,20,0)>=.9*other&&w.snowAt(3,3,20,0)>=full*.9);
 const back=new Winter(JSON.parse(JSON.stringify(w.save())));assert.equal(back.melt,w.melt);
 // Льдины не исчезают разом: тают после целого льда.
 const f=new Winter(null,5),wait=(n)=>{for(let i=0;i<n;i++)f.update(.05);};

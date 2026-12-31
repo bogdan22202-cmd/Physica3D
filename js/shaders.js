@@ -48,7 +48,7 @@ vec2 unrot(vec2 v, int k){ return k==1?v*mat2(.921,.389,-.389,.921):k==2?v*mat2(
 // Плитки разной крупности: рядом мелкие, вдали крупные, переход между ними плавный и без щелей
 export const GRID_V = (water) => `${PREC}${WINTER_GLSL}
 in vec3 position; in vec4 aN; uniform mat4 viewMatrix,projectionMatrix; uniform sampler2D tH,tHa,s2,s2a; uniform sampler2DArray tDisp; uniform int N; uniform float uGridY,uK,uMix,uFn; uniform vec3 uCam;
-uniform sampler2D tBank,tSilt;uniform vec4 uPatch;out vec3 vPack,vSilt;out float vDeposit;
+uniform sampler2D tBank,tSilt,tFrost;uniform vec4 uPatch;out vec4 vPack;out vec3 vSilt;out float vDeposit;
 out vec3 vP; out float vD; ${water ? `uniform sampler2D s1a,s1; out vec3 vBedFoam; out vec3 vRipple; uniform float uFlowClock; uniform int uTier;
 #define WATER_GRID
 vec3 waveSum;
@@ -119,13 +119,14 @@ void main(){ vec2 g=position.xz, w=aN.xy+g*aN.z; float d=length(vec3(w-uCam.xz,u
   vRipple=waveSum;
 #endif
   // Одинаковая кромка для ближней воды, влажной земли и дальних рек.
-  vec4 localBank=vec4(0.);
+  vec4 localBank=vec4(0.),frost=vec4(1.,0.,0.,0.);float inBank=0.;
   if(uWinter>.5){
     vec2 tile=w-uPatch.xy;
     float border=min(min(tile.x,tile.y),uPatch.z-1.-max(tile.x,tile.y));
-    if(border>0.)localBank=textureLod(tBank,(tile+.5)/uPatch.z,0.)*smoothstep(0.,3.,border);
+    frost=textureLod(tFrost,w/${W}+.5,0.); // лёд и смытый снег по всему острову, рядом с человеком подробнее
+    if(border>0.){inBank=smoothstep(0.,3.,border);localBank=textureLod(tBank,(tile+.5)/uPatch.z,0.)*inBank;}
   }
-  vPack=vec3((1.-localBank.b)*uPatch.w,localBank.g,max(localBank.a,localBank.r));
+  vPack=vec4((mix(frost.x,1.,inBank)-localBank.b)*uPatch.w,localBank.g,max(localBank.a,localBank.r),frost.w);
   float bankMask=smoothstep(.25,1.5,h.y);
   float shore=mix(1.,smoothstep(.49,.68,h.z),bankMask);
   float edgeDepth=mix(h.x-h.y,mix(min(h.x-h.y,(h.z-.52)*1.6),h.x-h.y,smoothstep(.52,.92,h.z)),bankMask);
@@ -162,7 +163,7 @@ void main(){ vec2 g=position.xz, w=aN.xy+g*aN.z; float d=length(vec3(w-uCam.xz,u
         vRel=vec3(textureLod(tRelief,t+vec2(e,0.),0.).r-textureLod(tRelief,t-vec2(e,0.),0.).r,textureLod(tRelief,t+vec2(0.,e),0.).r-textureLod(tRelief,t-vec2(0.,e),0.).r,0.)*k;vRel.z=extra;
       }
     }
-    vDrift=max(0.,snowDepth(w,h.y,vRawDepth,h.z)*uPile.x-uPile.y+extra)*(1.-localBank.r)*(1.-smoothstep(.15,.70,vWash.x));
+    vDrift=max(0.,snowDepth(w,h.y,vRawDepth,h.z)*uPile.x-uPile.y+extra)*(1.-localBank.r)*(1.-smoothstep(.15,.70,vWash.x))*(1.-smoothstep(.55,.95,frost.y));
     vec2 tc=abs(w-uTrailCenter);
     float nearTrail=1.-smoothstep(12.,15.5,max(tc.x,tc.y));
     float dent=nearTrail>0.?trailAt(w)*nearTrail:0.;
@@ -207,7 +208,7 @@ void main(){ vA=0.; vM=0.; vU=position.xy; gl_Position=vec4(2.,2.,2.,1.); float 
   vec3 P=vec3(p.x,max(H.x,H.y),p.y); vec2 d=vW>.5?v/max(sp,.1):-g/max(length(g),.1); float D=distance(P,uCam); P.xz+=d*t*(vW>.5?9.:14.); float bg=sqrt(uFlH); P.y+=vW>.5?(t*15.-t*t*15.)*bg+.5:1.+t*6.; float R=vW>.5?(2.+7.*t)*bg*(.6+.8*aG.w):(3.+9.*t)*(.7+.6*aG.w); vA=a*smoothstep(0.,.15,t)*smoothstep(1.,.4,t)*(vW>.5?.42:.34)*smoothstep(3.,14.,D)*smoothstep(S*.95,S*.6,D); vec4 q=viewMatrix*vec4(P,1.); q.xy+=position.xy*R; gl_Position=projectionMatrix*q; }`;
 export const PUFF_F = `${PREC} in vec2 vU; in float vA,vW,vM; out vec4 o; uniform vec3 uSunC,uAmbT,uSun; uniform sampler2D tNoise; void main(){ float r=length(vU); if(r>1.||vA<=0.) discard; float a=vA*(1.-r*r)*(.3+1.2*texture(tNoise,vU*.16+vA*.5).r); vec3 c=mix(vec3(.42,.31,.21),mix(vec3(1.),vec3(.30,.21,.13),vM),vW); o=vec4((uSunC*max(uSun.y,.1)*.34+uAmbT*.8)*c*a,a); }`;
 export const LAND_F = `${COMMON}${SLIDE}${ICE_GLSL}${SHADOW}${ROOM_GLSL}${CELLS}
-in vec3 vPack,vSilt;in float vDeposit;uniform vec4 uScar;uniform vec4 uScarSize;uniform int uContactCount;uniform vec4 uContact[16];uniform int uPrintCount,uRutCount;uniform vec4 uRuts[16];uniform vec4 uPrints[24]; in vec3 vP; in float vD; layout(location=0) out vec4 o; in float vDrift,vRawDepth; in vec4 vWash; in vec4 vSurface,vFlow; uniform float uMix,uFlowClock; uniform sampler2D s0a,s0,tLight,tTrees,tP1,tH,tSoil,tSoil0; uniform float uR,uFin; uniform int uTool,N,uTier;
+in vec4 vPack;in vec3 vSilt;in float vDeposit;uniform vec4 uScar;uniform vec4 uScarSize;uniform int uContactCount;uniform vec4 uContact[16];uniform int uPrintCount,uRutCount;uniform vec4 uRuts[16];uniform vec4 uPrints[24]; in vec3 vP; in float vD; layout(location=0) out vec4 o; in float vDrift,vRawDepth; in vec4 vWash; in vec4 vSurface,vFlow; uniform float uMix,uFlowClock; uniform sampler2D s0a,s0,tLight,tTrees,tP1,tH,tSoil,tSoil0; uniform float uR,uFin; uniform int uTool,N,uTier;
 float soilAt(vec2 uv){ vec2 q=uv*float(N)-.5; ivec2 i=ivec2(floor(q)); vec2 f=q-vec2(i); ivec2 m=ivec2(N-1),X=ivec2(1,0),Y=ivec2(0,1); return mix(mix(texelFetch(tH,clamp(i,ivec2(0),m),0).w,texelFetch(tH,clamp(i+X,ivec2(0),m),0).w,f.x),mix(texelFetch(tH,clamp(i+Y,ivec2(0),m),0).w,texelFetch(tH,clamp(i+X+Y,ivec2(0),m),0).w,f.x),f.y); }
 // два масштаба прячут повтор узора; выборки идут только для слоёв, которые здесь видны
 vec4 mt(vec2 u, float l, float far, vec2 dx, vec2 dy){ if(uTier<1&&!uHD) return textureGrad(tMat,vec3(u,l),dx,dy); const mat2 M=mat2(.76,.65,-.65,.76); vec4 b=textureGrad(tMat,vec3(M*u*.23+.31,l),M*dx*.23,M*dy*.23); if(uHD)b.xy=transpose(M)*(b.xy-.5)+.5;
@@ -345,7 +346,7 @@ void main(){ vec3 gx=dFdx(vP),gy=dFdy(vP); vec2 uv=vP.xz/${W}+.5; float dist=len
 /* ---------- вода ---------- */
 export const WATER_F = `${COMMON}${ICE_GLSL}${CUT_GLSL}${SHADOW}${ROOM_GLSL}
 uniform vec4 uHits[4];
-in vec3 vPack,vSilt; in vec3 vP,vAt; in vec2 vQ; in float vD,vH,vT; out vec4 o; in vec3 vBedFoam; in vec3 vRipple; uniform float uFlowClock; uniform sampler2D s0,s0a,s2a,s2,tLight,tScene,tDepth; uniform sampler2DArray tSlope; uniform mat4 viewMatrix,projectionMatrix; uniform vec4 uRes; uniform float uFin,uMix,uFlood,uFlH,uFn; uniform int uSSR,uTier; ${SEA_WAVES}${TSU}
+uniform vec4 uPatch;in vec4 vPack;in vec3 vSilt; in vec3 vP,vAt; in vec2 vQ; in float vD,vH,vT; out vec4 o; in vec3 vBedFoam; in vec3 vRipple; uniform float uFlowClock; uniform sampler2D s0,s0a,s2a,s2,tLight,tScene,tDepth; uniform sampler2DArray tSlope; uniform mat4 viewMatrix,projectionMatrix; uniform vec4 uRes; uniform float uFin,uMix,uFlood,uFlH,uFn; uniform int uSSR,uTier; ${SEA_WAVES}${TSU}
 // вблизи точки карты волн крупнее пикселя: гладкая выборка, иначе на воде видны прямоугольники
 vec4 slopeAt(vec2 u, int k, float near){ vec4 a=texture(tSlope,vec3(u,float(k))); a.w=max(a.w-dot(a.xy,a.xy),0.)*(1.-near); if(near<.01) return a;
   vec2 p=u*uFn-.5, f=fract(p), i=p-f, f2=f*f, f3=f2*f, w0=(1.-3.*f+3.*f2-f3)/6., w1=(4.-6.*f2+3.*f3)/6., w3=f3/6., g0=w0+w1, g1=1.-g0, A=(i-.5+w1/g0)/uFn, B=(i+1.5+w3/g1)/uFn;
@@ -455,7 +456,7 @@ void main(){ if(vD<.004) discard; vec4 room=roomAt(vP.xz); if(room.a>.5&&vP.y>ro
   float slab=0.;
   if(uFreeze>.5){
     // Глубина из симуляции, без волн, прогиба плиты и продления берега.
-    float solid; c=bankSlush(c,vQ,vBedFoam.z,vBedFoam.x,sp,li,solid); slab=solid*smoothstep(.004,.012,d)*smoothstep(.06,.32,vPack.x);
+    float solid;vec3 open_=c;float ripe=plates(vQ,vPack.x/max(uPatch.w,.01))*smoothstep(.02,.2,uPatch.w); c=mix(c,bankSlush(c,vQ,vBedFoam.z,vBedFoam.x,sp,li,solid),ripe); slab=solid*smoothstep(.004,.012,d)*ripe;
     float h=visibleIce(vQ,vBedFoam.x+vBedFoam.z,vBedFoam.z,sp,vPack.x);
     if(h>0.){
       // Взгляд проходит сквозь лёд: трещины и пузыри внутри смещаются с толщиной и углом.
@@ -468,7 +469,7 @@ void main(){ if(vD<.004) discard; vec4 room=roomAt(vP.xz); if(room.a>.5&&vP.y>ro
       // Кромку даёт точная линия, а дальше от неё карта полыней.
       bool edge=rim.code>.8&&abs(rim.d)<.032;
       bool hole=edge?rim.d>0.:gap>.5;
-      float soak=0.;vec2 ring=vec2(0.);
+      float soak=smoothstep(.02,.35,vPack.w);vec2 ring=vec2(0.);
       for(int j=0;j<4;j++){
         vec4 hit=uHits[j];
         if(hit.z>40.)continue;
@@ -478,7 +479,7 @@ void main(){ if(vD<.004) discard; vec4 room=roomAt(vP.xz); if(room.a>.5&&vP.y>ro
         ring+=delta/max(r,.05)*sin(r*11.-hit.z*7.)*.30*exp(-hit.z*.8)*(1.-smoothstep(hit.w,hit.w+2.,r));
       }
       if(!hole){
-        slab=max(slab,smoothstep(.004,.025,d));
+        slab=max(slab,smoothstep(.004,.025,d)*ripe);
         Ice skin=iceSkin(vQ,shift,h,px,soak,layers);
         vec3 crack=iceCracks(vQ,shift,px,uTier>0?3:1,false);
         skin.al=mix(skin.al,vec3(.25,.52,.60),min(crack.y,1.)*.62*(1.-.72*skin.snow));
@@ -491,7 +492,7 @@ void main(){ if(vD<.004) discard; vec4 room=roomAt(vP.xz); if(room.a>.5&&vP.y>ro
         // Тёмная щель в глубине, светлые сколы по сторонам.
         float split=close&&rim.code>.40&&rim.code<.60?(1.-smoothstep(.004,.014+px*.68,abs(rim.d)))*(1.-smoothstep(.035,.10,px)):0.;
         skin.al=mix(skin.al,vec3(.033,.116,.155),split*.86);
-        c=iceLight(skin,V,li,rc,uSSR>0?.28:0.);
+        c=mix(open_,iceLight(skin,V,li,rc,uSSR>0?.28:0.),ripe); // молодой лёд сперва прозрачный
       }else{
         // Под льдом темно: свет доходит только через сам пролом. Стенку льда ищем вдоль взгляда вниз.
         float wall=0.,lip=edge?1.-smoothstep(.002,.009,rim.d):0.;

@@ -1,4 +1,5 @@
 // Выживание: здоровье, сытость, вода и тепло. Здесь только числа, без картинки, поэтому всё проверяется в node.
+import { airAt } from './climate.js';
 export const DAY_MINUTES = 30, DAY = DAY_MINUTES * 60; // сутки в секундах игры
 export const FUEL = 120, FUEL_MAX = 900, REGROW = DAY; // доска горит две минуты, ягоды отрастают за сутки
 const clamp = (v, a = 0, b = 100) => Math.min(b, Math.max(a, v));
@@ -16,9 +17,9 @@ export function wearTool(kind, tools) { if (!(tools[kind] > 0)) return false; if
 export const WHY = { cold: 'Ты замёрз', thirst: 'Ты умер от жажды', hunger: 'Ты умер от голода', fall: 'Ты разбился', icicle: 'Тебя убила сосулька', flow: 'Тебя убил поток', slide: 'Тебя накрыла лавина', drown: 'Ты захлебнулся', wave: 'Тебя унесло цунами', mud: 'Тебя накрыл сель', fire: 'Ты сгорел', lava: 'Ты сгорел в лаве' };
 
 // Градусы, которые чувствует человек. fire: метры до горящего костра
-export function feels({ winter, air = winter ? -7 : 18, hour, y = 0, wind = 0, rain = 0, roof = false, depth = 0, fire = Infinity, run = false, shelter = 0, hearth = false }) {
+export function feels({ winter, air = winter ? -7 : 18, hour, y = 0, wind = 0, rain = 0, roof = false, depth = 0, fire = Infinity, run = false, shelter = 0, hearth = false, place = null }) {
   const cover = shelter ? 0.25 * (1 - shelter) + 0.03 : roof ? 0.25 : 1, sun = Math.sin((hour - 8) / 24 * 2 * Math.PI); // теплее всего в 14 часов
-  let t = air + (winter ? 4 : 6) * sun - Math.max(0, y) * 0.03 - 2 * Math.min(4, wind) * cover - 3 * rain * cover + (run ? 3 : 0) + (winter ? 9 : 2) * shelter; // стены и крыша держат тепло
+  let t = air + (place ? airAt({ ...place, air: 0, hour, y, winter, rain: 0 }) : (winter ? 4 : 6) * sun - Math.max(0, y) * 0.03) - 2 * Math.min(4, wind) * cover - 3 * rain * cover + (run ? 3 : 0) + (winter ? 9 : 2) * shelter; // стены и крыша держат тепло
   if (depth > 0.5) t = Math.min(t - 6, winter ? -45 : 6);
   if (fire < 10 && depth <= 0.5) t = Math.max(t, Math.min(30, t + 40 / (1 + (fire / 3.5) ** 2)));
   if (hearth && shelter && depth <= 0.5) t = Math.max(t, 12 + 12 * shelter); // костёр греет весь дом

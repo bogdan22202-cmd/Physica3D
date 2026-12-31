@@ -137,7 +137,9 @@ export class Winter {
   }
   // Лето или большая волна убирают весь лёд, потом поле замерзает заново целым.
   thaw(){
-    this.cold=0;
+    this.cold=0;this.clear();
+  }
+  clear(){
     if(!this.sheet.edges.size&&!this.sheet.hair.length&&!this.chips.length&&!this.holes.length&&!this.pieces.length&&!this.queue.length&&!this.due.length)return;
     this.sheet=new Sheet();this.holes=[];this.wounds=[];this.pieces=[];this.chips=[];this.queue=[];this.due=[];this.hits=[];this.posts=[];this.swept=null;this.iceRev++;
   }
@@ -158,7 +160,7 @@ export class Winter {
     const base=snow(x,z,y,d,wet),extra=this.relief.at(x,z);
     if(!base&&!extra)return 0;
     const [k,gone]=this.cover;
-    return Math.max(0,base*k-gone+extra*dryland(y,d,wet))*(1-this.bank.sample(x,z,'lost'))*(1-smooth(.15,.70,this.washed||0)); // washed: снег здесь смыло цунами
+    return Math.max(0,base*k-gone+extra*dryland(y,d,wet))*(1-this.bank.sample(x,z,'lost'))*(1-this.bank.sample(x,z,'gone'))*(1-smooth(.15,.70,this.washed||0)); // washed: снег здесь смыло цунами
   }
   // Сколько снега осталось на дереве: 1 полная шапка. После осыпания снегопад засыпает его снова.
   laden(id){const b=this.bare.get(id);return b?Math.min(1,b.left+(this.fall-b.fall)/.6):1;}
@@ -174,6 +176,7 @@ export class Winter {
   // fall: снегопад над человеком 0..1, wind: сила ветра. Снег прибывает минуты, оседает десятки минут, следы заносит и сухой позёмкой.
   snowfall(dt,fall,wind=0){
     if(!(dt>0))return;
+    this.snowing=this.temp>0?0:fall;
     for(const p of this.pieces){
       const wet=Math.max(0,p.level-p.y+Math.hypot(p.tx,p.tz)*p.r*.5);
       const gain=this.temp>0?-.0008*this.temp:fall*.00056;
@@ -188,9 +191,9 @@ export class Winter {
   }
   climate(dt,temp){
     if(!(dt>0))return;
-    this.temp=temp;
+    this.temp=temp;this.bank.base=clamp(this.bank.base+dt*Math.max(0,-temp)/4200,0,1);
     // Квадрат толщины нарастает пропорционально накопленному морозу.
-    this.cold=Math.sqrt(clamp(this.cold**2-dt*temp/(temp<0?520:1200),0,1.45));
+    this.cold=Math.sqrt(clamp(this.cold**2-dt*temp/(temp<0?2600:1200),0,1.45));
     // Снег сходит за несколько минут тепла, а на морозе ложится обратно. Сосульки растут, пока снегу есть откуда течь.
     this.melt=clamp(this.melt+dt*(temp>0?temp/1500:-1/1500),0,1);
     const want=temp>0?this.melt<.75?1:0:.35;this.icicle+=(want-this.icicle)*(1-Math.exp(-dt/(temp>0?45:400)));

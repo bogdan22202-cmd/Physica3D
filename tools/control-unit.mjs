@@ -5,7 +5,7 @@ const events={},buttons={},calls=[],S={walk:true,ready:true,tool:0},ctx={
  S,life:{dead:false},winterMode:true,keys:new Set(),HANDS:['hands','axe','dig','wall','rod','snow'],
  addEventListener:(k,f)=>events[k]=f,
  $:id=>buttons[id]??={hidden:true,classList:{contains:()=>false,toggle(){}},addEventListener:(k,f)=>events[id+k]=f,blur(){}},
- games:{toggle:()=>calls.push("G")},setTool:t=>calls.push("tool"+t),editor:()=>{},selectHand:k=>calls.push(k),take:()=>calls.push("E"),pack:x=>ctx.$('pack').hidden=!x,document:{exitPointerLock(){}},cancelHydro(){},use(){},fpsUI(){},setWalk(){},setSize(){},stopHand(){},resetInput(){},ptr:new Map(),me:{},joy:null
+ games:{toggle:()=>calls.push("G")},setTool:t=>calls.push("tool"+t),editor:()=>{},selectHand:k=>calls.push(k),take:()=>calls.push("E"),pack:x=>ctx.$('pack').hidden=!x,document:{exitPointerLock(){}},cancelHydro(){},use(){},fpsUI(){},menuPage(){},otherUI(){},setWalk(){},setSize(){},stopHand(){},resetInput(){},ptr:new Map(),me:{},joy:null
 };
 const key=k=>events.keydown({target:{matches:()=>false},code:k,preventDefault(){}});
 vm.createContext(ctx);

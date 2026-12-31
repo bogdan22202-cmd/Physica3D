@@ -8,7 +8,25 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
 #top{position:fixed;top:calc(10px + env(safe-area-inset-top,0px));right:calc(10px + env(safe-area-inset-right,0px));display:flex;gap:8px}
 .chip{background:var(--bg);border-radius:12px;min-height:44px;padding:0 14px}
 .chip.on,.wide.on{background:var(--on);color:#23180a}
-#menu{position:fixed;top:calc(62px + env(safe-area-inset-top,0px));right:calc(10px + env(safe-area-inset-right,0px));width:min(290px,calc(100vw - 20px));max-height:calc(100dvh - 76px);overflow:auto;background:rgba(10,30,38,.97);border-radius:16px;padding:14px;display:grid;gap:10px;z-index:3}
+#menu{position:fixed;top:calc(62px + env(safe-area-inset-top,0px));right:calc(10px + env(safe-area-inset-right,0px));width:min(350px,calc(100vw - 20px));max-height:calc(100dvh - 76px - env(safe-area-inset-top,0px));display:flex;flex-direction:column;background:rgba(10,30,38,.97);border-radius:18px;z-index:3;overflow:hidden;box-shadow:0 12px 40px #0006}
+#menu header{display:flex;justify-content:space-between;align-items:center;padding:6px 6px 2px 16px;font-size:17px}#menuX{width:44px;height:44px;display:grid;place-items:center}
+#menu svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+#menu nav{display:flex;gap:4px;padding:0 10px 10px;border-bottom:1px solid var(--line)}
+#menu nav button{flex:1;display:grid;justify-items:center;gap:3px;padding:8px 2px 6px;border-radius:12px;font-size:12px;opacity:.75}
+#menu nav .on{background:#1b4351;color:var(--on);opacity:1}
+#menu section{display:none;gap:10px;padding:12px 14px 16px;overflow:auto;overscroll-behavior:contain}#menu section.on{display:grid;align-content:start}
+#menu h3{margin:6px 0 -2px;font-size:13px;font-weight:600;opacity:.75;display:flex;justify-content:space-between}#menu h3:first-child{margin-top:0}#menu h3 b{color:var(--on)}
+#menu input[type=range]{width:100%}
+#menu select[data-seg]{display:none}
+.seg{display:flex;flex-wrap:wrap;gap:4px;background:#0b2029;border-radius:12px;padding:4px}
+.seg button{flex:1 1 auto;min-width:56px;min-height:40px;padding:0 8px;border-radius:9px;font-size:13px}.seg .on{background:var(--on);color:#23180a}
+.pair{display:grid;grid-template-columns:58px minmax(0,1fr);align-items:center;gap:6px}
+#menu .two{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.go{min-height:48px;border-radius:12px;background:#2a6f8c;font-weight:600}.go.mega{background:#a8462c}.go:disabled{opacity:.45}
+.cards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.cards button{display:grid;justify-items:center;align-content:center;gap:5px;min-height:66px;border-radius:12px;background:#1b4351;font-size:13px}
+#menu details{background:#0b2029;border-radius:12px;padding:0 14px}#menu summary{min-height:44px;display:flex;align-items:center;cursor:pointer}#menu summary::before{content:"›";margin-right:9px;font-size:18px;transition:transform .15s}#menu [open]>summary::before{transform:rotate(90deg)}#menu details>*:last-child{margin-bottom:12px}
+@media(max-height:480px){#menu{width:min(430px,calc(100vw - 20px));top:calc(6px + env(safe-area-inset-top,0px));max-height:calc(100dvh - 12px)}#menu nav button{grid-auto-flow:column;padding:8px 4px}}
 .row{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:6px}
 .row input{width:100%}
 .row select{background:#1b4351;border-radius:8px;padding:9px 10px}
@@ -94,7 +112,13 @@ body:not(.survival) .survivalOnly{display:none!important}
 #pick button{background:#ffffff1c;border-radius:16px;padding:14px 16px;text-align:left;font-size:14px;line-height:1.35}
 #pick button:hover{background:#ffffff30}#pick b{display:block;font-size:18px;margin-bottom:2px}
 /* Выживание: четыре шкалы слева вверху */
-#vitals{position:fixed;top:calc(10px + env(safe-area-inset-top,0px));left:calc(10px + env(safe-area-inset-left,0px));width:max-content;min-width:154px;background:var(--bg);border-radius:14px;padding:9px 11px 7px;display:grid;gap:6px;pointer-events:none}
+#left{position:fixed;top:calc(10px + env(safe-area-inset-top,0px));left:calc(10px + env(safe-area-inset-left,0px));display:grid;gap:6px;justify-items:start;pointer-events:none;z-index:1}
+body:not(.survival) #left{margin-left:54px}
+#thermo{pointer-events:auto;display:flex;align-items:center;gap:7px;background:var(--bg);border-radius:12px;min-height:44px;padding:4px 12px 4px 8px;font-variant-numeric:tabular-nums;text-align:left}
+#thermo svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.6}#thermo .mercury{stroke:var(--t,#f2b45a);stroke-width:2.6;stroke-linecap:round;stroke-dasharray:11;stroke-dashoffset:var(--m,5)}#thermo circle{fill:var(--t,#f2b45a);stroke:none}
+#thermo b{font-size:17px;font-weight:650}#thermo span{font-size:12px;line-height:1.2;opacity:.85;white-space:pre-line}
+body.survival #thermo{min-height:38px}
+#vitals{width:max-content;min-width:154px;background:var(--bg);border-radius:14px;padding:9px 11px 7px;display:grid;gap:6px;pointer-events:none}
 .v{display:grid;grid-template-columns:16px 1fr;gap:8px;align-items:center}
 .v svg{width:16px;height:16px;fill:none;stroke:var(--c);stroke-width:2.2;stroke-linejoin:round;stroke-linecap:round}
 .v i{height:7px;border-radius:4px;background:linear-gradient(var(--c),var(--c)) 0/var(--v,100%) 100% no-repeat #ffffff24}
@@ -162,3 +186,10 @@ body.handBuildMode #ride{bottom:calc(300px + var(--s))}
 
 /* Подсказка не ложится на панель дамбы: низ экрана в виде сверху свободен */
 @media(min-height:481px){body:has(#edit.on) #tip{top:auto;bottom:calc(40px + var(--s))}}
+
+/* Градусник под «Отменить» и ряды кнопок меню */
+body:not(.survival) #left{margin:52px 0 0}
+body.survival #tip{top:calc(190px + env(safe-area-inset-top,0px))}@media(max-height:480px){body.survival #tip{top:auto}}
+.cards{grid-template-columns:repeat(5,minmax(0,1fr));gap:6px}.cards button{padding:0;font-size:12px}
+.seg button{min-width:0;padding:0 4px;font-size:12.5px}.seg:has(:nth-child(6)) button{flex-basis:30%}
+#skip{position:fixed;inset:0;display:grid;place-items:center;background:#0a1a22;font-size:34px;font-weight:650;opacity:0;pointer-events:none;z-index:2}#skip.on{animation:skip 1.6s ease-in}@keyframes skip{0%,45%{opacity:1}100%{opacity:0}}
