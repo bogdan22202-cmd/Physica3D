@@ -105,7 +105,12 @@ float face(vec4 a, vec4 b, float q, float crest){
   q += dt*G*min(d,${DCAP})*(ha-hb)*(1.+uRiverBoost*river);
   float n = 0.030 + .014*smoothstep(1.,3.,.5*(a.x+b.x)), th=smoothstep(.25,.8,(a.z+b.z)/max(a.y+b.y,.02));
   q /= 1. + dt*G*n*n*(1.+9.*th)*abs(q)/(L*pow(d, 2.3333)+1e-5); if(th>0.) q=sign(q)*max(0.,abs(q)-dt*G*min(d,3.)*L*.045*th); // густая грязь вязкая: на пологом месте встаёт, на склоне ползёт
-  float don = q>0. ? min(a.y,max(0.,ha-crest)) : min(b.y,max(0.,hb-crest)), m = mix(.24,.45,uOcean*smoothstep(1.5,5.,min(a.y,b.y)))*don*L*L/dt; return clamp(q,-m,m); } // глубокий поток может бежать быстрее: волна врывается на сушу
+  // Четыре исходящих грани вместе не могут забрать больше запаса донора.
+  // При затоплении оставляем прежний запас устойчивости 4%.
+  float don = q>0. ? min(a.y,max(0.,ha-crest)) : min(b.y,max(0.,hb-crest));
+  float m = mix(.24,.25,uOcean*smoothstep(1.5,5.,min(a.y,b.y)))*don*L*L/dt;
+  return clamp(q,-m,m);
+}
 void main(){ ivec2 c=ivec2(gl_FragCoord.xy), X=ivec2(1,0), Y=ivec2(0,1); vec4 a=rd(tA,c), e=rd(tA,c+X), s=rd(tA,c+Y); vec2 q=rd(tQ,c).xy; o=vec2(0);
   if(a.y<1e-4&&e.y<1e-4&&s.y<1e-4) return;
   // перенос импульса: струи закручиваются и огибают препятствия
@@ -169,8 +174,13 @@ void main(){ ivec2 c=ivec2(gl_FragCoord.xy), X=ivec2(1,0), Y=ivec2(0,1);
   if(a.x<-4.&&a.z+aw.z+ae.z+an.z+as_.z>1e-5){ vec2 D=rd(tDrift,c).xy; float e=(rd(tDrift,c+X).x+D.x)*.5, w=(rd(tDrift,c-X).x+D.x)*.5, n=(rd(tDrift,c+Y).y+D.y)*.5, u=(rd(tDrift,c-Y).y+D.y)*.5, K=dt/L;
     s+=K*(far(aw)*(w>0.?aw.z*w:a.z*w)*step(1.,float(c.x))+far(an)*(u>0.?an.z*u:a.z*u)*step(1.,float(c.y))-far(ae)*(e>0.?a.z*e:ae.z*e)*step(float(c.x),float(N)-1.5)-far(as_)*(n>0.?a.z*n:as_.z*n)*step(float(c.y),float(N)-1.5)); } // в открытом море муть несёт струя, вырвавшаяся с берега
   d += dt/(L*L)*(qw-q.x+qn-q.y) + dt*(src.x+rain); if(a.x>.8){ vec4 so=ground((vec2(c)+.5)/float(N)); d -= dt*max((.0004+.009*smoothstep(.11,.0,d)*smoothstep(.9,.25,length(v0.xy)))*(1.+1.4*so.g+.7*so.b-.75*so.r), rain*.96*smoothstep(.40,.12,d)); } /* песок впитывает быстро, глина почти нет */ d=max(d,0.); s=max(s,0.);  // тонкая плёнка впитывается в землю
-  if(uOcean>=1.&&a.x<1.&&d>.5) d=min(d,max(.5,max(max(aw.x+aw.y,ae.x+ae.y),max(an.x+an.y,as_.x+as_.y))+.4-a.x)); if(a.x<60.) d=min(d,130.-a.x);  // одинокие острые пики в прибое
-  float k=oceanBoundary(c)*smoothstep(6.,11.,-a.x); if(k>0.){ vec4 S=texture(tShore,(vec2(c)+.5)/float(N)); d=mix(d,max(0.,swell(S)-uEbb-a.x),k); float e=s*k*min(1.,dt*.016); a.x+=e; a.w+=e; s-=e; } // на глубине взвесь ложится на дно не сразу: мутное пятно видно в море, пока оно не осядет
+  // Только открытое море обменивается водой с внешним резервуаром.
+  // В бассейне срезание пика удаляло воду, уже списанную с соседних клеток.
+  float k=oceanBoundary(c)*smoothstep(6.,11.,-a.x);
+  if(k>0.){
+    if(uOcean>=1.&&d>.5) d=min(d,max(.5,max(max(aw.x+aw.y,ae.x+ae.y),max(an.x+an.y,as_.x+as_.y))+.4-a.x));
+    d=min(d,130.-a.x);
+    vec4 S=texture(tShore,(vec2(c)+.5)/float(N)); d=mix(d,max(0.,swell(S)-uEbb-a.x),k); float e=s*k*min(1.,dt*.016); a.x+=e; a.w+=e; s-=e; } // на глубине взвесь ложится на дно не сразу: мутное пятно видно в море, пока оно не осядет
   float dm=max(.5*(a.y+d),.05); vec2 v=vec2(qw+q.x,qn+q.y)*.5/(L*dm); float sp=length(v); if(sp>14.) v*=14./sp; if(d<.004) v*=0.; sp=min(sp,14.);
   float fo=bl(tV,vec2(c)-v*dt/L).z, slope=length(vec2(ae.x+ae.y-aw.x-aw.y, as_.x+as_.y-an.x-an.y))/(2.*L), rise=(d-a.y)/dt;
   float sea=smoothstep(1.8,.6,a.x);
