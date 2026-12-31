@@ -111,7 +111,22 @@ void main(){ ivec2 c=ivec2(gl_FragCoord.xy), X=ivec2(1,0), Y=ivec2(0,1); vec4 a=
   // перенос импульса: струи закручиваются и огибают препятствия
   vec2 v=rd(tV,c).xy; if(dot(v,v)>.03&&a.y>.05) q=mix(q,bl(tQ,vec2(c)-v*dt/L).xy,.9);
   if(c.x<N-1) o.x=face(a,e,q.x,-10000.); if(c.y<N-1) o.y=face(a,s,q.y,-10000.);
-  vec2 k=oceanBoundary(c)*smoothstep(vec2(6.),vec2(11.),-max(vec2(a.x),vec2(e.x,s.x))); if(k.x+k.y>0.){ vec4 S=texture(tShore,(vec2(c)+.5)/float(N)); vec2 T=wpos(c); vec2 p=(-S.yz*swell(S))*sqrt(G*min(max(-a.x,0.),${DCAP}))*L, dh=vec2(e.x+e.y,s.x+s.y)-a.x-a.y; vec2 m=.24*L*L/dt*vec2(p.x>0.?a.y:e.y,p.y>0.?a.y:s.y); p=clamp(p,-m,m)*smoothstep(vec2(5.),vec2(1.),dh*sign(p)); vec2 same=step(vec2(0.),-dh*p), big=smoothstep(vec2(1.5),vec2(5.),abs(dh)); p=mix(mix(p,o,big),mix(p,o,step(abs(p),abs(o))),same); o=mix(o,p,k); /* вода после цунами стекает обратно в море */ /* у отвесного берега вода не копится столбом */ }
+  vec2 k=oceanBoundary(c)*smoothstep(vec2(6.),vec2(11.),-max(vec2(a.x),vec2(e.x,s.x)));
+  if(k.x+k.y>0.){
+    vec4 S=texture(tShore,(vec2(c)+.5)/float(N));
+    vec2 p=(-S.yz*swell(S))*sqrt(G*min(max(-a.x,0.),${DCAP}))*L;
+    vec2 dh=vec2(e.x+e.y,s.x+s.y)-a.x-a.y;
+    vec2 m=.24*L*L/dt*vec2(p.x>0.?a.y:e.y,p.y>0.?a.y:s.y);
+    p=clamp(p,-m,m)*smoothstep(vec2(5.),vec2(1.),dh*sign(p));
+    vec2 same=step(vec2(0.),-dh*p), big=smoothstep(vec2(1.5),vec2(5.),abs(dh));
+    // WATER возвращает глубину к прибою. Без отвода остаточного расхода
+    // плоская поверхность сохраняет старый поток и подпитывает мелководье.
+    vec2 background=p;
+    p=mix(mix(p,o,big),mix(p,o,step(abs(p),abs(o))),same);
+    // 0.085 / с — затухание отклонения от прибоя. При k=0 волна и откат свободны.
+    p=mix(p,background,1.-exp(-dt*.085));
+    o=mix(o,p,k);
+  }
   if(uBarriers>0){vec4 wall=texelFetch(tBarrier,c,0); if(wall.x>0. && c.x<N-1) o.x=mix(o.x,face(a,e,q.x,wall.x-512.),wall.z); if(wall.y>0. && c.y<N-1) o.y=mix(o.y,face(a,s,q.y,wall.y-512.),wall.w); /* zw: какую долю грани закрывает стена */}
   // Тонкая кромка густого селя цепляется за неровности дна.
   // Тормозим общий расход грани до переноса воды и взвеси.
