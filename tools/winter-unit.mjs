@@ -57,6 +57,9 @@ assert(restored.packed(0,199));
 assert.equal(new Winter({sites:[{x:5,z:5,r:1.35,damage:1}]}).holes.length>0,true); // прежнее сохранение
 const u={},camera={x:0,z:199};
 const renderer=new WinterView({u,add:(s,m)=>m},()=>new T.RawShaderMaterial());
+restored.active=true;
+renderer.update(restored,u,camera,true);
+assert.equal(restored.save().ice.floes.length,w.pieces.length);
 w.active=true;
 renderer.update(w,u,camera,true);
 const count=[...w.pieces,...w.chips].reduce((n,p)=>n+6*p.faces.length+12*p.shape.length,0);
