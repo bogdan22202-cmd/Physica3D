@@ -18,7 +18,7 @@ import { detach, groups, pack, unpack, MAX_BODIES } from './vessel.js';
 import { MAX_TIMBER, fallingTree, splitTree, timberPoints, stepTimber } from './timber.js';
 import {iceBars} from './rafting.js';
 import { bars, updateRooms, flood, roomAt, bottom, shelter } from './house.js';
-import { GAP, AMPS, plan, heightAt, calm, DRAIN } from './tsunami.js';
+import { GAP, AMPS, plan, heightAt, pushAt, calm, DRAIN } from './tsunami.js';
 import { MAX_STONES, stepStone, fromRock, radius, weight } from './stones.js';
 import { strong, broken, pieces, middle, strainPiece } from './dike.js';
 import { stoneCost, icy, iceCost, snowy, snowCost, plate, partCost, partBack, partID, partBox, MAX_PARTS, hanging, wear, debris } from './build.js';
@@ -76,6 +76,24 @@ void main(){
     ivec2 offset=band(width,j);
     oA.y+=transfer(c,c+offset,width)-transfer(c-offset,c,width);
   }
+}`;
+// Длинная волна: пока uPush больше нуля, море держит уровень гребня на линии источника.
+// Воду даёт открытое море за картой, лишнюю поглощает край (oceanBoundary). Один короткий импульс
+// содержит слишком мало воды: волна 24 м заливала в десять раз меньше суши, чем раньше.
+const PUSH = `uniform float uSourceWidth,uPush; layout(location=0) out vec4 oA; layout(location=1) out vec4 oV;
+${TSU}
+void main(){
+  ivec2 c=ivec2(gl_FragCoord.xy);
+  oA=rd(tA,c);oV=rd(tV,c);
+  vec2 p=wpos(c);
+  float width=min(uSourceWidth,mix(125.,185.,smoothstep(25.,60.,uTs.w)));
+  float along=dot(p,uTs.xy)-uTs.z,side=dot(p,vec2(-uTs.y,uTs.x));
+  float bend=.00003*side*side+width*(.085*sin(.017*side)+.046*sin(.039*side+uTs.w));
+  float r=length(vec2((along+bend)/width,side/mix(2200.,3600.,smoothstep(28.,55.,uTs.w))));
+  if(r>=1.)return;
+  float sea=smoothstep(2.,12.,-oA.x)*smoothstep(1.,8.,oA.y);
+  float goal=uTs.w*uPush*(1.-smoothstep(.35,1.,r));
+  oA.y+=sea*max(0.,goal-oA.x-oA.y)*(1.-exp(-1.2*dt));
 }`;
 // Начальный расход длинной волны q = c * (h - h0) на единицу ширины.
 // Учитываем только изменение от данного импульса, не ускоряем старый поток.
@@ -482,9 +500,9 @@ export class Sim {
     const w = N / 16; this.wetN = w; this.wetRT = new T.WebGLRenderTarget(w, w, { depthBuffer: false, minFilter: T.NearestFilter, magFilter: T.NearestFilter }); this.wetBuf = new Uint8Array(w * w * 4); this.wetMap = new Uint8Array(w * w).fill(1);
     this.painted = !!saved?.soil; this.stir = 0; this.roll = 0; const sz = Math.sqrt(island.soil.length / 4), so = this.soil0 = new T.DataTexture(island.soil, sz, sz, T.RGBAFormat, T.UnsignedByteType); so.minFilter = so.magFilter = T.LinearFilter; so.needsUpdate = true; const mkSoil = () => new T.WebGLRenderTarget(SOIL, SOIL, { type: T.HalfFloatType, depthBuffer: false, minFilter: T.LinearFilter, magFilter: T.LinearFilter }); this.mkSoil = mkSoil; this.so = [mkSoil(), mkSoil()];
     const S = island.shore, st = new T.DataTexture(S.data, S.n, S.n, T.RGBAFormat, T.HalfFloatType); st.minFilter = st.magFilter = T.LinearFilter; st.needsUpdate = true;
-    const v = (value) => ({ value }); this.u = { tSediment:v(null),tSoil: v(so), tSoil0: v(so), uUnpack: v(0), tA: v(null), tQ: v(null), tV: v(null), tG: v(null), tP0: v(null), tP1: v(null), tH: v(null), tS: v(null), tShore: v(st), tSrc: v(this.src.texture), tBarrier: v(null), tPump: v(null), uBarriers: v(0), uRiverBoost: v(0), dt: v(this.DT), L: v(this.L), N: v(N), uTime: v(0), uWave: v(1), uOcean: v(1),uTs: v(new T.Vector4()), uTn: v(1), uSourceWidth: v(185), tWash: v(null), uScar: v(Array.from({ length: SCARS }, () => new T.Vector4())), uSpr: v(Array.from({ length: MAX_SPRINGS }, () => new T.Vector4())), uRain: v(0), uCells: v(Array.from({ length: MAX_CELLS }, () => new T.Vector4())), uEro: v(1), uFl: v(0), uR: v(6), uAmt: v(0), uTool: v(0), uO: v(new T.Vector3()), uD: v(new T.Vector3()), uSurf: v(0), uNear: v(0), uPts: v(new T.Vector4()), uPt2: v(new T.Vector2()), uSun: v(new T.Vector3()), uCell: v(this.L * 2), uDt: v(0), uMud: v(0), uMelt: v(new T.Vector4()), uSlipTime:v(0),uQuarry:v(0),uMeltR: v(new T.Vector3(1, 1, 0)), uEbb: v(0), tTree: v(null), tLog: v(null), tDrift: v(null), tLogB: v(null), tHa: v(null), uMix: v(1), tGa: v(null), tSa: v(null), uMixG: v(1), uWind: v(new T.Vector4(1, 0, 1, 0)), tWind: v(null), tDebris: v(so), uMatl: v(new T.Vector4()), uStone: v(0), uReach:v(0),uHandTree:v(new T.Vector3()),uCrackPaths:v(new Float32Array(32)),uBank:v(new T.Vector3()),uProbeIce:v(0),tTimberPts:v(null), uShove: v(new T.Vector3()) }; this.wind = rt(256, 256, { half: true }); this.u.tWind.value = this.wind.texture;
+    const v = (value) => ({ value }); this.u = { tSediment:v(null),tSoil: v(so), tSoil0: v(so), uUnpack: v(0), tA: v(null), tQ: v(null), tV: v(null), tG: v(null), tP0: v(null), tP1: v(null), tH: v(null), tS: v(null), tShore: v(st), tSrc: v(this.src.texture), tBarrier: v(null), tPump: v(null), uBarriers: v(0), uRiverBoost: v(0), dt: v(this.DT), L: v(this.L), N: v(N), uTime: v(0), uWave: v(1), uOcean: v(1),uTs: v(new T.Vector4()), uTn: v(1), uSourceWidth: v(185), uPush: v(0), tWash: v(null), uScar: v(Array.from({ length: SCARS }, () => new T.Vector4())), uSpr: v(Array.from({ length: MAX_SPRINGS }, () => new T.Vector4())), uRain: v(0), uCells: v(Array.from({ length: MAX_CELLS }, () => new T.Vector4())), uEro: v(1), uFl: v(0), uR: v(6), uAmt: v(0), uTool: v(0), uO: v(new T.Vector3()), uD: v(new T.Vector3()), uSurf: v(0), uNear: v(0), uPts: v(new T.Vector4()), uPt2: v(new T.Vector2()), uSun: v(new T.Vector3()), uCell: v(this.L * 2), uDt: v(0), uMud: v(0), uMelt: v(new T.Vector4()), uSlipTime:v(0),uQuarry:v(0),uMeltR: v(new T.Vector3(1, 1, 0)), uEbb: v(0), tTree: v(null), tLog: v(null), tDrift: v(null), tLogB: v(null), tHa: v(null), uMix: v(1), tGa: v(null), tSa: v(null), uMixG: v(1), uWind: v(new T.Vector4(1, 0, 1, 0)), tWind: v(null), tDebris: v(so), uMatl: v(new T.Vector4()), uStone: v(0), uReach:v(0),uHandTree:v(new T.Vector3()),uCrackPaths:v(new Float32Array(32)),uBank:v(new T.Vector3()),uProbeIce:v(0),tTimberPts:v(null), uShove: v(new T.Vector3()) }; this.wind = rt(256, 256, { half: true }); this.u.tWind.value = this.wind.texture;
     this.wash = [rt(WASHN, WASHN, { n: 2, half: true }), rt(WASHN, WASHN, { n: 2, half: true })]; this.tollRT = rt(WASHN / 8, WASHN / 8); this.silt = [rt(N, N, { n: 2, half: true }), rt(N, N, { n: 2, half: true })]; for (const t of this.silt) { renderer.setRenderTarget(t); renderer.setClearColor(0, 0); renderer.clear(true, false, false); } this.washT = 0; this.washed = 0; this.fallDir = null; for (const t of this.wash) { renderer.setRenderTarget(t); renderer.setClearColor(0, 0); renderer.clear(true, false, false); } this.u.tWash.value = this.wash[0].textures[0];this.u.tDrift.value=this.silt[0].textures[1];
-    this.m = {}; for (const [k, f] of Object.entries({ DISPLACE, KICK, FLUX, WATER, PUMP, EROSION, BRUSH, PICK, PROBE, TIMBER_PROBE, HEIGHTS, SURFACE, LIGHT, COPY, SRC, WETMAP, WIND, LOG, ROCK, WASH, SCAR, TOLL, SILT, MELT, COPY2, COPY1, SOIL0, PAINT, STIR })) this.m[k] = this.P.mat(HEAD + f, this.u);
+    this.m = {}; for (const [k, f] of Object.entries({ DISPLACE, PUSH, KICK, FLUX, WATER, PUMP, EROSION, BRUSH, PICK, PROBE, TIMBER_PROBE, HEIGHTS, SURFACE, LIGHT, COPY, SRC, WETMAP, WIND, LOG, ROCK, WASH, SCAR, TOLL, SILT, MELT, COPY2, COPY1, SOIL0, PAINT, STIR })) this.m[k] = this.P.mat(HEAD + f, this.u);
     const tex = (d) => { const t = new T.DataTexture(d, N, N, T.RGBAFormat, T.FloatType); t.needsUpdate = true; return t; }, zero = tex(new Float32Array(N * N * 4));
     this.footMud=[];
     const restore=(target,size,raw)=>{
@@ -562,6 +580,13 @@ export class Sim {
           u.tDebris.value=this.A;
           t=this.other(this.av,this.used());this.run('DISPLACE',t);
           [this.A,this.Vt]=t.textures;
+          t=this.other(this.q,this.used());this.run('KICK',t);this.Q=t.texture;
+        }
+        const push=w.stopped?0:pushAt(w);
+        if(push>0){
+          u.uTs.value.set(w.dx,w.dz,w.from,w.height*AMPS[w.sent-1]);u.uPush.value=push;
+          u.tDebris.value=this.A;
+          t=this.other(this.av,this.used());this.run('PUSH',t);[this.A,this.Vt]=t.textures;
           t=this.other(this.q,this.used());this.run('KICK',t);this.Q=t.texture;
         }
         w.pos += w.speed * this.DT;

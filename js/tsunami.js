@@ -3,6 +3,7 @@
 export const GAP = 680;             // метров между волнами серии
 export const AMPS = [1, 0.72, 0.5]; // каждая следующая волна ниже
 export const DRAIN = 45;            // секунд после волны вода ещё бежит бурно и размывает
+const LONGEST = 255;               // секунд от рождения до конца всей серии
 const smooth = (a, b, x) => { x = Math.min(1, Math.max(0, (x - a) / (b - a))); return x * x * (3 - 2 * x); };
 export const huge = (h) => smooth(28, 55, h); // та же мера, что B в TSU: 0 обычная волна, 1 мега
 // hit: где берег на прямой волны (отрицательное число, ноль в центре карты)
@@ -11,10 +12,20 @@ export function plan({ hit, height, waves = 1, edge = Infinity }) {
   const B = huge(height), from = Math.max(-edge, hit - 620 - 280 * B), speed = Math.sqrt(9.81 * 16);
   // Волна прошла берег, дальше по суше бежит уже настоящая вода. Море успокаиваем, а не гоним волну до края карты
   // После последнего удара не держим весь океан в режиме затопления до центра карты.
-  const fade0 = hit + (waves - 1) * GAP + 300 + 260 * B, fade1 = fade0 + 360;
+  // Ждём и хвост волны (hold), но всё вместе не дольше LONGEST: пятиминутная волна казалась вечной.
+  const base = hit + (waves - 1) * GAP + 300 + 260 * B, spare = LONGEST * speed - (base + 360 - from);
+  const fade0 = base + Math.max(0, Math.min(hold(height) * speed, spare)), fade1 = fade0 + 360;
   return { hit, height, waves, from, speed, fade0, fade1, pos: from, a: from, b: from, flood: (fade1 - from) / speed + DRAIN };
 }
 export const heightAt = (w, pos) => w.height * smooth(w.from, w.from + 90, pos) * (1 - smooth(w.fade0, w.fade1, pos));
+// Сколько секунд море подпирает гребень: от этого зависит, сколько воды придёт на сушу.
+export const hold = (h) => 44 + 6 * huge(h);
+// Подпор текущей волны, 0..1: держится hold секунд и плавно спадает
+export function pushAt(w) {
+  if (!w.sent) return 0;
+  const t = (w.pos - w.from) / w.speed - (w.sent - 1) * GAP / w.speed, T = hold(w.height);
+  return t < 0 ? 0 : 1 - smooth(T * .6, T, t);
+}
 // Остановить: волна оседает за несколько секунд, вода с острова стекает сама
 export function calm(w) { w.stopped = true; if (w.pos + 150 < w.fade1) { const k = heightAt(w, w.pos) / w.height; w.height *= Math.max(k, 0.01); w.from = w.pos - 1000; w.fade0 = w.pos; w.fade1 = w.pos + 150; } return w; }
 // Что сейчас происходит, для подсказок: draw море отходит, near волна у берега, land на суше, next подходит ещё одна

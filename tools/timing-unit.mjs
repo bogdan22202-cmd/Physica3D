@@ -1,3 +1,4 @@
+import { hold } from '../js/tsunami.js';
 import assert from 'node:assert/strict';
 import {Sim} from '../js/sim.js';
 import {advanceHour} from '../js/weather.js';
@@ -96,18 +97,20 @@ for (const n of [256,384,512,768,1024,1536]) {
   assert.equal(sim.hh[1].state,15);
 }
 
-// Один проход смещения на каждую волну, без повторной подпитки.
+// Одно смещение на каждую волну, потом подпор гребня: он кончается сам и сразу после остановки.
 for(const waves of [1,2,3])for(const stop of [false,true]){
-  const sim=Object.create(Sim.prototype),calls=[],kicks=[];
+  const sim=Object.create(Sim.prototype),calls=[],kicks=[],pushes=[];
   const u=new Proxy({uTs:{value:{set(x,z,from,h){this.w=h;}}}},{get:(o,k)=>o[k]??={value:0}});
   Object.assign(sim,{DT:.5,time:0,steps:0,u,wash:[{textures:[{}]},{textures:[{}]}],
     afloat:()=>0,rolled:()=>0,soakLand(){},other:()=>({texture:{},textures:[{},{}]}),
     run(name){if(name==='DISPLACE')calls.push(u.uTs.value.w);
-      if(name==='KICK'){kicks.push(u.uTs.value.w);assert.equal(kicks.length,calls.length);}}});
+      if(name==='KICK'){kicks.push(u.uTs.value.w);assert.equal(kicks.length,calls.length+pushes.length);}
+      if(name==='PUSH'){assert(!sim.tsu.stopped,'после остановки подпора нет');pushes.push(sim.time);}}});
   sim.tsunami(1,0,-1100,24,waves);
   for(let k=0;k<1300;k++){if(k===12&&stop)sim.calmSea();sim.task(0);sim.task(1);sim.mark();sim.tsuShown(u.uTs.value);}
   assert.deepEqual(calls,[24,24*.72,12].slice(0,stop?1:waves));
-  assert.deepEqual(kicks,calls);
+  assert(pushes.length*sim.DT<=hold(24)*waves+waves,'подпор не длится дольше положенного');
+  if(!stop)assert(pushes.length*sim.DT>30*waves,'без подпора волна почти не выходит на сушу');
   assert.equal(u.uOcean.value,1);
   assert.equal(sim.tsu,null);
 }

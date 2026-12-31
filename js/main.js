@@ -88,6 +88,7 @@ let tier = params.has('g') ? +params.get('g') : Math.min(choice, cap()); if (![0
 let hd = store.get("textures") === "1";
 let renderer, view, sim, island, hour = +(params.get('hour') || store.get('hour') || 9.5), clock = !params.has('hour') && store.get('clock') !== '0';
 // Режим игры: у креатива и выживания свои острова. life есть только в выживании
+let noStore = false; const guest = () => noStore || params.has('seed'); // играем без записи: острова на устройстве не читаем и не затираем
 let mode = ['creative', 'survival'].includes(params.get('mode')) ? params.get('mode') : params.has('seed') ? 'creative' : store.get('mode') || '', life = null;
 const slot = () => mode === 'survival' ? '.survival' : '';
 let dayMinutes=+(store.get('dayMinutes')||90); if(![30,60,90,120,180].includes(dayMinutes))dayMinutes=90;
@@ -731,8 +732,8 @@ function enterMode(seed, checkpoint) {
 async function setMode(to) {
   if (to === mode || !S.ready || S.switching) return; S.switching = true; $('menu').hidden = true;
   try {
-    while (saving) await nextFrame(); if (!params.has('seed')) { sim.edited = true; if (!await doSave()) return tip('Остров не сохранился, поэтому режим не меняю'); }
-    const saved = params.has('seed') ? null : await loadIsland(N, to === 'survival' ? '.survival' : '');
+    while (saving) await nextFrame(); if (!guest()) { sim.edited = true; if (!await doSave()) return tip('Остров не сохранился, поэтому режим не меняю'); }
+    const saved = guest() ? null : await loadIsland(N, to === 'survival' ? '.survival' : '');
     if (!life && clock) store.set('hour', hour.toFixed(2)); S.ready = false; $('load').classList.remove('off'); life = null; if (S.walk) setWalk(false); orb.dt = 1900; mode = to; store.set('mode', to); modeUI();
     const fresh = !saved || !saved.life && to !== 'survival' && saved.changed === false && (saved.gen !== GEN || saved.moved);
     await newIsland(saved ? saved.seed : +(params.get('seed') || firstSeed()), fresh ? undefined : saved);
@@ -741,7 +742,7 @@ async function setMode(to) {
 document.querySelectorAll('.mode button').forEach((b) => b.addEventListener('click', () => setMode(b.dataset.mode)));
 let lifeT = 0;
 // Жизнь и запасы посёлка пишутся в той же транзакции, что и остров.
-function saveLife() { if (life && sim && !params.has('seed')) sim.edited = true; }
+function saveLife() { if (life && sim && !guest()) sim.edited = true; }
 function lifeRecord() {
   if (!life) return null;
   life.hour = hour; if (S.walk && !life.dead) life.pos = { x: me.x, z: me.z, yaw: me.yaw };
@@ -806,7 +807,7 @@ async function captureIsland(s) {
   return captureCheckpoint(s, meta, d => volcano.freeze(d), () => s === sim);
 }
 async function doSave() {
-  if (saving || !S.ready || params.has('seed')) return false;
+  if (saving || !S.ready || guest()) return false;
   if (!sim.edited) return true;
   saving = true; const s = sim, to = slot(); s.edited = false;
   try {
@@ -1098,7 +1099,7 @@ $('qual').value = N; $('qual').addEventListener('change', async (e) => {
     while (saving) await nextFrame();
     // Не создаём новый остров, если GPU не смог прочитать старый. Сначала сохраняем исходную сетку.
     const d = await captureIsland(sim), moved = resample(d, n);
-    if (!params.has('seed')) { await saveIsland(d, slot()); if (d.life) store.set('life', JSON.stringify(d.life)); }
+    if (!guest()) { await saveIsland(d, slot()); if (d.life) store.set('life', JSON.stringify(d.life)); }
     N = n; store.set('n3', n); rebuilding = true;
     await newIsland(d.seed, { ...moved, changed: true });
     sim.edited = true; doSave();
@@ -1124,7 +1125,9 @@ if (boot()) {
   window.game = { town, herds, floats, wild, volcano, wakeVolcano, slideGround, boltNear, get year() { return year; }, changeSeason, dryStart, games, startSlide, slideNow: () => slide, startMud, mudNow: () => mud, shedTree, press, strike, angler, plan, getWalls, pack, get life() { return life; }, startOmen, get omen() { return omen; }, take,  setMode, live, S, doSave, orb, me, tick, setWalk, setTool, selectHand, get sim() { return sim; }, get view() { return view; }, get island() { return island; }, aim };
   const start = async () => {
     if (!mode) { mode = await pickMode(); store.set('mode', mode); } modeUI();
-    const saved = params.has('seed') ? null : await loadIsland(N, slot());
+    // Браузер не даёт хранилище (инкогнито, запрет сайта): играем без записи, а не отказываем в запуске
+    const saved = guest() ? null : await loadIsland(N, slot()).catch((e) => { console.warn('Остров не прочитан', e); noStore = true; return null; });
+    if (noStore) setTimeout(() => tip('Браузер не даёт прочитать сохранение. Играть можно, но остров не запишется', 9000), 4000);
     if (mode !== 'survival' && !saved?.life && saved?.changed === false && (saved.gen !== GEN || saved.moved)) return newIsland(saved.seed);
     if (saved) return newIsland(saved.seed, saved);
     return newIsland(+(params.get('seed') || firstSeed()));
