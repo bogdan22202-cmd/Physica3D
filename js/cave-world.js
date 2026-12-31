@@ -18,9 +18,9 @@ export function caveWorld(G) {
   const loose = (x, z) => P ? P.A[cell(x, z) * 4 + 3] : 2; // толщина рыхлого слоя
   const soft = (s) => (s.h ?? ground(s.x, s.z)) - s.c < Math.max(0.1, loose(s.x, s.z));
   const F = (x, y, z) => Math.max(cave.sd(x, y, z), y - ground(x, z)); // воздух пещеры и воздух над землёй вместе
-  const under = () => S.walk && S.under;
+  const under = () => S.walk && S.under, who = () => S.walk ? me : G.orb; // вокруг чего считаем: человек или точка под камерой
   function refresh(dt) {
-    if (busy || (patchT -= dt) > 0 || !sim.ready) return; patchT = 0.3; const N = sim.N, n = Math.min(N, Math.ceil(2 * (R + 6) / sim.L) + 3), i = clamp(Math.floor((me.x + WORLD / 2) / sim.L) - (n >> 1), 0, N - n), j = clamp(Math.floor((me.z + WORLD / 2) / sim.L) - (n >> 1), 0, N - n), A = new Float32Array(n * n * 4), s = sim; busy = true;
+    if (busy || (patchT -= dt) > 0 || !sim.ready) return; patchT = 0.3; const N = sim.N, n = Math.min(N, Math.ceil(2 * (R + 6) / sim.L) + 3), p = who(), i = clamp(Math.floor((p.x + WORLD / 2) / sim.L) - (n >> 1), 0, N - n), j = clamp(Math.floor((p.z + WORLD / 2) / sim.L) - (n >> 1), 0, N - n), A = new Float32Array(n * n * 4), s = sim; busy = true;
     flush(); s.patch(i, j, n, A).then((ok) => { busy = false; if (ok && s === sim) { P = { i, j, n, A }; L = s.L; } });
   }
   // Грунтовые воды: у рек и моря стоят вровень с ними, в стороне глубже
@@ -115,10 +115,10 @@ export function caveWorld(G) {
 
     /* ---------- каждый кадр ---------- */
     step(dt) { // dt: секунды игры
-      if (!cave) return; const walk = S.walk, tool = walk && S.hand === 'pick'; if (cave.empty && !tool) return; if (walk) refresh(dt || 0.016); if (!walk || cave.empty || !P) return;
-      oldT += dt; if (cave.rev !== cave.builtRev || hyp(cave.bx - me.x, cave.bz - me.z) > 12 || oldT > 4 && cave.spans.length) { oldT = 0; cave.build(me.x, me.z, R, ground); } else if (cave.propRev !== api.prop_) { cave.light(); cave.lit = (cave.lit || 0) + 1; } api.prop_ = cave.propRev; if (!cave.spans.length || !(dt > 0)) return;
+      if (!cave) return; const walk = S.walk || G.orb?.dist < 160, p = who(); if (cave.empty && !(S.walk && S.hand === 'pick') || !walk) return; refresh(dt || 0.016); if (cave.empty || !inside(p.x, p.z)) return;
+      oldT += dt; if (cave.rev !== cave.builtRev || hyp(cave.bx - p.x, cave.bz - p.z) > 12 || oldT > 4 && cave.spans.length) { oldT = 0; cave.build(p.x, p.z, R, ground); } else if (cave.propRev !== api.prop_) { cave.light(); cave.lit = (cave.lit || 0) + 1; } api.prop_ = cave.propRev; if (!cave.spans.length || !(dt > 0)) return;
       if ((tableT -= dt) <= 0) { tableT = 1.5; tables(); } if ((waterT += dt) >= 0.1) { cave.water(Math.min(waterT, 0.4), env); waterT = 0; cave.wetRev++; } if ((strainT += dt) >= 0.5) { collapse(strainT); strainT = 0; } drops(dt);
-      if (!S.under && (hintT -= dt) < 0) { hintT = 2; const q = cave.sites.find((q) => !q.seen && hyp(q.x - me.x, q.z - me.z) < 45); if (q) { q.seen = true; tip('Рядом вход в пещеру', 5000); } }
+      if (S.walk && !S.under && (hintT -= dt) < 0) { hintT = 2; const q = cave.sites.find((q) => !q.seen && hyp(q.x - me.x, q.z - me.z) < 45); if (q) { q.seen = true; tip('Рядом вход в пещеру', 5000); } }
     },
     // Что нужно картинке: темнота, факел в руке, вода у глаз
     show(view, dt, guide) {
