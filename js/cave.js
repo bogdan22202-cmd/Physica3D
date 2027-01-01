@@ -105,7 +105,7 @@ export class Cave {
   skyAt(x, y, z) { const s = this.near(x, y, z); return s ? s.sky * (s.open ? this.shaft(s, y) : 1) : 0; }
   // Вода: трубы между столбиками. env: outside(x, z) -> { h, d } земля и вода сверху, table(x, z) уровень грунтовых вод, soft(s) земля это или камень, give(x, z, м³)
   water(dt, env) {
-    if (!(dt > 0) || !this.spans.length) return 0; let wet = 0; const n = Math.min(8, Math.ceil(dt / 0.025)), h = dt / n; for (const s of this.spans) { s.out = s.open ? env.outside(s.x, s.z) : null; s.table = env.table(s.x, s.z); s.soft = env.soft(s); s.in_ = 0; }
+    if (!(dt > 0) || !this.spans.length) return 0; let wet = 0; const n = Math.min(8, Math.ceil(dt / 0.025)), h = dt / n; for (const s of this.spans) { s.out = s.open ? env.outside(s.x, s.z) : null; s.table = env.table(s.x, s.z); s.soft = env.soft(s); s.seep=env.seep?.(s)??(s.soft?1:.1142857143); s.in_ = 0; }
     const head = (s) => { const r = s.top - s.f, w = s.w; return s.f + (w <= r || s.open ? w : r + (w - r) * 14); };
     for (let step = 0; step < n; step++) {
       for (const s of this.spans) {
@@ -127,7 +127,7 @@ export class Cave {
         }
         // В заполненном ходе учитываем тот же напор, что и при перетоке между этажами.
         const delta = s.table - head(s);
-        if (delta > 0) s.w += h * (s.soft ? 0.0035 : 0.0004) * Math.min(1, delta);
+        if (delta > 0) s.w += h * (.0035*s.seep) * Math.min(1, delta);
         else if (delta < 0 && s.w > 0) s.w = Math.max(0, s.w - h * (s.soft ? 0.0004 : 0.00002) * Math.min(1, -delta));
       }
       for (const l of this.links) { const { a, b } = l; if (a.w <= 0.002 && b.w <= 0.002) { l.q = 0; continue; } const A = head(a), B = head(b), up = A > B ? a : b, H = Math.max(A, B), depth = clamp(Math.min(H, up.f + up.w) - l.lo, 0, l.hi - l.lo); if (depth <= 0) { l.q = 0; continue; }
@@ -168,7 +168,7 @@ export class Cave {
       // У тонкого слоя меньше несущая способность. Стойка даёт arm=0.
       const sand = earth && rock?.sand;
       const cover = earth ? clamp((s.h-s.c)/1.25,.58,1) : 1;
-      const span = earth ? (sand ? 1.15 : SOFT)*cover : rock?.span ?? HARD;
+      const span = earth ? (rock?.looseSpan ?? (sand ? 1.15 : SOFT))*cover : rock?.span ?? HARD;
       const lim = span * (s.w > 0.5 && earth ? 0.8 : 1) / (1 + load + wash * (earth ? 0.55 : 0.25));
       const over = s.arm - lim;
       if (over <= 0) { s.crack = Math.max(0, s.crack - dt); continue; }
