@@ -524,16 +524,21 @@ const PRICE = { post: () => life ? MINE.post.wood : 0, ladder: () => life ? MINE
 const handActive = () => S.walk && !S.ride && !S.dive && !$('dock').classList.contains('open') && !S.tool && !life?.dead;
 const hits = new Map(), dead = new Map(); // сколько ударов получил ствол; что вода сделала с деревом
 function stopHand() { S.handDown = S.queue = S.handSnapshot = false; S.swing = null; angler.state = ''; S.target = S.take = S.deed = S.grab = S.place = null; S.handPreview = S.handPreviewKey = S.handTree = S.partGuide = S.partGuideKey = null; }
+const catalog = $('catalog');
 function handUI() {
   if (sim && caves.under !== !!MINE[S.buildKind] && (caves.under || !caves.close)) S.buildKind = caves.under ? 'post' : 'bar'; // под землёй строят крепь, лестницы и факелы
-  const on = handActive(), load = !!sim?.carried || !!sim?.lifted || !!games.held; $('hands').hidden = $('aim').hidden = !on; $('handBuild').hidden = !(on && S.hand === 'wall'); $('take').hidden = !(on && touch); document.body.classList.toggle('handBuildMode', on && S.hand === 'wall');
+  const on = handActive(), load = !!sim?.carried || !!sim?.lifted || !!games.held; $('hands').hidden = $('aim').hidden = !on; $('buildRow').hidden = $('handBuild').hidden = !(on && S.hand === 'wall'); $('take').hidden = !(on && touch); document.body.classList.toggle('handBuildMode', on && S.hand === 'wall');
   for (const b of document.querySelectorAll('#handTools button')) { const k = b.dataset.hand === S.hand; b.classList.toggle('on', k); b.setAttribute('aria-pressed', k); const C = life && CRAFT[b.dataset.hand], n = C ? sim?.tools[b.dataset.hand] || 0 : 0; b.classList.toggle('none', !!C && !n); b.style.setProperty('--use', C && n ? n / C.uses * 100 + '%' : '0%'); }
   for (const b of document.querySelectorAll('#handBuild button')) { const k = b.dataset.part === S.buildKind; b.classList.toggle('on', k); b.setAttribute('aria-pressed', k); }
   document.querySelector('[data-hand=snow]').hidden = !winterMode;
   $('act').hidden = !(S.walk && touch && (on || S.tool > 0 && S.tool < 8)); $('act').textContent = on ? load ? 'Бросить' : ACT[S.hand] : NAMES[S.tool]; takeUI(); $('woodStock').textContent = sim?.wood || (on && S.hand === 'wall' && !(caves.under && !life) ? '0' : ''); for (const b of document.querySelectorAll('#handBuild button')) { const c = PRICE[b.dataset.part](); const s_ = SNOWY[b.dataset.part]; b.hidden = MINE[b.dataset.part] ? !caves.close : !!s_ && !winterMode || caves.under; b.classList.toggle('poor', ((s_ ? sim?.stock[matOf(b.dataset.part)] : b.dataset.part === 'rockwall' ? sim?.stock.stone : sim?.wood) || 0) < c); b.querySelector('b').textContent = c || ''; b.querySelector('b').hidden = !c; } if (!on) $('cross').classList.remove('handOK');
+  if (catalog.open) {
+    if ($('buildRow').hidden) catalog.close();
+    else fillCatalog();
+  }
 }
 function takeUI() { const t = sim?.carried || sim?.lifted ? 'Положить' : S.deed?.label || 'Взять'; if ($('take').textContent !== t) $('take').textContent = t; if (S.hand === 'rod' && handActive()) { const a = angler.state ? 'Тянуть' : ACT.rod; if ($('act').textContent !== a) $('act').textContent = a; $('act').classList.toggle('bite', angler.state === 'bite'); } else { $('act').classList.remove('bite'); if (life && S.hand === 'hands' && handActive() && !sim.carried && !sim.lifted) { const a = S.target?.twig ? 'Ломать' : S.target?.id === 'осколок' ? 'Отбить' : ACT.hands; if ($('act').textContent !== a) $('act').textContent = a; } } }
-function selectHand(kind) { if (!ACT[kind] || !S.walk || !sim || S.ride || S.dive || kind === 'snow' && !winterMode) return; if (kind !== 'snow') games.drop(); if (life && CRAFT[kind] && !sim.tools[kind]) { pack(true); return tip(`${CRAFT[kind].name}: сделай в рюкзаке`); } stopHand(); if (sim.carried && kind !== 'hands') { putLog(); } if (sim.lifted && kind !== 'hands') putStone(); S.hand = kind; editor(false); handUI(); }
+function selectHand(kind) { if (!ACT[kind] || !S.walk || !sim || S.ride || S.dive || kind === 'snow' && !winterMode) return; if (kind !== 'snow') games.drop(); if (life && CRAFT[kind] && !sim.tools[kind]) { pack(true); return tip(`${CRAFT[kind].name}: сделай в рюкзаке`); } if (!$('pack').hidden) pack(false); stopHand(); if (sim.carried && kind !== 'hands') { putLog(); } if (sim.lifted && kind !== 'hands') putStone(); S.hand = kind; editor(false); handUI(); }
 function hud(text, ok, part) { const h = $('handHint'); if (h.textContent !== text) h.textContent = text; $('handProgress').hidden = !(part > 0); if (part > 0) $('handProgress').firstElementChild.style.width = Math.round(part * 100) + '%'; $('cross').classList.toggle('handOK', ok); h.classList.toggle('no', !ok && S.hand === 'wall'); h.classList.toggle('yes', ok && S.hand === 'wall'); }
 function treeBase(t) { const k = (clamp((t.z / WORLD + .5) * N | 0, 0, N - 1) * N + clamp((t.x / WORLD + .5) * N | 0, 0, N - 1)) * 4; return (sim.ground || island.data)[k]; }
 const lieYaw = (t) => { let x = Math.cos(t.r), z = Math.sin(t.r), w = sim.fallDir; if (w) { x = w.dx; z = w.dz; } const f = t.r * 3.3, k = (f - Math.floor(f) - 0.5) * 0.6; return Math.atan2(z + x * k, x - z * k); }; // как в шейдере деревьев
@@ -797,7 +802,7 @@ function live(dt) {
   if (life) for (const p of H) if (p.fuel > 0) { p.fuel -= dt * (1 + (shelter(sim.room(p.x, p.z, p.y)) ? 0 : view.weather.at(p.x, p.z)) * 0.5); if (p.fuel <= 0) { sim.parts.splice(sim.parts.indexOf(p), 1); sim.partsVersion++; sim.markManual(); tip('Костёр догорел'); } }
   let fire = Infinity; for (const p of H) if (p.fuel > 0) fire = Math.min(fire, Math.hypot(p.x - view.cam.position.x, p.z - view.cam.position.z, p.y + 0.6 - view.cam.position.y)); if (fire < 14 && Math.random() < dt * 5) sound.hit('crackle', (1 - fire / 14) * (0.3 + 0.7 * Math.random()));
   if (life?.dead && $('dead').hidden) die();
-  if (!life || !$('menu').hidden || life.dead || !sim.ready) return;
+  if (!life || catalog.open || !$('menu').hidden || life.dead || !sim.ready) return;
   const roof = sim.parts.some((p) => p.kind === 'deck' && p.y > me.y + 1.5 && Math.abs(p.x - me.x) <= 1.2 && Math.abs(p.z - me.z) <= 1.2);
   life.update(Math.min(dt, 0.5), { winter: winterMode, air: thawMode ? 4 : year.air(seasonLong()), hour, y: me.y, wind: sim.vals[23] * view.weather.gust * (1 - (S.muff || 0)), place: S.place_, cave: caves.under ? S.cave_ : null, rain: caves.under ? 0 : view.weather.at(me.x, me.z), roof: roof || caves.under, shelter: shelter(S.room), hearth: !!S.room && H.some((p) => p.fuel > 0 && sim.room(p.x, p.z, p.y) === S.room), depth: me.depth || 0, flow: me.flow || 0, mire: me.mire || 0, flood: !!(sim.tsu || sim.flood > 0), fire: Math.min(fire, wild.dist(me.x, me.z), volcano.dist(me.x, me.z)), run: me.run });
   if (S.hpWas - life.hp > 4) { sound.hit('hurt'); kick(0.03); navigator.vibrate?.(60); $('hurt').classList.remove('show'); void $('hurt').offsetWidth; $('hurt').classList.add('show'); S.hpWas = life.hp; } else if (life.hp > S.hpWas) S.hpWas = life.hp;
@@ -944,6 +949,7 @@ function resetInput(){
 }
 addEventListener('blur', resetInput);
 addEventListener('keydown', (e) => {
+  if (catalog.open) return;
   if (e.code === 'Escape') { $('menu').hidden = true; pack(false); cancelHydro(); return; }
   if (e.target.matches?.('select,input,button') || !S.ready || life?.dead) return;
   if (!$('menu').hidden || !$('pack').hidden) {
@@ -1170,7 +1176,57 @@ $('qual').value = N; $('qual').addEventListener('change', async (e) => {
     else { e.target.value = N; $('load').classList.add('off'); tip('Не удалось сохранить остров. Точность не изменена'); }
   } finally { S.switching = false; }
 });
-document.querySelectorAll('#handBuild button').forEach((b) => b.addEventListener('click', () => { S.buildKind = b.dataset.part; stopHand(); handUI(); b.blur(); }));
+const groups = [
+  ['Дом', ['bar','deck','panel','door','fire']],
+  ['Укрепления', ['logwall','rockwall','wall']],
+  ['Плот', ['rail','oar','sail','anchor']],
+  ['Снег и лёд', ['icewall','snowwall','snowroof']],
+  ['Шахта', ['post','ladder','torch']]
+];
+const partButtons = new Map([...$('handBuild').querySelectorAll('button')].map(b => [b.dataset.part,b]));
+function fillCatalog() {
+  const frag = document.createDocumentFragment();
+  for (const [title, kinds] of groups) {
+    const row = document.createElement('section');
+    const heading = document.createElement('h3');
+    heading.textContent = title;
+    row.append(heading);
+    for (const k of kinds) {
+      const source = partButtons.get(k);
+      if (source.hidden) continue;
+      const btn = document.createElement('button');
+      btn.dataset.kind = k;
+      btn.setAttribute('aria-pressed', String(S.buildKind === k));
+      const mat = SNOWY[k] ? matOf(k) : k === 'rockwall' ? 'stone' : 'wood';
+      const label = {wood:'Доски', stone:'Камень', ice:'Лёд', snow:'Снег'}[mat];
+      const have = (mat === 'wood' ? sim.wood : sim.stock[mat]) || 0, cost = PRICE[k]();
+      const stock = document.createElement('small');
+      if (k === 'wall' && sim.L > MAX_HAND_CELL) stock.textContent = 'Повысь точность воды';
+      else stock.textContent = cost ? label + ' ' + have + ' / ' + cost : 'Бесплатно';
+      btn.classList.toggle('poor', have < cost);
+      btn.append(source.firstChild.textContent, stock);
+      row.append(btn);
+    }
+    if (row.children.length > 1) frag.append(row);
+  }
+  $('partGroups').replaceChildren(frag);
+}
+function choosePart(b) {
+  if (!b || b.hidden) return;
+  if (catalog.open) catalog.close();
+  S.buildKind = b.dataset.part;
+  stopHand(); handUI();
+  b.scrollIntoView({block:'nearest',inline:'nearest'});
+  b.blur();
+}
+$('allParts').onclick = () => {
+  resetInput(); stopHand(); document.exitPointerLock?.();
+  fillCatalog(); catalog.showModal();
+  catalog.querySelector('[aria-pressed=true]')?.scrollIntoView({block:'nearest'});
+};
+$('closeCatalog').onclick = () => catalog.close();
+$('partGroups').onclick = e => choosePart(partButtons.get(e.target.closest('button')?.dataset.kind));
+for (const b of partButtons.values()) b.onclick = () => choosePart(b);
 $('take').addEventListener('pointerdown', (e) => { e.preventDefault(); take(); });
 document.querySelectorAll('#handTools button').forEach(b=>b.addEventListener('click',()=>{selectHand(b.dataset.hand);b.blur();}));
 $('act').addEventListener('pointerdown', (e) => { e.preventDefault(); $('act').setPointerCapture(e.pointerId); use(true); }); for (const t of ['pointerup', 'pointercancel','lostpointercapture']) $('act').addEventListener(t, () => use(false));
