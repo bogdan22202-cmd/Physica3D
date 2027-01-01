@@ -141,6 +141,18 @@ float oceanBoundary(ivec2 c){
 float swell(vec4 S){ float p=S.x+uTime, g=.62+.38*sin(p*.103+S.y*2.+S.z), e=sin(p*.683)*.62+sin(p*.938+1.7)*.32; e+=.34*(e*e-.25); return uWave*S.w*g*e; }
 `;
 const FLUX = `out vec2 o; uniform sampler2D tSediment; uniform sampler2D tBarrier; uniform int uBarriers; uniform float uRiverBoost; ${SWELL}
+// Расход хранится на грани. Смещение в локальных координатах
+// не теряет дробную часть на дальних ячейках большой карты.
+float carryFace(ivec2 c,vec2 v,float q,int axis){
+  if(dot(v,v)<=.03)return q;
+  vec2 shift=-v*dt/L;
+  ivec2 dir=ivec2(sign(shift)), start=c+dir*ivec2(abs(shift));
+  vec2 f=fract(abs(shift));
+  ivec2 x=ivec2(dir.x,0),y=ivec2(0,dir.y);
+  float a=mix(rd(tQ,start)[axis],rd(tQ,start+x)[axis],f.x);
+  float b=mix(rd(tQ,start+y)[axis],rd(tQ,start+x+y)[axis],f.x);
+  return mix(q,mix(a,b,f.y),.9);
+}
 float face(vec4 a, vec4 b, float q, float crest){
   float ha=a.x+a.y, hb=b.x+b.y, d=max(0., max(ha,hb)-max(crest,max(a.x,b.x))); if(d<1e-4) return 0.;
   // Ускоряем отклик неглубоких рек. У моря и на глубине сохраняем исходный напор.
@@ -161,7 +173,10 @@ float face(vec4 a, vec4 b, float q, float crest){
 void main(){ ivec2 c=ivec2(gl_FragCoord.xy), X=ivec2(1,0), Y=ivec2(0,1); vec4 a=rd(tA,c), e=rd(tA,c+X), s=rd(tA,c+Y); vec2 q=rd(tQ,c).xy; o=vec2(0);
   if(a.y<1e-4&&e.y<1e-4&&s.y<1e-4) return;
   // перенос импульса: струи закручиваются и огибают препятствия
-  vec2 v=rd(tV,c).xy; if(dot(v,v)>.03&&a.y>.05) q=mix(q,bl(tQ,vec2(c)-v*dt/L).xy,.9);
+  vec2 v=rd(tV,c).xy;
+  vec2 vx=.5*(v+rd(tV,c+X).xy), vy=.5*(v+rd(tV,c+Y).xy);
+  if(max(a.y,e.y)>.05)q.x=carryFace(c,vx,q.x,0);
+  if(max(a.y,s.y)>.05)q.y=carryFace(c,vy,q.y,1);
   if(c.x<N-1) o.x=face(a,e,q.x,-10000.); if(c.y<N-1) o.y=face(a,s,q.y,-10000.);
   vec2 k=oceanBoundary(c)*smoothstep(vec2(6.),vec2(11.),-max(vec2(a.x),vec2(e.x,s.x)));
   if(k.x+k.y>0.){
@@ -215,7 +230,7 @@ void main(){ ivec2 c=ivec2(gl_FragCoord.xy), X=ivec2(1,0), Y=ivec2(0,1); vec4 a=
   }
   if(uOcean<1.){
     vec2 slope=(a.x+a.y-vec2(e.x+e.y,s.x+s.y))*sign(o)/L;
-    vec2 front=smoothstep(vec2(.055),vec2(.32),slope)*smoothstep(1.5,6.,length(v));
+    vec2 front=smoothstep(vec2(.055),vec2(.32),slope)*smoothstep(vec2(1.5),vec2(6.),vec2(length(vx),length(vy)));
     // Обрушение на мелководье рассеивает импульс, но не удаляет воду.
     vec2 h=max(vec2(.1),.5*(a.y+vec2(e.y,s.y)));
     vec2 froude=abs(o)/(L*h*sqrt(G*h));
