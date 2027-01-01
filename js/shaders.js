@@ -297,12 +297,16 @@ void main(){ float hole=-1.;
   if(vEarth.y>.002 || hole>-.32){
     float bare=max(smoothstep(-.32,-.04,hole),smoothstep(.02,.40,vEarth.y+.12*(di.z-.5)));
     vec3 face=normalize(cross(gx,gy));
-    vec4 clod=mt(vP.xz*.56,3.,far,gx.xz*.56,gy.xz*.56);
+    float sandCut=smoothstep(.5,.75,so.g)*(1.-wr);
+    bare*=mix(1.,max(smoothstep(-.32,-.04,hole),smoothstep(.002,.14,abs(vEarth.x))),sandCut);
+    vec4 clod=mt(vP.xz*.56,sandCut>.5?1.:3.,far,gx.xz*.56,gy.xz*.56);
     float grain=clod.z;
     hx=mix(hx,grain,bare);
     face=normalize(face+vec3(clod.x-.5,0.,clod.y-.5)*.65);
     vec3 dirt=mix(vec3(.125,.052,.022),vec3(.32,.164,.074),smoothstep(-.26,.18,vEarth.x));
-    c=mix(c,dirt*(.32+.43*di.z+1.08*grain)*(1.-.28*wet),bare);
+    vec3 cutColor=dirt*(.32+.43*di.z+1.08*grain);
+    cutColor=mix(cutColor,mix(vec3(.31,.20,.10),vec3(.57,.44,.26),sd.z)*(.84+.16*face.y),sandCut);
+    c=mix(c,cutColor*(1.-.28*wet),bare);
     n=normalize(mix(n,face, .92*bare));
   }
   if(uRutCount>0&&dist<30.&&b.y<.1){
