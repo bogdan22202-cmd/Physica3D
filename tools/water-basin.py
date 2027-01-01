@@ -85,13 +85,13 @@ def tex(a):
 
 
 
-def draw(name, outs, blast=None, **inputs):
+def draw(name, outs, blast=None, ocean=1., **inputs):
     p = progs[name]
     g.glUseProgram(p)
     loc = lambda s: g.glGetUniformLocation(p, s.encode())
     g.glUniform1i(loc('N'), N)
     g.glUniform1i(loc('uBarriers'), gate)
-    for s, v in [('L', L), ('dt', 1 / 15), ('uOcean', 1)]:
+    for s, v in [('L', L), ('dt', 1 / 15), ('uOcean', ocean)]:
         g.glUniform1f(loc(s), F(v))
     if blast is not None:
         x,z,r,age=blast
@@ -285,3 +285,27 @@ for x in np.linspace(-L/2,L/2,21):
     samples.append(float(read(mask)[0,10,3]))
 assert samples[0]==0 and samples[-1]==1 and abs(samples[10]-.5)<.05, samples
 assert min(np.diff(samples))>=0 and max(np.diff(samples))<.12, samples
+
+# У симметричного разлива не должно быть предпочтительной стороны.
+# Проверяем обе оси, в том числе с торможением на фронте затопления.
+gate = 0
+for ocean in (1., 0.):
+    a = zero.copy()
+    a[:3,:,0] = a[-3:,:,0] = a[:,:3,0] = a[:,-3:,0] = 50
+    a[3:-3,3:-3,1] = .25
+    a[24:40,24:40,1] = 4
+    aa, ab, q, qb, v, vb = [tex(x) for x in (a,zero,zero,zero,zero,zero)]
+    initial = a[:,:,1].sum(dtype=float) * L**2
+    for i in range(90):
+        draw('FLUX', [qb], ocean=ocean, tA=aa, tQ=q, tV=v, tBarrier=empty)
+        draw('WATER', [ab,vb], ocean=ocean, tA=aa, tQ=qb, tV=v)
+        aa, ab, q, qb, v, vb = ab, aa, qb, q, vb, v
+        if (i+1)%15 == 0:
+            depth = read(aa)[:,:,1]
+            error = max(abs(depth-depth[::-1]).max(), abs(depth-depth[:,::-1]).max())
+            delta = depth.sum(dtype=float) * L**2 - initial
+            print('mirror ocean', ocean, 'step', i+1, 'error m', error, 'delta m3', delta)
+            assert np.isfinite(depth).all() and depth.min() >= 0
+            assert abs(delta) < initial * 1e-5
+            assert error < .001
+    assert depth[20,32] > .3  # фронт покинул исходный квадрат
