@@ -1,3 +1,4 @@
+import {GEO_GLSL} from './geology.js';
 import { EARTH_GLSL } from './earth.js';
 // Как выглядят пещеры и шахты: стены, вода, крепь, лестницы, факелы, сосульки камня и дыры в земле над ними
 import * as T from '../lib/three.min.js';
@@ -17,16 +18,25 @@ vec3 lamp(vec3 p, vec3 n, float glow){ vec3 c=vec3(0.); float gate=smoothstep(.0
 `;
 export const caveUniforms = () => { const t = new T.Data3DTexture(new Uint8Array(1), 1, 1, 1), v = (value) => ({ value }); t.format = T.RedFormat; t.type = T.UnsignedByteType; t.unpackAlignment = 1; t.needsUpdate = true; return { tCave: v(t), uCaveA: v(new T.Vector4()), uCaveB: v(new T.Vector4()), uTorch: v(Array.from({ length: TORCHES }, () => new T.Vector4())), uTorchN: v(0), uTorchC: v(new T.Vector3()), uGloom: v(new T.Vector4()), uHand: v(new T.Vector3()) }; };
 const TOP = `${EARTH_GLSL} uniform sampler2D tH,tHa; uniform float uMix; uniform int N; uniform float uWinter; vec2 baseTop(sampler2D heights,vec2 p){ vec2 q=(p/${W}+.5)*float(N)-.5; ivec2 i=ivec2(floor(q)); vec2 f=q-vec2(i);  /* как в сетке земли */ return mix(mix(texelFetch(heights,i,0).yw,texelFetch(heights,i+ivec2(1,0),0).yw,f.x),mix(texelFetch(heights,i+ivec2(0,1),0).yw,texelFetch(heights,i+1,0).yw,f.x),f.y); } vec2 top(vec2 p){return mix(baseTop(tHa,p),baseTop(tH,p),uMix)+vec2(spadeAt(p).x,0.);}`;
-const WALL_V = (PREC) => `${PREC} in vec3 position,normal; in vec2 aL; uniform mat4 viewMatrix,projectionMatrix; ${TOP} out vec3 vP,vN; out vec2 vL,vT; void main(){ vP=position; vN=normal; vL=aL; vT=top(position.xz); gl_Position=projectionMatrix*viewMatrix*vec4(vP,1.); }`;
-export const WALL_F = (X) => `${X.COMMON}${X.SHADOW}${LAMP} in vec3 vP,vN; in vec2 vL,vT; out vec4 o; uniform sampler2D tLight,tSoil,tSoil0; uniform sampler2DArray tMat;
+const WALL_V = (PREC) => `${PREC} in vec3 position,normal; in vec2 aL; uniform mat4 viewMatrix,projectionMatrix; ${TOP} out vec3 vP,vN; out vec2 vL,vT; out float vDelta; void main(){ vP=position; vN=normal; vL=aL; vT=top(position.xz); vDelta=spadeAt(position.xz).x; gl_Position=projectionMatrix*viewMatrix*vec4(vP,1.); }`;
+export const WALL_F = (X) => `${X.COMMON}${X.SHADOW}${LAMP}${GEO_GLSL} in vec3 vP,vN; in vec2 vL,vT; in float vDelta; out vec4 o; uniform sampler2D tLight,tSoil,tSoil0; uniform sampler2DArray tMat;
 vec4 tri(vec3 q, vec3 w, float l){ return texture(tMat,vec3(q.zy,l))*w.x+texture(tMat,vec3(q.xz,l))*w.y+texture(tMat,vec3(q.xy,l))*w.z; }
 vec3 bump(vec3 q, vec3 w, float l){ vec2 x=texture(tMat,vec3(q.zy,l)).xy*2.-1.,y=texture(tMat,vec3(q.xz,l)).xy*2.-1.,z=texture(tMat,vec3(q.xy,l)).xy*2.-1.; return vec3(y.x*w.y+z.x*w.z,x.y*w.x+z.y*w.z,y.y*w.y+x.x*w.x); }
 void main(){ float over=vP.y-vT.x; if(over>-.012+.45*uWinter*smoothstep(0.,.3,uPile.x)) discard; float dist=length(vP-uCam); vec3 V=(uCam-vP)/dist, g=normalize(vN), w=pow(abs(g),vec3(5.)); w/=w.x+w.y+w.z; vec2 uv=vP.xz/${W}+.5;
   vec4 n1=texture(tNoise,vP.xz*.043+vP.y*.031), n2=texture(tNoise,vP.zy*.11+vP.x*.07); vec4 so=texture(tSoil0,uv), sp=texture(tSoil,uv); so.rgb=mix(so.rgb,sp.rgb,smoothstep(.02,.15,sp.a)*step(-over,sp.a+.1)); float jt=(n2.r-.5)*.5+(n1.g-.5)*.3;
-  float earth=smoothstep(.22,-.22,-over-max(vT.y,.10)-jt*1.1); bool lime=so.a+jt*.4<.5;
-  vec3 c=vec3(0.), b=vec3(0.); float hx=.5;
-  if(earth<.99){ vec3 q=vP*.21; float l=lime?9.:0.; vec4 r=tri(q,w,l), s=tri(q*2.7+.4,w,l); r=mix(r,s,.35); hx=r.z; float strat=.5+.5*sin(vP.y*2.1+n1.r*4.+r.z*1.5); c=lime?mix(vec3(.135,.108,.080),vec3(.47,.41,.32),clamp(r.z*.8+r.w*.4-.12+strat*.14,0.,1.)):mix(vec3(.052,.049,.050),vec3(.25,.235,.22),clamp(r.z*.8+r.w*.35-.10+strat*.13,0.,1.)); c=mix(c,c*vec3(1.22,.95,.70),smoothstep(.48,.72,n2.g)*.6); b=bump(q,w,l)*.95+bump(q*2.7+.4,w,l)*.4; }
-  if(earth>.01){ bool clay=so.r+jt>.5, sand=so.g+jt>.6, grav=so.b+jt>.6; float l=grav?8.:clay?7.:sand?1.:3.; vec3 q=vP*.33; vec4 r=tri(q,w,l); vec3 e=sand?mix(vec3(.36,.27,.16),vec3(.56,.45,.30),r.w):clay?mix(vec3(.075,.027,.013),vec3(.28,.12,.06),clamp(r.z*.8+r.w*.4-.1,0.,1.)):mix(vec3(.058,.040,.027),vec3(.200,.145,.096),clamp(r.z*.8+r.w*.35,0.,1.)); e*=1.-.45*smoothstep(-.5,-.05,over); c=mix(c,e,earth); b=mix(b,bump(q,w,l)*.8,earth); hx=mix(hx,r.z,earth); }
+  int id=stratum(vP.xz,max(0.,-over-vDelta),vT.y,textureLod(tSoil0,uv,0.));
+  float layer=id==1?1.:id==2?7.:id==3?8.:id==4?9.:id>=5?0.:3.;
+  vec3 q=vP*(id>=4?.21:.36);
+  vec4 r=tri(q,w,layer);
+  float hx=r.z;
+  vec3 b=bump(q,w,layer)*.86;
+  vec3 c=sedimentColor(id,id==1?r.w:r.z);
+  if(id>=4){
+    float vein=.5+.5*sin(vP.y*3.8+n1.r*4.+r.z*1.5);
+    vec3 tint=id==4?vec3(.58,.51,.39):id==5?vec3(.31,.30,.29):vec3(.115,.128,.15);
+    c=tint*(.29+.78*r.z+.24*r.w+.13*vein);
+  }
+  c*=.87+.2*n2.g;
   float damp=smoothstep(.35,.75,n1.b*.5+n2.r*.6+max(0.,g.y)*.10); c*=mix(1.,.62,damp); vec3 n=normalize(g+b*(1.-smoothstep(25.,70.,dist))); float cav=.45+.75*smoothstep(.05,.65,hx), sky_=pow(vL.x,1.7)*(.45+.55*vL.x);
   if(uWinter>.5&&over>-.02) c=mix(c,vec3(.62,.70,.80),smoothstep(-.02,.05,over));
   float li=texture(tLight,uv).x, sun=smoothstep(.72,.97,vL.x)*max(dot(n,uSun),0.); if(sun>.001) sun*=li*treeShadow(vP,g,2.2);
