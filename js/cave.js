@@ -123,7 +123,7 @@ export class Cave {
     for (const l of this.links) if (l.q) { const v = l.q / Math.max(0.15, Math.min(l.a.w + l.b.w, 2) / 2), f = l.b.i > l.a.i ? 'vx' : 'vz'; l.a[f] += v / 2; l.b[f] += v / 2; }
     return this.wet = wet;
   }
-  level(s) { return s.f + Math.min(s.w, (s.top ?? s.c) - s.f); }
+  level(s) { return s.f + (s.open ? s.w : Math.min(s.w, (s.top ?? s.c) - s.f)); }
   volume() { let v = 0; for (const L of this.cols.values()) for (const s of L) v += s.w; return v; }
   // Насколько далеко потолок от опоры. Опора это стена, уступ свода ниже на 0.7 м или крепь
   reach() {
@@ -210,9 +210,28 @@ const Mesh_ = new Uint8Array(18 ** 3), Vert_ = new Int32Array(17 ** 3), E_ = new
 
 // Кирка: какой кусок вырубит удар. o глаза, feet высота ног, p куда попали. Ход держит пол вровень с ногами, вверх и вниз идёт пандусом
 export function bite(cave, o, d, feet, p, hard, strong) {
-  const r = (hard ? 0.62 : 0.95) * (strong ? 1.25 : 1), flat = hyp(d.x, d.z) || 1e-3, tilt = d.y / flat;
-  if (Math.abs(d.y) > 0.82) return cave.ball(p.x + d.x * 0.3, p.y + d.y * 0.3, p.z + d.z * 0.3, Math.max(0.95, r)); // шахта вниз или вверх: узкую не рубим, в неё не пролезть
-  const slope = Math.abs(tilt) < 0.35 ? 0 : clamp(tilt * 0.75, -0.6, 0.6), R = Math.max(0.98, r); let v = 0; for (const k of [-0.4, 0.35]) { const x = p.x + d.x / flat * k, z = p.z + d.z / flat * k, far = hyp(x - o.x, z - o.z); if (k > 0 || far > 0.3) v += cave.hall(x, feet + slope * far, z, R, 2.25); } return v; // два захода, чтобы у начала хода не осталось узкого горла
+  // Грани скола ориентированы по направлению удара. Неровности привязаны
+  // к породе, поэтому повторный удар не меняет уже открывшиеся стенки.
+  const shaft = Math.abs(d.y) > .82, flat = hyp(d.x,d.z);
+  const dx = flat > .01 ? d.x/flat : 1, dz = flat > .01 ? d.z/flat : 0;
+  const tilt = d.y/Math.max(.01,flat);
+  const slope = Math.abs(tilt)<.35 ? 0 : clamp(tilt*.75,-.6,.6);
+  const reach = strong ? 1.12 : hard ? .91 : .99;
+  const base = shaft ? p.y+d.y*.25 : feet+slope*hyp(p.x-o.x,p.z-o.z);
+  return cave.shape(p.x-1.8,base-1.7,p.z-1.8,p.x+1.8,base+3.2,p.z+1.8,(x,y,z)=>{
+    const a=x-p.x,b=z-p.z;
+    const u=a*dx+b*dz, v=b*dx-a*dz;
+    const seam=.19*noise(x*1.45,y*.9,z*1.45)+.075*noise(x*3,y*3,z*3);
+    const h=y-base;
+    if(shaft){
+      const w=Math.abs(v+.12*h), l=Math.abs(u-.14*d.y);
+      return Math.min(.79-w,.88-l,1.32-.82*w-.84*l,reach-Math.abs(h),
+        1.28-.68*Math.abs(h)-.65*w-.33*l)+seam;
+    }
+    const up=h-slope*u, side=Math.abs(v+.10*(up-1));
+    const wall=Math.min(.85-side,reach+.17-u,.99+u,1.40-.75*side-.77*Math.abs(u));
+    return Math.min(up, Math.min(wall,2.23-up,2.56-up-.76*side)+seam);
+  });
 }
 
 // Природные пещеры: вход в склоне, извилистый ход, залы, иногда озеро. env: ground(x, z), soil(x, z) толщина рыхлого слоя, dry(x, z), free(x, z) нет ли тут деревьев и построек, half
