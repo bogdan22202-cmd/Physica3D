@@ -15,9 +15,22 @@ export function caveWorld(G) {
   const read = (x, z, c) => { const q = inside(x, z); if (!q) return null; const A = P.A, n = P.n * 4, k = q.k * 4 + c; return (A[k] * (1 - q.f) + A[k + 4] * q.f) * (1 - q.t) + (A[k + n] * (1 - q.f) + A[k + n + 4] * q.f) * q.t; };
   const bed = (x,z) => read(x,z,0) ?? G.ground(x,z);
   const depthAt = (x,z) => read(x,z,1);
+  // На берегу интерполяция глубины даёт воду даже высоко над морем.
+  // Ограничиваем её отметкой свободной поверхности только мокрых узлов.
+  function shore(x,z){
+    const q=inside(x,z), d=depthAt(x,z);
+    if(!q || d<=.03)return 0;
+    let level=0, total=0;
+    for(const i of [0,1])for(const j of [0,1]){
+      const a=4*(q.k+i+j*P.n), w=(i?q.f:1-q.f)*(j?q.t:1-q.t);
+      if(P.A[a+1]>.03){level+=w*(P.A[a]+P.A[a+1]);total+=w;}
+    }
+    return total?Math.max(0,Math.min(d,level/total-bed(x,z))):0;
+  }
   const ground = (x, z) => bed(x,z) + (sim?.earth?.at(x,z) || 0);
   const cell = (x, z) => P ? (clamp(Math.floor((z + WORLD / 2) / L) - P.j, 0, P.n - 1) * P.n + clamp(Math.floor((x + WORLD / 2) / L) - P.i, 0, P.n - 1)) : -1;
   const loose = (x, z) => P ? P.A[cell(x, z) * 4 + 3] : 2; // толщина рыхлого слоя
+  const sandy = (x,z) => (G.materialAt?.(x,z)?.[1] || 0)>.60;
   const soft = (s) => (s.h ?? ground(s.x, s.z)) - s.c < Math.max(0.1, loose(s.x, s.z));
   const F = (x, y, z) => Math.max(cave.sd(x, y, z), y - ground(x, z)); // воздух пещеры и воздух над землёй вместе
   const under = () => S.walk && S.under, who = () => S.walk ? me : G.orb; // вокруг чего считаем: человек или точка под камерой
@@ -42,10 +55,24 @@ export function caveWorld(G) {
   }
   // Грунтовые воды: у рек и моря стоят вровень с ними, в стороне глубже
   function tables() { const n = P.n, A = P.A, T = table?.length === n * n ? table : table = new Float32Array(n * n), d = 0.22 * L; for (let k = 0; k < n * n; k++) T[k] = Math.max(-0.4, A[k * 4 + 1] > 0.08 ? A[k * 4] + A[k * 4 + 1] : A[k * 4] - 26); for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) { const k = j * n + i; if (i) T[k] = Math.max(T[k], T[k - 1] - d); if (j) T[k] = Math.max(T[k], T[k - n] - d); } for (let j = n - 1; j >= 0; j--) for (let i = n - 1; i >= 0; i--) { const k = j * n + i; if (i < n - 1) T[k] = Math.max(T[k], T[k + 1] - d); if (j < n - 1) T[k] = Math.max(T[k], T[k + n] - d); } }
+  const sources=new Map();
+  function sourceAt(x,z){
+    const q=inside(x,z);
+    if(!q)return {left:0};
+    let k=q.k, best=0;
+    for(const i of [0,1])for(const j of [0,1]){
+      const a=q.k+i+j*P.n;
+      const volume=P.A[4*a+1]*(i?q.f:1-q.f)*(j?q.t:1-q.t);
+      if(volume>best){best=volume;k=a;}
+    }
+    if(!sources.has(k))sources.set(k,{k,left:Math.max(0,P.A[4*k+1])*L*L});
+    return sources.get(k);
+  }
   const env = { outside: (x, z) => { const k = cell(x, z); if(k<0)return null;
-      const h=ground(x,z), d=Math.max(0,(depthAt(x,z)??0)+(sim.earth?.at(x,z,sim.earth.water)||0));
-      return {h,d}; }, table: (x, z) => { const k = cell(x, z); return k < 0 || !table || table.length !== P.n * P.n ? -99 : Math.min(table[k], P.A[k * 4] + P.A[k * 4 + 1]); }, soft,
-    give: (x, z, v) => { const k = cell(x, z); if (k < 0) return; const m = v / (L * L); P.A[k * 4 + 1] = Math.max(0, P.A[k * 4 + 1] + m); const q = (P.j + Math.floor(k / P.n)) * sim.N + P.i + k % P.n; sinks.set(q, (sinks.get(q) || 0) + m); } };
+      const h=ground(x,z), delta=sim.earth?.at(x,z,sim.earth.water)||0;
+      const d=delta ? Math.max(0,depthAt(x,z)+delta) : shore(x,z);
+      return {h,d,source:d>.03?sourceAt(x,z):null}; }, table: (x, z) => { const k = cell(x, z); return k < 0 || !table || table.length !== P.n * P.n ? -99 : Math.min(table[k], P.A[k * 4] + P.A[k * 4 + 1]); }, soft,
+    give: (x, z, v, source) => { const k = v<0 && source ? source.k : cell(x, z); if (k < 0) return; const m = v / (L * L); P.A[k * 4 + 1] = Math.max(0, P.A[k * 4 + 1] + m); const q = (P.j + Math.floor(k / P.n)) * sim.N + P.i + k % P.n; sinks.set(q, (sinks.get(q) || 0) + m); } };
   function flush(all = false) { if (!sinks.size) return; const out = []; for (const [q, m] of sinks) if (all || Math.abs(m) > 2e-4) { out.push([q % sim.N, Math.floor(q / sim.N), m]); sinks.delete(q); } if (out.length) sim.sink(out); }
   const near = (x, z, r = 30) => clamp(1 - hyp(x - me.x, z - me.z) / r, 0, 1);
   function dust(x, y, z, n, floor, k = 1) { for (let i = 0; i < n; i++) { const a = Math.random() * 6.28, v = 1.6 * k * Math.random(); G.view().dust.emit({ x, y, z, vx: Math.cos(a) * v, vz: Math.sin(a) * v, vy: 0.5 * Math.random(), size: 0.35 + 0.5 * k * Math.random(), grow: 0.9, life: 1.6 + 2 * Math.random(), alpha: 0.45, sink: 0.3, drag: 1.8, floor, color: [0.30, 0.25, 0.20] }); } }
@@ -77,9 +104,10 @@ export function caveWorld(G) {
       const cover = s.h - s.c;
       const load = cover < 3 ? Math.min(1.5, loads.get(s.i * 8192 + s.k) || 0) * (1 - cover / 3) : 0;
       const rock = layer(s.x, s.c, s.z, cover);
+      if(soft(s) && sandy(s.x,s.z))return {span:rock.span,load,sand:true};
       return load ? { span: rock.span, load } : rock;
     }
-    const q = cave.strain(dt, soft, Math.random, roof); if (!q) return; if (q.warn) { const w = q.warn, k = near(w.x, w.z, 14); if (!k || performance.now() < warnT) return; warnT = performance.now() + 900 + 1400 * Math.random(); sound.hit('stone', k * 0.5); sound.hit('creak', k * 0.4, 0.1); G.view().held.burst(w.x, w.c - 0.05, w.z, soft(w) ? DIRT : ROCK, 7, 0.5, 0.03, w.f); if (hyp(w.x - me.x, w.z - me.z) < 5 && performance.now() > saidT) { saidT = performance.now() + 9000; tip('Свод трещит! Уходи или поставь крепь'); navigator.vibrate?.([60, 50, 60]); } return; }
+    const q = cave.strain(dt, soft, Math.random, roof); if (!q) return; if (q.warn) { const w = q.warn, k = near(w.x, w.z, 14); if (!k || performance.now() < warnT) return; warnT = performance.now() + 900 + 1400 * Math.random(); sound.hit('stone', k * 0.5); sound.hit('creak', k * 0.4, 0.1); G.view().held.burst(w.x, w.c - 0.05, w.z, soft(w) ? DIRT : ROCK, 7, 0.5, 0.03, w.f); if (hyp(w.x - me.x, w.z - me.z) < 5 && performance.now() > saidT) { saidT = performance.now() + 9000; tip(soft(w) && sandy(w.x,w.z) ? 'Песок осыпается! Поставь крепь или отойди' : 'Свод трещит! Уходи или поставь крепь'); navigator.vibrate?.([60, 50, 60]); } return; }
     const s = q.fall, earth = soft(s), f = cave.fall(s, s.h), k = near(f.x, f.z, 60); sound.hit('thud', k); sound.hit('roar', k * 0.6); sound.hit('stone', k, 0.12); G.view().held.burst(f.x, f.y, f.z, earth ? DIRT : ROCK, 40, 1.6, 0.09, f.f); dust(f.x, f.f + 0.8, f.z, 14, f.f, 1.6); kick(0.05 * near(f.x, f.z, 20)); trees(f.x, f.z, 2); G.changed();
     if (S.walk && hyp(f.x - me.x, f.z - me.z) < 1.5 && me.y < f.y && me.y > f.f - 3) { navigator.vibrate?.(300); const l = G.life(); if (l) l.hurt(clamp(f.v * (earth ? 9 : 16), 8, 45), 'cave'); tip(earth ? 'Тебя присыпало землёй! Ставь крепь через каждые два метра' : 'Свод рухнул! Широкие залы держит только крепь'); }
     else if (k > 0.4) tip(f.open ? 'Свод рухнул до самого верха: теперь тут провал' : 'Рядом обвалился свод');
@@ -181,14 +209,15 @@ export function caveWorld(G) {
       if (!p || cave.empty && !earth?.cells.size && !(S.walk && S.hand === 'pick')) return;
       refresh(dt || 0.016);
       if(!inside(p.x,p.z))return;
+      if(earth?.settle(dt,p.x,p.z,bed,shore,sandy))G.changed();
       if(earth?.cells.size && (earth.lastPatch!==P || earth.rev!==earth.checked)){
-        earth.flood(p.x,p.z,bed,depthAt);
+        earth.flood(p.x,p.z,bed,depthAt,shore);
         if(earth.rev!==earth.checked) oldT=5;
         earth.checked=earth.rev; earth.lastPatch=P;
       }
       if(cave.empty)return;
       oldT += dt; if (cave.rev !== cave.builtRev || hyp(cave.bx - p.x, cave.bz - p.z) > 12 || oldT > 4 && cave.spans.length) { oldT = 0; cave.build(p.x, p.z, R, ground); } else if (cave.propRev !== api.prop_) { cave.light(); cave.lit = (cave.lit || 0) + 1; } api.prop_ = cave.propRev; if (!cave.spans.length || !(dt > 0)) return;
-      if ((tableT -= dt) <= 0) { tableT = 1.5; tables(); } if ((waterT += dt) >= 0.1) { cave.water(Math.min(waterT, 0.4), env); waterT = 0; cave.wetRev++; } if ((strainT += dt) >= 0.5) {
+      if ((tableT -= dt) <= 0) { tableT = 1.5; tables(); } if ((waterT += dt) >= 0.1) { sources.clear(); cave.water(Math.min(waterT, 0.4), env); waterT = 0; cave.wetRev++; } if ((strainT += dt) >= 0.5) {
         cave.ventilate();
         let relight = false;
         for (const p of cave.props) if (p.kind === 'torch') {
