@@ -63,7 +63,7 @@ export class Cave {
     const S = this.spans = [], Q = this.links = []; this.builtRev = this.rev; this.bx = x; this.bz = z;
     for (const L of this.cols.values()) { const a = L[0]; if (Math.abs(a.x - x) > R || Math.abs(a.z - z) > R) { for (const s of L) s.n = -1; continue; } for (const s of L) { s.n = S.length; s.links = 0; s.h = ground(s.x, s.z); s.open = s.c > s.h - 0.05; s.top = s.open ? Math.max(s.h, s.c) : s.c; S.push(s); } }
     for (const s of S) for (const [a, b] of [[1, 0], [0, 1]]) for (const t of this.cols.get(ck(s.i + a, s.k + b)) || []) { if (t.n < 0) continue; const lo = Math.max(s.f, t.f), hi = Math.min(s.top, t.top); if (hi - lo > 0.12) { Q.push({ a: s, b: t, lo, hi, q: 0 }); s.links++; t.links++; } }
-    this.light(); return S.length;
+    this.light(); this.ventilate(); return S.length;
   }
   // Свет неба затекает из проёмов, свет факелов расходится по ходам, а не сквозь породу
   light() {
@@ -71,7 +71,28 @@ export class Cave {
     this.near_ = near; const flow = (src, field, step) => { let Q = src; while (Q.length) { const next = []; for (const s of Q) { const N = near[s.n]; for (let i = 0; i < N.length; i += 2) { const t = N[i], v = step(s, t, N[i + 1]); if (v > t[field] + 0.01) { t[field] = v; next.push(t); } } } Q = next; } };
     for (const s of S) { s.sky = s.open ? 1 : 0; s.glow = 0; }
     flow(S.filter((s) => s.open), 'sky', (s, t, l) => s.sky * (s.open ? this.shaft(s, Math.min(l.hi, l.lo + 1.5)) : 1) * 0.89);
-    const T = []; for (const p of this.props) if (p.kind === 'torch') { const s = this.near(p.x, p.y, p.z); if (s && s.n >= 0) { s.glow = 1; T.push(s); } } flow(T, 'glow', (s) => s.glow - 1 / TORCH);
+    const T = []; for (const p of this.props) if (p.kind === 'torch' && !this.doused(p)) { const s = this.near(p.x, p.y, p.z); if (s && s.n >= 0) { s.glow = 1; T.push(s); } } flow(T, 'glow', (s) => s.glow - 1 / TORCH);
+  }
+  doused(p) {
+    const s = this.near(p.x, p.y, p.z);
+    return !!s && s.w > 0 && this.level(s) >= p.y + 0.32;
+  }
+  // Воздух проходит только по незатопленным соединениям. Считаем при смене уровня, не каждый кадр.
+  ventilate() {
+    const queue = [];
+    for (const s of this.spans) {
+      s.vent = s.open && this.level(s) < s.top - 0.1 ? 1 : 0;
+      if (s.vent) queue.push(s);
+    }
+    for (let i = 0; i < queue.length; i++) {
+      const s = queue[i], links = this.near_[s.n];
+      for (let j = 0; j < links.length; j += 2) {
+        const t = links[j], link = links[j + 1];
+        if (t.vent || link.hi - Math.max(this.level(s), this.level(t), link.lo) < 0.1) continue;
+        t.vent = s.vent * 0.975;
+        queue.push(t);
+      }
+    }
   }
   shaft(s, y) { return Math.exp(-Math.max(0, s.h - y - 1.5) / 7); }
   skyAt(x, y, z) { const s = this.near(x, y, z); return s ? s.sky * (s.open ? this.shaft(s, y) : 1) : 0; }
@@ -92,16 +113,36 @@ export class Cave {
     for (const l of this.links) if (l.q) { const v = l.q / Math.max(0.15, Math.min(l.a.w + l.b.w, 2) / 2), f = l.b.i > l.a.i ? 'vx' : 'vz'; l.a[f] += v / 2; l.b[f] += v / 2; }
     return this.wet = wet;
   }
-  level(s) { return s.f + Math.min(s.w, s.top - s.f); }
+  level(s) { return s.f + Math.min(s.w, (s.top ?? s.c) - s.f); }
   volume() { let v = 0; for (const L of this.cols.values()) for (const s of L) v += s.w; return v; }
   // Насколько далеко потолок от опоры. Опора это стена, уступ свода ниже на 0.7 м или крепь
   reach() {
     const S = this.spans; for (const s of S) { s.arm = 99; if (s.open) continue; let side = 0; const N = this.near_[s.n]; for (let i = 0; i < N.length; i += 2) { const t = N[i]; if (!t.open && t.c > s.c - 0.7) side++; else if (t.open) side++; } if (side < 4) s.arm = 0.5; for (const p of this.props) if (p.kind === 'post' && Math.abs(p.y1 - s.c) < 1.2 && hyp(p.x - s.x, p.z - s.z) < PROP) s.arm = 0; }
     let Q = S.filter((s) => s.arm < 9); while (Q.length) { const next = []; for (const s of Q) { const N = this.near_[s.n]; for (let i = 0; i < N.length; i += 2) { const t = N[i]; if (!t.open && s.arm + 1 < t.arm) { t.arm = s.arm + 1; next.push(t); } } } Q = next; }
   }
-  // Что трещит и что рухнуло. soft(s): потолок из земли. Природный камень, к которому не прикасались, стоит вечно
-  strain(dt, soft, dice = Math.random) {
-    this.reach(); let worst = null, warn = null; for (const s of this.spans) { if (s.open || !this.cut.has(ck(s.i, s.k))) continue; const earth = soft(s), lim = (earth ? SOFT : HARD) * (s.w > 0.5 && earth ? 0.8 : 1), over = s.arm - lim; if (over <= 0) { s.crack = Math.max(0, s.crack - dt); continue; } s.crack += dt * (0.6 + 0.8 * dice()) * Math.min(2.5, 0.8 + over); if (!warn || s.crack > warn.crack) warn = s; if (s.crack > 6 && (!worst || s.arm > worst.arm)) worst = s; }
+  // Нетронутые своды проверяем только при подмыве или новой нагрузке сверху.
+  strain(dt, soft, dice = Math.random, geology = null) {
+    this.reach();
+    let worst = null, warn = null;
+    for (const s of this.spans) {
+      if (s.open) continue;
+      const cut = this.cut.has(ck(s.i, s.k)), earth = soft(s);
+      const rock = geology?.(s), load = rock?.load || 0;
+      const flow = Math.hypot(s.vx || 0, s.vz || 0);
+      const wash = s.w > 0.25 ? clamp((flow - 0.35) / 2, 0, 1) : 0;
+      const thin = s.h - s.c < 3;
+      if (!cut && !(thin && (wash > 0 || load > 0))) {
+        s.crack = Math.max(0, s.crack - dt);
+        continue;
+      }
+      const span = earth ? SOFT : rock?.span ?? HARD;
+      const lim = span * (s.w > 0.5 && earth ? 0.8 : 1) / (1 + load + wash * (earth ? 0.55 : 0.25));
+      const over = s.arm - lim;
+      if (over <= 0) { s.crack = Math.max(0, s.crack - dt); continue; }
+      s.crack += dt * (0.6 + 0.8 * dice()) * Math.min(2.5, 0.8 + over);
+      if (!warn || s.crack > warn.crack) warn = s;
+      if (s.crack > 6 && (!worst || s.arm > worst.arm)) worst = s;
+    }
     return worst ? { fall: worst } : warn ? { warn } : null;
   }
   // Кусок свода падает: сверху пустота, на полу куча, порода никуда не девается
@@ -135,12 +176,19 @@ export class Cave {
   restore(q) { if (!q) return; for (const K of [...this.chunks.keys(), ...q.chunks.keys()]) if (this.chunks.get(K) !== q.chunks.get(K)) { const cy = K % 64, r = K - cy; for (const a of [-65536, 0, 65536]) for (const b of [-64, 0, 64]) for (const c of [-1, 0, 1]) this.dirty.add(r + a + b + cy + c); } Object.assign(this, q); this.own = new Set(); this.rev++; this.propRev++; }
   save() {
     if (this.packed?.chunks !== this.chunks || this.packed.rev !== this.rev) { const K = [...this.chunks.keys()], out = []; for (const k of K) { const c = this.chunks.get(k); for (let i = 0; i < 4096;) { let n = 1; while (n < 255 && i + n < 4096 && c[i + n] === c[i]) n++; out.push(n, c[i]); i += n; } } this.packed = { chunks: this.chunks, rev: this.rev, keys: Float64Array.from(K), data: Uint8Array.from(out) }; } // стены меняются редко, вода всегда
-    const W = []; for (const L of this.cols.values()) for (const s of L) if (s.w > 0.01) W.push(s.x, s.f, s.z, s.w); return { v: 1, keys: this.packed.keys, data: this.packed.data, water: Float32Array.from(W), cut: Float64Array.from(this.cut), props: this.props.map((p) => ({ ...p })), fangs: this.fangs.map((q) => ({ ...q })), sites: this.sites };
+    const W = []; for (const L of this.cols.values()) for (const s of L) if (s.w > 0) W.push(s.x, s.f, s.z, s.w); return { v: 1, keys: this.packed.keys, data: this.packed.data, water: Float32Array.from(W), cut: Float64Array.from(this.cut), props: this.props.map((p) => ({ ...p })), fangs: this.fangs.map((q) => ({ ...q })), sites: this.sites };
   }
   load(s) {
     if (s?.v !== 1 || !s.keys || !s.data) return; let p = 0; for (const k of s.keys) { const c = new Uint8Array(4096); for (let i = 0; i < 4096 && p < s.data.length; p += 2) { c.fill(s.data[p + 1], i, i += s.data[p] || 4096); } this.chunks.set(k, c); const cy = k % 64 - 16, cz = Math.floor(k / 64) % 1024 - 512, cx = Math.floor(k / 65536) - 512, q = cx * 4096 + cz, l = this.tall.get(q); l ? l.push(cy) : this.tall.set(q, [cy]); this.dirty.add(k); }
     for (const q of this.tall.keys()) { const cz = ((q % 4096) + 6144) % 4096 - 2048, cx = Math.round((q - cz) / 4096); this.columns(cx * 8, cz * 8, cx * 8 + 7, cz * 8 + 7); }
-    const W = s.water || []; for (let i = 0; i + 3 < W.length; i += 4) { const t = this.at(W[i], W[i + 1] + 0.05, W[i + 2]); if (t) t.w = W[i + 3]; } this.cut = new Set(s.cut || []); this.props = (s.props || []).slice(); this.fangs = (s.fangs || []).slice(); this.sites = s.sites || []; this.rev++; this.propRev++;
+    // at() допускает погрешность для ходьбы. В сохранении высота пола однозначно задаёт этаж.
+    const W = s.water || [];
+    for (let i = 0; i + 3 < W.length; i += 4) {
+      const floors = this.cols.get(ck(Math.floor(W[i]), Math.floor(W[i + 2])));
+      const t = floors?.find(q => Math.abs(q.f - W[i + 1]) < 0.001) ?? this.at(W[i], W[i + 1] + 0.05, W[i + 2]);
+      if (t && Number.isFinite(W[i + 3])) t.w += Math.max(0, W[i + 3]);
+    }
+    this.cut = new Set(s.cut || []); this.props = (s.props || []).slice(); this.fangs = (s.fangs || []).slice(); this.sites = s.sites || []; this.rev++; this.propRev++;
   }
 }
 const Mesh_ = new Uint8Array(18 ** 3), Vert_ = new Int32Array(17 ** 3), E_ = new Float32Array(8), EDGES = [[0, 1], [2, 3], [4, 5], [6, 7], [0, 2], [1, 3], [4, 6], [5, 7], [0, 4], [1, 5], [2, 6], [3, 7]];
