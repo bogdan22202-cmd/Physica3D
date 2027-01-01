@@ -1,0 +1,44 @@
+import assert from 'node:assert/strict';
+import {Earth, STEP, CAP, WALL, LOAD, SIDE, RADIUS} from '../js/earth.js';
+import {Sim} from '../js/sim.js';
+import {copyManual} from '../js/manual.js';
+import {partBack} from '../js/build.js';
+
+const volume=e=>[...e.cells.values()].reduce((a,b)=>a+b,0);
+for (const [x,z] of [[0,0],[-600.341,-1165.817],[2111.034,78.12],[-.125,.125]]) {
+  const e=new Earth(), stock=copyManual().stock;
+  assert.equal(stock.soil,0);
+  assert(!e.move(x,z,stock,true));
+  for(let n=1;n<=3;n++){
+    assert(e.move(x,z,stock,false));
+    assert.equal(volume(e),-n*LOAD);
+    assert.equal(stock.soil,n);
+  }
+  assert(e.at(x,z)<-.24);
+  assert.equal(e.at(x+RADIUS+STEP,z),0);
+  const saved=copyManual(structuredClone({earth:e.save(),stock}));
+  const again=new Earth(saved.earth);
+  assert.equal(again.at(x,z),e.at(x,z));
+  assert.equal(saved.stock.soil,3);
+  const tex={image:{data:new Uint8Array(4*SIDE*SIDE)}};
+  again.upload(tex,{set(){}},x,z);
+  assert(tex.image.data.some((v,i)=>i%4===1 && v===255));
+  for(let n=0;n<3;n++) assert(again.move(x+3,z,saved.stock,true));
+  assert.equal(volume(again),0);
+  assert(again.at(x+3,z)>.24);
+  assert.equal(saved.stock.soil,0);
+  for(let n=0;n<3;n++) assert(e.move(x,z,stock,true));
+  assert.equal(e.at(x,z),0);
+  assert(e.cells.size>0,'след лопаты сохраняется после засыпки');
+}
+const e=new Earth(),stock={soil:0};
+for(let i=0;i<CAP;i++)assert(e.move(i*2,0,stock,false));
+assert(!e.move(0,5,stock,false));assert.equal(stock.soil,CAP);
+while(e.move(0,5,stock,true)){}
+assert(e.at(0,5)<=1.2);
+assert.equal(volume(e),-stock.soil*LOAD);
+const sim={wood:0,stock:{soil:WALL-1}},wall={kind:'panel',mat:'earth'};
+assert(!Sim.prototype.pay.call(sim,wall));assert.equal(sim.stock.soil,WALL-1);
+sim.stock.soil++;assert(Sim.prototype.pay.call(sim,wall));
+assert.equal(sim.stock.soil,0);assert.equal(partBack(wall),0);
+console.log('OK: лопата, перенос, высота, трава, сохранение, земляная стена');
