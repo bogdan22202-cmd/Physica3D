@@ -1,3 +1,5 @@
+import {atlas} from './atlas.js';
+import {blast,shock} from './blast.js';
 import {trajectory,meteorView,range,shockRadius} from './meteor.js';
 import {startGraphics,lightURL,warmGPU,recoveryGrid,recoveryDpr} from './graphics.js';
 import {bins,rocks} from './geology.js';
@@ -176,12 +178,12 @@ function stopImpact(){
 function chooseTarget(kind){
   if(!S.ready||life)return;
   if(targeting?.kind===kind)return cancelTarget();
-  if(kind==='meteor'&&meteor)return tip('Дождись конца удара');
+  if(kind!=='spawn'&&meteor)return tip('Дождись конца удара');
   resetInput();
   if(S.walk)setWalk(false,false);
   editor(false);fly=null;sound.start();$('menu').hidden=true;
   targeting={kind};
-  $('aimText').textContent=kind==='meteor'?'Нажми на место удара':'Нажми, где появиться';
+  $('aimText').textContent=kind!=='spawn'?'Нажми на место удара':'Нажми, где появиться';
   $('aimMode').hidden=false;
 }
 async function targetPoint(px,py){
@@ -200,9 +202,10 @@ async function targetPoint(px,py){
     if(req.kind==='spawn'){
       me.x=x;me.z=z;me.look=orb.yaw;setWalk(true,false);me.y=y+.05;me.pitch=-.22;
     }else{
-      meteor=trajectory(x,y,z,world.L);
+      const energy=Number($('blastPower').value);
+      meteor=req.kind==='blast'?blast(x,y,z,world.L,energy):trajectory(x,y,z,world.L,Math.random,energy);
       showMeteor ||= meteorView(view);
-      tip('Метеорит · '+Math.round(meteor.angle*180/Math.PI)+'°');
+      tip(meteor.radial?'Взрыв · ×'+energy:'Метеорит · '+Math.round(meteor.angle*180/Math.PI)+'°');
     }
   }catch(e){console.error(e);tip('Не удалось выбрать точку');}
   finally{req.busy=false;}
@@ -230,6 +233,12 @@ function tickMeteor(dt){
     }
     sim.syncFelled();sim.markManual();
     sound.hit('roar');sound.hit('thud');
+  }
+  if(m.time>=0){
+    const reach=Math.min(2.5,shockRadius(m.time))*m.radius;
+    const dist=Math.hypot(me.x-m.x,me.z-m.z);
+    if(S.walk&&dist>(m.passed??-1)&&dist<=reach)kick(.008*(1-dist/(2.5*m.radius)));
+    shock(sim,m,view.rocks.L,reach);
   }
   if(m.front?.length){
     const radius=shockRadius(m.time)*m.radius;
@@ -1171,8 +1180,22 @@ function resetInput(){
   S.swing=null;S.queue=false;S.hydroTap=null;use(false);
 }
 addEventListener('blur', resetInput);
+const toggleAtlas=atlas(()=>S.ready&&mode==='creative'&&sim&&view?{
+  sim,weather:view.weather,air:thawMode?4:year.air(seasonLong()),hour,winter:winterMode,point:S.walk?me:orb
+}:null);
+function openAtlas(){
+  if(mode!=='creative'||!S.ready)return;
+  resetInput();cancelTarget();$('menu').hidden=true;editor(false);
+  if(document.pointerLockElement)document.exitPointerLock();
+  toggleAtlas();
+}
+$('atlasB').onclick=openAtlas;
 addEventListener('keydown', (e) => {
   if (catalog.open) return;
+  if(e.code==='KeyM'&&!e.repeat&&!e.ctrlKey&&!e.altKey&&!e.metaKey&&!e.target.matches?.('input,textarea,select')){
+    openAtlas();return;
+  }
+  if($('geoAtlas').open)return;
   if (e.code === 'Escape') { $('menu').hidden = true; pack(false); cancelHydro(); return; }
   if (e.target.matches?.('select,input,button') || !S.ready || life?.dead) return;
   if (!$('menu').hidden || !$('pack').hidden) {
@@ -1289,6 +1312,7 @@ function speedReport() {
 }
 $('speedCopy').addEventListener('click', async () => { const t = speedReport(); try { await navigator.clipboard.writeText(t); tip('Скопировано. Вставь в чат с Claude'); } catch { $('speedText').value = t; $('speedText').hidden = false; $('speedText').focus(); $('speedText').select(); } $('speedCopy').blur(); });
 function fpsUI() { if (!$("menu").hidden) segUI(); const L = pace.log.lines; $('speedLog').textContent = L.join('\n'); $('speedLog').hidden = $('speedCopy').hidden = !L.length; const p = pace; $('fps').textContent = p.fps ? `Нарисовано ${p.fps} кадров за секунду (экран ${Math.round(1000 / p.vs)} Гц)\nСамый долгий кадр ${p.gap} мс, чёткость ${Math.round(scale * 100)}%` : ''; const w = view.weather, v = Math.round(w.vec.z * 7); const near = w.tell(view.cam.position.x, view.cam.position.z); $('windV').textContent = `${NAME[year.name]}${pinned() ? '' : ', сезоны идут сами'}. ${KINDS[w.kind].name}. Ветер ${w.side}, ${v} м/с${near ? '. ' + near : ''}`; }
+$('blastB').addEventListener('click',()=>chooseTarget('blast'));
 $('meteorB').addEventListener('click',()=>chooseTarget('meteor'));
 $('cancelAim').addEventListener('click',cancelTarget);
 addEventListener('keydown',e=>{if(e.code==='Escape')cancelTarget();});

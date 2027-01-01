@@ -47,7 +47,7 @@ const renderer = {setRenderTarget(){}, setClearColor(){}, clear(){}, render(){}}
 const data = new Float32Array(64*64*4);
 const sim = new Sim(renderer,64,{data,veg:data,soil:new Uint8Array(4),
     shore:{n:1,data:new Uint16Array(4)},springs:[]});
-console.log(JSON.stringify({PROBE:sim.m.PROBE.fragmentShader,EROSION:sim.m.EROSION.fragmentShader,STIR:sim.m.STIR.fragmentShader,WETMAP:sim.m.WETMAP.fragmentShader,BRUSH:sim.m.BRUSH.fragmentShader,FLUX:sim.m.FLUX.fragmentShader,WATER:sim.m.WATER.fragmentShader}));
+console.log(JSON.stringify({CAST:sim.m.CAST.fragmentShader,ATLAS:sim.m.ATLAS.fragmentShader,PROBE:sim.m.PROBE.fragmentShader,EROSION:sim.m.EROSION.fragmentShader,STIR:sim.m.STIR.fragmentShader,WETMAP:sim.m.WETMAP.fragmentShader,BRUSH:sim.m.BRUSH.fragmentShader,FLUX:sim.m.FLUX.fragmentShader,WATER:sim.m.WATER.fragmentShader}));
 """],cwd=Path(__file__).resolve().parents[1]))
 progs = {}
 for name, src in sources.items():
@@ -93,6 +93,8 @@ def draw(name, outs, blast=None, ocean=1., **inputs):
     g.glUniform1i(loc('uBarriers'), gate)
     for s, v in [('L', L), ('dt', 1 / 15), ('uOcean', ocean)]:
         g.glUniform1f(loc(s), F(v))
+    if blast is None:
+        g.glUniform4f(loc('uBlast'),F(0),F(0),F(0),F(0))
     if blast is not None:
         x,z,r,age=blast
         g.glUniform4f(loc('uBlast'),F(x),F(z),F(r),F(age))
@@ -225,7 +227,7 @@ for center in (32, 3):
     ring=(np.hypot(x+.5-center,y+.5-center)*L>100)
     crest=0
     for step in range(600):
-        blast=(*hit[:3],(step+1)*.04*L) if (step+1)*.04*L<=28 else None
+        blast=(*hit[:3],(step+1)*.04*L) if (step+1)*.04*L<=72 else None
         draw('FLUX',[qb],blast,tA=aa,tQ=q,tV=v)
         draw('WATER',[ab,vb],blast,tA=aa,tQ=qb,tV=v)
         aa,ab,v,vb,q,qb=ab,aa,vb,v,qb,q
@@ -431,3 +433,45 @@ assert active[0]>.5 and active[1]>.2
 assert np.allclose(active, slide(3,-7,direction=1),atol=1e-5)
 for quiet in [slide(3,0), slide(1.25,7), slide(3,7,.1), slide(3,7,material=0)]:
     assert quiet[0]<.5, quiet
+
+# На 28-й секунде глубокое открытое море не должно сбрасывать гребень.
+sea = zero.copy()
+sea[:,:,0], sea[:,:,1] = -40, 40
+base = tex(sea)
+sea[:,:,1] += 1
+raised = tex(sea)
+def residual(age):
+    draw('WATER',[ab,vb],(0,0,60,age),tA=raised,tNative=base,tQ=empty,tV=empty,tShore=empty)
+    return read(ab)[32,32,1]-40
+assert residual(27.9)==residual(28.1)==1
+assert 0 < residual(66) < residual(55) < 1
+assert residual(72)==0
+
+# Проверка, что экран карты читает настоящий вектор скорости и ветер.
+velocity, wind = zero.copy(), zero.copy()
+velocity[:,:,:2] = [3,-2]
+wind[:,:,:2] = [-.5,.25]
+p = progs['ATLAS']
+g.glUseProgram(p)
+g.glUniform4f(g.glGetUniformLocation(p,b'uWind'),F(0),F(0),F(2),F(0))
+draw('ATLAS',[ab],tA=base,tV=tex(velocity),tWind=tex(wind))
+data = read(ab)
+assert np.allclose(data[32,10],[-40,40,3,-2])
+assert np.allclose(data[32,50],[-40,40,-1,.5])
+
+# Выделенный камням объём вычитается из вала. На нём остаётся смесь
+# песка и раздробленной породы. Вне зоны удара слой не меняется.
+earth, soil = zero.copy(), zero.copy()
+earth[:,:,0],earth[:,:,3],soil[:,:,1] = 25,4,1
+source = tex(earth)
+for name,outs in [('BRUSH',[ab,vb]),('CAST',[aa])]:
+    p = progs[name]
+    g.glUseProgram(p)
+    g.glUniform3f(g.glGetUniformLocation(p,b'uChips'),F(32),F(32),F(.6))
+    draw(name,outs,(0,0,60,0),tA=source,tSoil0=tex(soil),tSoil=empty,tG=empty)
+rim = read(aa)
+delta = (read(ab)[:,:,0].astype(float)-25).sum()
+assert abs(delta+.6)<.002, delta
+assert ((rim[:,:,1]>.05)&(rim[:,:,2]>.05)&(rim[:,:,3]>.1)).any()
+assert rim[0,0,3]==0
+print('OK: ocean recovery, atlas vectors, crater + stone volume')

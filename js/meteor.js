@@ -2,11 +2,12 @@ import * as T from '../lib/three.min.js';
 import {PREC} from './fullscreen.js';
 
 // Масштаб в метрах. Даже на грубой сетке должны поместиться дно и вал.
-export function trajectory(x,y,z,cell,random=Math.random){
+export function trajectory(x,y,z,cell,random=Math.random,energy=1){
   const azimuth=random()*Math.PI*2, angle=(32+random()*46)*Math.PI/180;
-  const radius=Math.max(60,cell*4.5), depth=radius*(.31+.17*Math.sin(angle));
+  const power=Math.max(.125,Math.min(4,Number(energy)||1)), scale=Math.cbrt(power);
+  const radius=Math.max(60*scale,cell*4.5), depth=Math.max(60,cell*4.5)*scale*(.31+.17*Math.sin(angle));
   const dx=Math.cos(azimuth),dz=Math.sin(azimuth);
-  return {x,y,z,dx,dz,angle,radius,depth,stretch:1+.42*Math.cos(angle),time:-1.85};
+  return {x,y,z,power,dx,dz,angle,radius,depth,stretch:1+.42*Math.cos(angle),time:-1.85};
 }
 export function position(m,t){
   const d=Math.max(0,-t)*m.radius*5;

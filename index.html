@@ -115,6 +115,7 @@
     <div class="pair"><span>Откуда</span><select id="tsuFrom" data-seg><option value="near">Ближний берег</option><option value="look">Куда смотрю</option><option value="any">Случайно</option></select></div>
     <div class="two"><button id="tsu" class="go">Пустить цунами</button><button id="mega" class="go mega">Мегацунами</button></div>
     <p id="tsuLast" hidden></p>
+    <button id="atlasB" class="wide">Карта и погода · M</button>
     <h3>Горы и небо</h3>
     <div class="cards">
       <button id="slide"><svg viewBox="0 0 24 24"><path d="M2 20 13 5l9 15M9 11l3 2 2-2 3 2M6 20h.01M10 18h.01M14 20h.01"/></svg>Лавина</button>
@@ -124,6 +125,11 @@
       <button id="boltB"><svg viewBox="0 0 24 24"><path d="M13 2 5 14h6l-1 8 8-12h-6z"/></svg>Молния</button>
       <button id="caveB"><svg viewBox="0 0 24 24"><path d="M2 20 8 7l4-3 5 4 5 12M8 20v-4a4 4 0 0 1 8 0v4"/></svg>К пещере</button>
     </div>
+    <label class="row">Сила удара <select id="blastPower">
+      <option value="0.125">×0,125</option><option value="0.5">×0,5</option>
+      <option value="1" selected>×1</option><option value="2">×2</option><option value="4">×4</option>
+    </select></label>
+    <button id="blastB" class="wide">Взрыв в точке</button>
     <button id="meteorB" class="wide">Вызвать метеорит</button>
     <h3>Размыв земли <b id="eroV"></b></h3>
     <input id="ero" type="range" min="0" max="3" step="1" aria-label="Размыв земли">
