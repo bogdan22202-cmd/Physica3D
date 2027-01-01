@@ -57,3 +57,41 @@ for (const cause of ['dry', 'wash', 'load', 'supported', 'deep']) {
   end.w = 0.004; assert(Math.abs(new Cave(d.save()).volume() - d.volume()) < 1e-5);
 }
 console.log('OK: подмыв, нагрузка, крепь, вентиляция, свет, тонкий слой воды');
+
+// Сухой устьевой столбик на склоне выше соседней отметки поверхности.
+{
+  const d = new Cave(); d.hall(0.5, 10, 0.5, 1.05); d.build(0, 0, 20, () => 9);
+  let gave = 0;
+  d.water(0.1, { ...dry, outside: () => ({h: 9, d: 0}), give: (x, z, v) => { gave += v; } });
+  assert.equal(gave, 0); assert(d.spans.every(s => s.w === 0));
+}
+{
+  const d = new Cave(); tunnel(d, 0, 8); d.build(0, 0, 20, flat);
+  d.spans[0].w = 1; d.water(0.1, dry);
+  const flow = d.links.map(l => l.q);
+  assert(flow.some(q => q !== 0));
+  d.build(1, 0, 20, flat);
+  assert.deepEqual(d.links.map(l => l.q), flow, 'течение при сдвиге окна');
+}
+{
+  const d = new Cave(); d.hall(0.5, 10, 0.5, 1.05); d.build(0.5, 0.5, 0.1, flat);
+  const s = d.spans[0], full = s.c - s.f;
+  const aquifer = { ...dry, table: () => s.c + 2 };
+  for (const excess of [0.5, 0.05]) {
+    const start = s.w = full + excess;
+    d.water(0.1, aquifer);
+    assert(excess > 0.2 ? s.w < start : s.w > start, 'направление фильтрации');
+  }
+}
+{
+  const d = room(7); d.build(3, 3, 60, flat);
+  let calls = 0; const reach = d.reach.bind(d);
+  d.reach = () => { calls++; reach(); };
+  const check = () => d.strain(0.5, () => false, () => 0.5);
+  for (let i = 0; i < 8; i++) check();
+  assert.equal(calls, 1);
+  d.props.push({kind:'post', x:3.5, z:3.5, y1:12.1}); d.propRev++;
+  check(); assert.equal(calls, 2); assert.equal(d.at(3.5, 11, 3.5).arm, 0);
+  d.build(3, 3, 60, flat); check(); assert.equal(calls, 3);
+}
+console.log('OK: сухой склон, течение, напор, пересчёт опор');
