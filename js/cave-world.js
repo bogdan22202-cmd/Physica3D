@@ -1,3 +1,4 @@
+import {layerAt,bins,rocks} from './geology.js';
 // Человек под землёй: связывает расчёт из cave.js с ходьбой, киркой, водой, звуком и сохранением.
 import { WORLD } from './island.js';
 import { Cave, bite } from './cave.js';
@@ -29,9 +30,14 @@ export function caveWorld(G) {
   }
   const ground = (x, z) => bed(x,z) + (sim?.earth?.at(x,z) || 0);
   const cell = (x, z) => P ? (clamp(Math.floor((z + WORLD / 2) / L) - P.j, 0, P.n - 1) * P.n + clamp(Math.floor((x + WORLD / 2) / L) - P.i, 0, P.n - 1)) : -1;
-  const loose = (x, z) => P ? P.A[cell(x, z) * 4 + 3] : 2; // толщина рыхлого слоя
-  const sandy = (x,z) => (G.materialAt?.(x,z)?.[1] || 0)>.60;
-  const soft = (s) => (s.h ?? ground(s.x, s.z)) - s.c < Math.max(0.1, loose(s.x, s.z));
+  const loose=(x,z)=>Math.max(0,read(x,z,3)??2);
+  function layer(x,y,z){
+    const fill=sim.earth?.cover(x,z,Math.max(0,ground(x,z)-y));
+    return fill||layerAt(x,z,Math.max(0,bed(x,z)-y),loose(x,z),G.materialAt?.(x,z));
+  }
+  const surface=(x,z)=>layer(x,ground(x,z),z);
+  const sandy=(x,z)=>surface(x,z).id===1;
+  const soft=s=>!layer(s.x,s.c,s.z).hard;
   const F = (x, y, z) => Math.max(cave.sd(x, y, z), y - ground(x, z)); // воздух пещеры и воздух над землёй вместе
   const under = () => S.walk && S.under, who = () => S.walk ? me : G.orb; // вокруг чего считаем: человек или точка под камерой
   function refresh(dt) {
@@ -71,7 +77,7 @@ export function caveWorld(G) {
   const env = { outside: (x, z) => { const k = cell(x, z); if(k<0)return null;
       const h=ground(x,z), delta=sim.earth?.at(x,z,sim.earth.water)||0;
       const d=delta ? Math.max(0,depthAt(x,z)+delta) : shore(x,z);
-      return {h,d,source:d>.03?sourceAt(x,z):null}; }, table: (x, z) => { const k = cell(x, z); return k < 0 || !table || table.length !== P.n * P.n ? -99 : Math.min(table[k], P.A[k * 4] + P.A[k * 4 + 1]); }, soft,
+      return {h,d,source:d>.03?sourceAt(x,z):null}; }, table: (x, z) => { const k = cell(x, z); return k < 0 || !table || table.length !== P.n * P.n ? -99 : Math.min(table[k], P.A[k * 4] + P.A[k * 4 + 1]); }, soft, seep:s=>layer(s.x,s.f,s.z).seep,
     give: (x, z, v, source) => { const k = v<0 && source ? source.k : cell(x, z); if (k < 0) return; const m = v / (L * L); P.A[k * 4 + 1] = Math.max(0, P.A[k * 4 + 1] + m); const q = (P.j + Math.floor(k / P.n)) * sim.N + P.i + k % P.n; sinks.set(q, (sinks.get(q) || 0) + m); } };
   function flush(all = false) { if (!sinks.size) return; const out = []; for (const [q, m] of sinks) if (all || Math.abs(m) > 2e-4) { out.push([q % sim.N, Math.floor(q / sim.N), m]); sinks.delete(q); } if (out.length) sim.sink(out); }
   const near = (x, z, r = 30) => clamp(1 - hyp(x - me.x, z - me.z) / r, 0, 1);
@@ -79,17 +85,6 @@ export function caveWorld(G) {
   // Земля провалилась или ушла из-под корней: дерево падает
   function trees(x, z, r) { for (const t of G.trees(x, z, r + 1)) { const y = G.base(t); if (cave.sd(t.x, y - 0.35, t.z) > 0.05 && cave.sd(t.x, y - 1, t.z) > 0 && sim.fellTree(t, y, Math.atan2(z - t.z, x - t.x))) { sim.lightDirty = 2; sound.hit('crack', near(x, z)); } } }
   // Пласты следуют карте пород острова. Предел пролёта указан в метрах от опоры.
-  const layers = [
-    { name: 'Известняк', span: 3.7, hits: 2, flint: 0.8 },
-    { name: 'Плотный камень', span: 4.6, hits: 2, flint: 0.55 },
-    { name: 'Базальт', span: 5.5, hits: 3, flint: 0.2 }
-  ];
-  function layer(x, y, z, cover) {
-    const base = G.materialAt?.(x, z)?.[3] ?? 0.45;
-    const strata = 0.16 * Math.sin(y * 0.62 + x * 0.025 + z * 0.018);
-    const strength = base + strata + Math.min(0.25, Math.max(0, cover - 5) * 0.012);
-    return layers[strength < 0.34 ? 0 : strength < 0.7 ? 1 : 2];
-  }
   function collapse(dt) {
     const loads = new Map();
     for (const p of sim.parts || []) {
@@ -104,16 +99,17 @@ export function caveWorld(G) {
       const cover = s.h - s.c;
       const load = cover < 3 ? Math.min(1.5, loads.get(s.i * 8192 + s.k) || 0) * (1 - cover / 3) : 0;
       const rock = layer(s.x, s.c, s.z, cover);
-      if(soft(s) && sandy(s.x,s.z))return {span:rock.span,load,sand:true};
+      if(!rock.hard)return {looseSpan:rock.span,load:load*rock.density/1600,sand:rock.id===1};
       return load ? { span: rock.span, load } : rock;
     }
-    const q = cave.strain(dt, soft, Math.random, roof); if (!q) return; if (q.warn) { const w = q.warn, k = near(w.x, w.z, 14); if (!k || performance.now() < warnT) return; warnT = performance.now() + 900 + 1400 * Math.random(); sound.hit('stone', k * 0.5); sound.hit('creak', k * 0.4, 0.1); G.view().held.burst(w.x, w.c - 0.05, w.z, soft(w) ? DIRT : ROCK, 7, 0.5, 0.03, w.f); if (hyp(w.x - me.x, w.z - me.z) < 5 && performance.now() > saidT) { saidT = performance.now() + 9000; tip(soft(w) && sandy(w.x,w.z) ? 'Песок осыпается! Поставь крепь или отойди' : 'Свод трещит! Уходи или поставь крепь'); navigator.vibrate?.([60, 50, 60]); } return; }
+    const q = cave.strain(dt, soft, Math.random, roof); if (!q) return; if (q.warn) { const w = q.warn, k = near(w.x, w.z, 14); if (!k || performance.now() < warnT) return; warnT = performance.now() + 900 + 1400 * Math.random(); sound.hit('stone', k * 0.5); sound.hit('creak', k * 0.4, 0.1); G.view().held.burst(w.x, w.c - 0.05, w.z, soft(w) ? DIRT : ROCK, 7, 0.5, 0.03, w.f); if (hyp(w.x - me.x, w.z - me.z) < 5 && performance.now() > saidT) { saidT = performance.now() + 9000; tip(layer(w.x,w.c,w.z).id===1 ? 'Песок осыпается! Поставь крепь или отойди' : 'Свод трещит! Уходи или поставь крепь'); navigator.vibrate?.([60, 50, 60]); } return; }
     const s = q.fall, earth = soft(s), f = cave.fall(s, s.h), k = near(f.x, f.z, 60); sound.hit('thud', k); sound.hit('roar', k * 0.6); sound.hit('stone', k, 0.12); G.view().held.burst(f.x, f.y, f.z, earth ? DIRT : ROCK, 40, 1.6, 0.09, f.f); dust(f.x, f.f + 0.8, f.z, 14, f.f, 1.6); kick(0.05 * near(f.x, f.z, 20)); trees(f.x, f.z, 2); G.changed();
     if (S.walk && hyp(f.x - me.x, f.z - me.z) < 1.5 && me.y < f.y && me.y > f.f - 3) { navigator.vibrate?.(300); const l = G.life(); if (l) l.hurt(clamp(f.v * (earth ? 9 : 16), 8, 45), 'cave'); tip(earth ? 'Тебя присыпало землёй! Ставь крепь через каждые два метра' : 'Свод рухнул! Широкие залы держит только крепь'); }
     else if (k > 0.4) tip(f.open ? 'Свод рухнул до самого верха: теперь тут провал' : 'Рядом обвалился свод');
   }
   function drops(dt) { if (!under() || (dripT -= dt) > 0) return; dripT = 1.2 + 4 * Math.random(); const L_ = cave.fangs.filter((q) => !q.up && hyp(q.x - me.x, q.z - me.z) < 12); if (!L_.length) return; const q = L_[Math.random() * L_.length | 0], s = cave.near(q.x, q.y - 0.6, q.z); if (!s) return; G.view().held.burst(q.x, q.y - q.l, q.z, WATER, 1, 0.02, 0.014, cave.level(s)); sound.hit('drip', 0.7 * near(q.x, q.z, 14), 0.5); }
   const api = {
+    surface, loose,
     get cave() { return cave; }, get patch() { return P; }, ground,
     // Пещеры ищем, пока идёт загрузка. Старые острова без записи о пещерах получают их тоже
     seek(island, data, N, seed, saved) {
@@ -181,10 +177,10 @@ export function caveWorld(G) {
         return { T:null, say:tail('Для проходки нужна кирка'), deed:D_ };
       }
       if (kind === 'pick') {
-        if (!hit) return { T: null, say: tail(at ? 'Подойди ближе к стене' : ''), deed: D_ }; const over = ground(hit.x, hit.z) - hit.y, hard = over > loose(hit.x, hit.z) + 0.15; if (hit.y < -24 || Math.max(Math.abs(hit.x), Math.abs(hit.z)) > WORLD * 0.46) return { T: null, say: 'Глубже порода не поддаётся', deed: D_ };
+        if (!hit) return { T: null, say: tail(at ? 'Подойди ближе к стене' : ''), deed: D_ }; const over = ground(hit.x, hit.z) - hit.y, rock = layer(hit.x,hit.y,hit.z), hard = rock.hard; if (hit.y < -24 || Math.max(Math.abs(hit.x), Math.abs(hit.z)) > WORLD * 0.46) return { T: null, say: 'Глубже порода не поддаётся', deed: D_ };
         if (!S.under && G.wet(hit)) return { T: null, say: 'Под водой не подолбишь: начни с берега', deed: D_ };
-        const rock = layer(hit.x, hit.y, hit.z, over);
-        return { T: { kind: 'mine', p: hit, hard, rock, need: hard ? rock.hits : 1, n: G.count('порода'), id: 'порода' }, say: tail(over<.12 && d.y<-.35 ? 'Сколоть верхний слой' : Math.abs(d.y) > 0.82 || d.y<-.65 && hit.y<me.y-.25 ? d.y < 0 ? 'Копать шахту вниз' : 'Рубить вверх' : hard ? rock.name + ' · ударов ' + rock.hits : 'Копать ход'), deed: D_ };
+
+        return { T: { kind: 'mine', p: hit, hard, rock, need: hard ? rock.hits : 1, n: G.count(rock.key), id: rock.key }, say: tail(over<.12 && d.y<-.35 ? 'Сколоть верхний слой' : Math.abs(d.y) > 0.82 || d.y<-.65 && hit.y<me.y-.25 ? d.y < 0 ? 'Копать шахту вниз' : 'Рубить вверх' : hard ? rock.name + ' · ударов ' + rock.hits : 'Копать ход'), deed: D_ };
       }
       if (kind === 'wall' && PARTS[part]) { const q = api.plan(part, hit, d), C = PARTS[part], poor = G.life() && sim.wood < C.wood; if (!q.prop) return { T: null, say: tail(q.why), deed: D_ }; return { T: q.why || poor ? null : { kind: 'prop', prop: q.prop }, guide: { ...q.prop, bad: !!q.why || !!poor }, say: tail(q.why || (poor ? `${C.name}: нужно досок ${C.wood}, есть ${sim.wood}` : `${C.name}: ${q.say}`)), deed: D_ }; }
       if (!S.under) return null; return { T: null, say: tail(kind === 'axe' ? 'Топором камень не взять, нужна кирка' : ''), deed: D_ };
@@ -200,13 +196,13 @@ export function caveWorld(G) {
     strike(T, o, d) { // true: удар наш
       const h = G.view().held; if (T?.kind === 'prop') { G.once(); cave.props.push(T.prop); cave.propRev++; if (G.life()) sim.wood -= PARTS[T.prop.kind].wood; sound.hit('build'); sound.hit(T.prop.kind === 'torch' ? 'crackle' : 'build', 0.8, 0.15); G.changed(); G.ui(); return true; }
       if (T?.kind !== 'mine') return false; if (S.hand === 'dig') return true; const p = T.p, n = T.n + 1; sound.hit(T.hard ? 'stone' : 'dig'); if (T.hard) sound.hit('crack', 0.25, 0.03); kick(T.hard ? 0.011 : 0.005); navigator.vibrate?.(16); h.burst(p.x - d.x * 0.15, p.y - d.y * 0.15, p.z - d.z * 0.15, T.hard ? ROCK : DIRT, 12, 2.3, 0.035, me.y); G.wear(); G.mark(T.id, n >= T.need ? 0 : n); if (n < T.need) return true;
-      G.once(); const v = bite(cave, o, d, me.y, p, T.hard, !G.life(), p.y>=ground(p.x,p.z)-.12); dust(p.x, p.y, p.z, 3, me.y, 0.6); if (T.hard && v > 0.05) { const was = sim.stock.stone || 0; api.lode = (api.lode || 0) + v; if (api.lode > 1.1 && was < 60) { api.lode = 0; sim.stock.stone = was + 1; if (G.life() && Math.random() < T.rock.flint) sim.stock.flint++; G.stock(); } } trees(p.x, p.z, 1.6); G.changed(); return true;
+      G.once(); const v = bite(cave, o, d, me.y, p, T.hard, !G.life(), p.y>=ground(p.x,p.z)-.12); dust(p.x, p.y, p.z, 3, me.y, 0.6); if (T.hard && v > 0.05) { const was = sim.stock.stone || 0; api.lode = (api.lode || 0) + v; if (api.lode > 1.1 && was < 60) { api.lode = 0; bins(sim.stock,rocks);sim.stock[T.rock.key]++;sim.stock.stone = was + 1; if (G.life() && Math.random() < T.rock.flint) sim.stock.flint++; G.stock(); } } trees(p.x, p.z, 1.6); G.changed(); return true;
     },
 
     /* ---------- каждый кадр ---------- */
     step(dt) { // dt: секунды игры
       if (!cave) return; const p = who(); const earth=sim.earth;
-      if (!p || cave.empty && !earth?.cells.size && !(S.walk && S.hand === 'pick')) return;
+      if (!p || cave.empty && !earth?.cells.size && !(S.walk && (S.hand === 'pick' || S.hand === 'dig'))) return;
       refresh(dt || 0.016);
       if(!inside(p.x,p.z))return;
       if(earth?.settle(dt,p.x,p.z,bed,shore,sandy))G.changed();
