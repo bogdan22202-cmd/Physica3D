@@ -1,3 +1,5 @@
+import {GEO_GLSL} from './geology.js';
+import {range} from './meteor.js';
 import {spend,rocks} from './geology.js';
 import { Earth, EARTH_GLSL, SIDE as SIDE_E, WALL } from './earth.js';
 import { SLIDE } from './slide.js';
@@ -251,7 +253,7 @@ vec2 at(ivec2 c){ return (vec2(c)+.5)/float(N); }
 float slump(vec4 a, vec4 n, float dist, float w, vec2 k, float sl, vec4 pa, vec4 pn){ float dh=a.x-n.x, tal=mix(k.x,k.y,w)*dist*mix(1.,.42,sl), ex=abs(dh)-tal, f=ex>0.?min(ex*mix(min(.1,dt*2.2),.115,sl),(dh>0.?a.w:n.w)*.11):0.; // сыплется только почва, скала держит
   vec4 p=dh>0.?pa:pn; float T=min(p.a,dh>0.?a.w:n.w); if(T>.01){ vec2 h=hold(p.rgb); ex=abs(dh)-mix(h.x,h.y,w)*dist; if(ex>0.) f=max(f,min(ex*min(.1,dt*2.2),T*.11)); } return sign(dh)*f; }
 `;
-const EROSION = `layout(location=0) out vec4 oA; layout(location=1) out vec4 oG; uniform float uEro,uFl,uRain,uTime,uMud,uGrow; uniform sampler2D tDrift,tSediment,tWash; ${CELLS} // uFl: по суше идёт цунами. G.w: оползень, 1 сорвался, 0 земля стоит
+const EROSION = `${GEO_GLSL} uniform sampler2D tNative; layout(location=0) out vec4 oA; layout(location=1) out vec4 oG; uniform float uEro,uFl,uRain,uTime,uMud,uGrow; uniform sampler2D tDrift,tSediment,tWash; ${CELLS} // uFl: по суше идёт цунами. G.w: оползень, 1 сорвался, 0 земля стоит
 ${SLUMP}uniform vec4 uTs;
 float h21(vec2 p){ vec3 q=fract(vec3(p.xyx)*.1031); q+=dot(q,q.yzx+33.33); return fract((q.x+q.y)*q.z); }
 float vn(vec2 p){ vec2 i=floor(p), f=p-i; f*=f*(3.-2.*f); return mix(mix(h21(i),h21(i+vec2(1,0)),f.x),mix(h21(i+vec2(0,1)),h21(i+1.),f.x),f.y); }
@@ -272,6 +274,13 @@ void main(){ ivec2 c=ivec2(gl_FragCoord.xy); vec4 a=rd(tA,c), g=rd(tG,c); if(a.x
   float returnFlow=smoothstep(.5,4.,-dot(v.xy,uTs.xy))*uFl*smoothstep(.12,.85,a.y);
   C*=1.+.38*returnFlow*(1.-smoothstep(3.,16.,a.y));
   C*=(.70*so_.r+1.2*so_.g+.45*so_.b+lm)/sm; float take=(.38*so_.r+1.9*so_.g+.7*so_.b+lm)/sm, drop=(.35*so_.r+1.5*so_.g+2.6*so_.b+lm)/sm, hard=mix(2.,.25,so_.a);
+  if(uEro>0.&&a.y>.01&&sp>.05&&pc.a<.02){
+    vec4 origin=rd(tNative,c);
+    float h=max(a.w,origin.w);
+    int id=stratum(wpos(c),max(h-a.w,origin.x-a.x),h,so_);
+    take=id==1?1.9:id==2?.38:id==3?.7:id==4?.55:id==5?.28:id==6?.12:1.;
+    C*=1.+.65*smoothstep(1.,4.,sp)*smoothstep(.02,.25,a.y)*(1.-uFl);
+  }
   if(uFl>0.){ vec2 p=wpos(c), e=vec2(dot(p,vec2(-uTs.y,uTs.x)),dot(p,uTs.xy)); float r=vn(e*vec2(.030,.0065)+vec2(700.))*.65+vn(e*vec2(.075,.02)+vec2(900.))*.35; r=smoothstep(.30,.70,r); C*=mix(1.,.30+1.9*r,uFl); take*=mix(1.,.4+2.2*r,uFl); } // поток роет промоины по своему ходу, а не снимает землю ровным слоем
   float load=a.z/max(a.y,.05), lean=smoothstep(.08,.3,steep_(c,a)); C=max(C,smoothstep(.04,.11,load)*smoothstep(2.5,6.,sp)*max(uFl,smoothstep(2.5,7.,sp*a.y))*mix(1.4*lean*min(a.y,1.6),.5*min(a.y,4.),uFl)*(lm+so_.r+.8*so_.g+.3*so_.b)/sm*step(.01,a.y)); // поток, который всё ломает без перерыва, набирает землю и сам становится грязью
   if(a.z>.001&&load>.04){
@@ -348,9 +357,23 @@ void main(){
   g.z=min(1.,g.z+moved*1.2);
   oA=a;oG=g;
 }`;
-const BRUSH = `layout(location=0) out vec4 oA; layout(location=1) out vec4 oG; uniform sampler2D tP0,tP1; uniform float uR,uAmt,uStone,uReach; uniform vec3 uO; uniform int uTool;
+const BRUSH = `uniform vec4 uImpact; layout(location=0) out vec4 oA; layout(location=1) out vec4 oG; uniform sampler2D tP0,tP1; uniform float uR,uAmt,uStone,uReach; uniform vec3 uO; uniform int uTool;
 void main(){ ivec2 c=ivec2(gl_FragCoord.xy); vec4 a=rd(tA,c), g=rd(tG,c); vec2 p=wpos(c); vec4 P0=texelFetch(tP0,ivec2(0),0), P1=texelFetch(tP1,ivec2(0),0);
-  oA=a; oG=g; if(P1.w<.5||(uReach>0.&&distance(P1.xyz,uO)>uReach)) return; if(P0.w<.5) P0=P1;
+  oA=a; oG=g;
+  if(uTool==9){
+    vec2 d=(p-uImpact.xy)/uR, axis=uImpact.zw;
+    float forward=dot(d,axis)/uStone;
+    float r=length(vec2(forward,dot(d,vec2(-axis.y,axis.x))));
+    if(r>1.65)return;
+    float q=r*(1.+.048*sin(d.x*13.+d.y*4.)+.034*sin(d.y*17.-d.x*7.));
+    float cut=min(max(0.,a.x+26.),uAmt*pow(max(0.,1.-q*q),1.5));
+    float edge=(q-1.045)*6.;
+    float rim=uAmt*.21*exp(-edge*edge)*(1.+.32*forward);
+    oA.x+=rim-cut; oA.w=max(0.,a.w-cut)+rim;
+    oG.x*=smoothstep(.96,1.35,q); oG.y=max(g.y,1.-smoothstep(.99,1.35,q));
+    return;
+  }
+  if(P1.w<.5||(uReach>0.&&distance(P1.xyz,uO)>uReach)) return; if(P0.w<.5) P0=P1;
   vec2 ab=P1.xz-P0.xz, ap=p-P0.xz; float t=clamp(dot(ap,ab)/(dot(ab,ab)+1e-5),0.,1.); float r=length(ap-ab*t)/uR; if(r>=1.||a.x<-20.) return; float w=(1.-r*r); w*=w; float m=uAmt*w;
   if(uTool==1){ float so=min(m,a.w); float cut=so+(m-so)*.45; cut=min(cut,max(0.,a.x+26.)); a.w-=so; a.x-=cut; g.x*=exp(-m*6.); g.y=min(1.,g.y+m*3.); }
   if(uTool==2){ m=min(m,max(0.,240.-a.x)); a.x+=m; a.w=uStone>.5?a.w*exp(-m*9.):a.w+m; g.x*=exp(-m*6.); } // насыпь не будит оползень: гора под ней стоит
@@ -549,7 +572,7 @@ export class Sim {
     const S = island.shore, st = new T.DataTexture(S.data, S.n, S.n, T.RGBAFormat, T.HalfFloatType); st.minFilter = st.magFilter = T.LinearFilter; st.needsUpdate = true;
     const v = (value) => ({ value }); const earthTex = new T.DataTexture(new Uint8Array(SIDE_E*SIDE_E*8),SIDE_E,SIDE_E*2);
     earthTex.magFilter=earthTex.minFilter=T.LinearFilter;
-    this.u = { tEarth:v(earthTex),uEarth:v(new T.Vector4()),tSediment:v(null),tSoil: v(so), tSoil0: v(so), uUnpack: v(0), tA: v(null), tQ: v(null), tV: v(null), tG: v(null), tP0: v(null), tP1: v(null), tH: v(null), tS: v(null), tShore: v(st), tSrc: v(this.src.texture), tBarrier: v(null), tPump: v(null), uBarriers: v(0), uRiverBoost: v(0), dt: v(this.DT), L: v(this.L), N: v(N), uTime: v(0), uWave: v(1), uOcean: v(1),uTs: v(new T.Vector4()), uTn: v(1), uSourceWidth: v(185), uPush: v(0), tWash: v(null), tFrost: v(null), uCold: v(0), uAge: v(1), uGive: v(0), uSink: v(Array.from({ length: 16 }, () => new T.Vector4())), uScar: v(Array.from({ length: SCARS }, () => new T.Vector4())), uSpr: v(Array.from({ length: MAX_SPRINGS }, () => new T.Vector4())), uRain: v(0), uCells: v(Array.from({ length: MAX_CELLS }, () => new T.Vector4())), uEro: v(1), uFl: v(0), uGrow: v(1/2700), uSnowing: v(-1), uR: v(6), uAmt: v(0), uTool: v(0), uO: v(new T.Vector3()), uD: v(new T.Vector3()), uSurf: v(0), uNear: v(0), uPts: v(new T.Vector4()), uPt2: v(new T.Vector2()), uSun: v(new T.Vector3()), uCell: v(this.L * 2), uDt: v(0), uMud: v(0), uMelt: v(new T.Vector4()), uSlipTime:v(0),uQuarry:v(0),uMeltR: v(new T.Vector3(1, 1, 0)), uEbb: v(0), tTree: v(null), tLog: v(null), tDrift: v(null), tLogB: v(null), tHa: v(null), uMix: v(1), tGa: v(null), tSa: v(null), uMixG: v(1), uWind: v(new T.Vector4(1, 0, 1, 0)), tWind: v(null), tDebris: v(so), uMatl: v(new T.Vector4()), uStone: v(0), uReach:v(0),uHandTree:v(new T.Vector3()),uCrackPaths:v(new Float32Array(32)),uBank:v(new T.Vector3()),uProbeIce:v(0),tTimberPts:v(null), uShove: v(new T.Vector3()) }; this.wind = rt(256, 256, { half: true }); this.u.tWind.value = this.wind.texture;
+    this.u = { tNative:v(null),uImpact:v(new T.Vector4()),tEarth:v(earthTex),uEarth:v(new T.Vector4()),tSediment:v(null),tSoil: v(so), tSoil0: v(so), uUnpack: v(0), tA: v(null), tQ: v(null), tV: v(null), tG: v(null), tP0: v(null), tP1: v(null), tH: v(null), tS: v(null), tShore: v(st), tSrc: v(this.src.texture), tBarrier: v(null), tPump: v(null), uBarriers: v(0), uRiverBoost: v(0), dt: v(this.DT), L: v(this.L), N: v(N), uTime: v(0), uWave: v(1), uOcean: v(1),uTs: v(new T.Vector4()), uTn: v(1), uSourceWidth: v(185), uPush: v(0), tWash: v(null), tFrost: v(null), uCold: v(0), uAge: v(1), uGive: v(0), uSink: v(Array.from({ length: 16 }, () => new T.Vector4())), uScar: v(Array.from({ length: SCARS }, () => new T.Vector4())), uSpr: v(Array.from({ length: MAX_SPRINGS }, () => new T.Vector4())), uRain: v(0), uCells: v(Array.from({ length: MAX_CELLS }, () => new T.Vector4())), uEro: v(1), uFl: v(0), uGrow: v(1/2700), uSnowing: v(-1), uR: v(6), uAmt: v(0), uTool: v(0), uO: v(new T.Vector3()), uD: v(new T.Vector3()), uSurf: v(0), uNear: v(0), uPts: v(new T.Vector4()), uPt2: v(new T.Vector2()), uSun: v(new T.Vector3()), uCell: v(this.L * 2), uDt: v(0), uMud: v(0), uMelt: v(new T.Vector4()), uSlipTime:v(0),uQuarry:v(0),uMeltR: v(new T.Vector3(1, 1, 0)), uEbb: v(0), tTree: v(null), tLog: v(null), tDrift: v(null), tLogB: v(null), tHa: v(null), uMix: v(1), tGa: v(null), tSa: v(null), uMixG: v(1), uWind: v(new T.Vector4(1, 0, 1, 0)), tWind: v(null), tDebris: v(so), uMatl: v(new T.Vector4()), uStone: v(0), uReach:v(0),uHandTree:v(new T.Vector3()),uCrackPaths:v(new Float32Array(32)),uBank:v(new T.Vector3()),uProbeIce:v(0),tTimberPts:v(null), uShove: v(new T.Vector3()) }; this.wind = rt(256, 256, { half: true }); this.u.tWind.value = this.wind.texture;
     this.wash = [rt(WASHN, WASHN, { n: 2, half: true }), rt(WASHN, WASHN, { n: 2, half: true })]; this.tollRT = rt(WASHN / 8, WASHN / 8); this.silt = [rt(N, N, { n: 2, half: true }), rt(N, N, { n: 2, half: true })]; for (const t of this.silt) { renderer.setRenderTarget(t); renderer.setClearColor(0, 0); renderer.clear(true, false, false); } this.washT = 0; this.washed = 0; this.fallDir = null; for (const t of this.wash) { renderer.setRenderTarget(t); renderer.setClearColor(0, 0); renderer.clear(true, false, false); } this.u.tWash.value = this.wash[0].textures[0];this.u.tDrift.value=this.silt[0].textures[1];
     this.noFrost = rt(1, 1, { half: true }); renderer.setRenderTarget(this.noFrost); renderer.setClearColor(0xff0000, 0); renderer.clear(true, false, false); renderer.setClearColor(0, 0); this.u.tFrost.value = this.noFrost.texture; // нет карты: лёд целый, снег не смыт
     this.m = {}; for (const [k, f] of Object.entries({ DISPLACE, PUSH, DRIVE, KICK, FLUX, WATER, PUMP, EROSION, BRUSH, PICK, PROBE, TIMBER_PROBE, HEIGHTS, SURFACE, LIGHT, COPY, SRC, WETMAP, WIND, LOG, ROCK, WASH, FROST, SCAR, TOLL, SILT, MELT, COPY2, COPY1, SOIL0, PAINT, STIR, SINK })) this.m[k] = this.P.mat(HEAD + f, this.u);
@@ -564,6 +587,8 @@ export class Sim {
     restore(this.silt[0],N,saved?.mud);restore(this.wash[0],WASHN,saved?.wash);
     if(saved?.wash)this.washT=WASHED;
     this.A = tex(saved?.data || island.data); this.G = tex(saved?.veg || island.veg); this.Vt = zero; this.init = [this.A, this.G, zero]; this.shoreTex = st;
+    this.u.tNative.value=saved?.data ? tex(island.data) : this.A;
+    if(saved?.data)this.init.push(this.u.tNative.value);
     for (const t of [...this.q, ...this.p]) { renderer.setRenderTarget(t); renderer.setClearColor(0, 0); renderer.clear(true, false, false); } this.Q = this.q[0].texture; if (saved?.soil) { const t = new T.DataTexture(saved.soil, SOIL, SOIL, T.RGBAFormat, T.UnsignedByteType); t.minFilter = t.magFilter = T.LinearFilter; t.needsUpdate = true; this.u.tDebris.value = t; this.u.uUnpack.value = PACK; this.run('SOIL0', this.so[0]); t.dispose(); } else { this.u.uUnpack.value = -1; this.run('SOIL0', this.so[0]); } this.u.uUnpack.value = 0; this.useSoil(); this.setSprings(); this.setHydro(); if (saved?.wash instanceof Uint8Array && saved.wash.length === WASHN * WASHN * 4) { if (saved.scars) this.scarred = true; else for (let i = 3; i < saved.wash.length; i += 4) saved.wash[i] = 0; /* раньше здесь лежала пустая единица */ const t = new T.DataTexture(saved.wash, WASHN, WASHN, T.RGBAFormat, T.UnsignedByteType); t.needsUpdate = true; this.u.tLog.value = t; this.u.tLogB.value = zero; this.run('COPY2', this.wash[0]); t.dispose(); this.washT = 3600; } /* ил и корка после волны или селя */ this.tint(zero); this.show(); this.show();
   }
   run(name, target) { const u = this.u; u.tA.value = this.A; u.tQ.value = this.Q; u.tV.value = this.Vt; u.tG.value = this.G; this.P.run(this.m[name], target); }
@@ -878,6 +903,17 @@ export class Sim {
     Promise.all([read(A, 0), read(B, 1)]).then(() => { this.sweptBusy = false; this.sweptReady = true; }, () => { this.sweptBusy = false; });
   }
   // Под полом и стенами трава вытоптана, иначе она торчит сквозь доски
+  impact(m) {
+    const u=this.u;
+    u.uImpact.value.set(m.x,m.z,m.dx,m.dz);
+    u.uTool.value=9;u.uR.value=m.radius;u.uAmt.value=m.depth;u.uStone.value=m.stretch;
+    const t=this.other(this.ag,this.used());
+    this.run('BRUSH',t);
+    [this.A,this.G]=t.textures;
+    this.Gp=this.G;this.phase=Math.min(this.phase,3);
+    this.earth.clearWhere((x,z)=>range(m,x,z)<1.2);
+    this.stale();this.show();this.show();this.lightDirty=2;this.changed=this.edited=true;
+  }
   trample(x, z) {
     const u = this.u, p = this.foot ||= new T.DataTexture(new Float32Array(4), 1, 1, T.RGBAFormat, T.FloatType); p.image.data.set([x, 0, z, 1]); p.needsUpdate = true; u.tP0.value = u.tP1.value = p; u.uTool.value = 5; u.uR.value = this.L * 1.5; u.uReach.value = 0;
     const t = this.other(this.ag, this.used()); this.run('BRUSH', t); this.A = t.textures[0]; this.G = t.textures[1]; u.tP0.value = this.p[0].texture; u.tP1.value = this.p[1].texture;
