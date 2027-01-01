@@ -21,7 +21,7 @@ const WALL_V = (PREC) => `${PREC} in vec3 position,normal; in vec2 aL; uniform m
 export const WALL_F = (X) => `${X.COMMON}${X.SHADOW}${LAMP} in vec3 vP,vN; in vec2 vL,vT; out vec4 o; uniform sampler2D tLight,tSoil,tSoil0; uniform sampler2DArray tMat;
 vec4 tri(vec3 q, vec3 w, float l){ return texture(tMat,vec3(q.zy,l))*w.x+texture(tMat,vec3(q.xz,l))*w.y+texture(tMat,vec3(q.xy,l))*w.z; }
 vec3 bump(vec3 q, vec3 w, float l){ vec2 x=texture(tMat,vec3(q.zy,l)).xy*2.-1.,y=texture(tMat,vec3(q.xz,l)).xy*2.-1.,z=texture(tMat,vec3(q.xy,l)).xy*2.-1.; return vec3(y.x*w.y+z.x*w.z,x.y*w.x+z.y*w.z,y.y*w.y+x.x*w.x); }
-void main(){ float over=vP.y-vT.x; if(over>.075+.45*uWinter*smoothstep(0.,.3,uPile.x)) discard; float dist=length(vP-uCam); vec3 V=(uCam-vP)/dist, g=normalize(vN), w=pow(abs(g),vec3(5.)); w/=w.x+w.y+w.z; vec2 uv=vP.xz/${W}+.5;
+void main(){ float over=vP.y-vT.x; if(over>-.012+.45*uWinter*smoothstep(0.,.3,uPile.x)) discard; float dist=length(vP-uCam); vec3 V=(uCam-vP)/dist, g=normalize(vN), w=pow(abs(g),vec3(5.)); w/=w.x+w.y+w.z; vec2 uv=vP.xz/${W}+.5;
   vec4 n1=texture(tNoise,vP.xz*.043+vP.y*.031), n2=texture(tNoise,vP.zy*.11+vP.x*.07); vec4 so=texture(tSoil0,uv), sp=texture(tSoil,uv); so.rgb=mix(so.rgb,sp.rgb,smoothstep(.02,.15,sp.a)*step(-over,sp.a+.1)); float jt=(n2.r-.5)*.5+(n1.g-.5)*.3;
   float earth=smoothstep(.22,-.22,-over-max(vT.y,.10)-jt*1.1); bool lime=so.a+jt*.4<.5;
   vec3 c=vec3(0.), b=vec3(0.); float hx=.5;
