@@ -3,7 +3,7 @@ import {bins,rocks} from './geology.js';
 import { RADIUS, CAP, WALL } from './earth.js';
 import { airAt, waterAt, degrees } from './climate.js';
 import { Icicles, aimIcicle, hangs } from './icicles.js';
-import {Winter,material,mudUnderfoot,snow as snowBase} from './winter.js';
+import {snowSupport,Winter,material,mudUnderfoot,snow as snowBase} from './winter.js';
 import { Relief } from './relief.js';
 import * as T from '../lib/three.min.js';
 import { generateIsland, WORLD } from './island.js';
@@ -144,7 +144,7 @@ function boot() {
   // если видеокарта не осилила шейдеры, один раз опускаемся на уровень ниже
   renderer.debug.onShaderError = (g, p, vs, fs) => { if(graphicsError || g.isContextLost())return; console.error('Шейдер не собрался', g.getProgramInfoLog(p), g.getShaderInfoLog(vs), g.getShaderInfoLog(fs)); if (tier > 0 && !params.has('g')) { lower(tier - 1); location.reload(); } else if (!broken) { broken = true; fail('Видеокарта не смогла собрать картинку. Обнови браузер или открой игру на другом устройстве.'); } }; let broken = false;
   gpuStage='создание сцены';
-  view = new View(renderer, tier, hd); const mode = params.get('weather') || (params.has('seed') ? 'clear' : store.get('weather') || 'auto'); view.weather.set(KINDS[mode] ? mode : 'auto'); $('sky').value = view.weather.mode; view.setHour(hour); hourUI(); resize(); return true;
+  view = new View(renderer, tier, hd, !touch && !recovery); const mode = params.get('weather') || (params.has('seed') ? 'clear' : store.get('weather') || 'auto'); view.weather.set(KINDS[mode] ? mode : 'auto'); $('sky').value = view.weather.mode; view.setHour(hour); hourUI(); resize(); return true;
 }
 // Увеличь GEN, если поменялась генерация: нетронутые острова тогда создаются заново, а не берутся из сохранения
 const GEN = 8;
@@ -382,7 +382,7 @@ function moveWalk(dt) {
   games.offer({frozen,drift,depth,wood});
   if(dive&&games.swim(dt,{ground,level,water,f,r})){infoUI();view.cam.position.set(me.x,me.y+1.72,me.z);view.cam.rotation.set(me.pitch,me.yaw,0);return;}
   view.iceRoof=0;infoUI();
-  const foot = Math.max(frozen?level-sag:Math.max(floorAt(sim.parts,me,ground), ground + depth - 1.35,ground+drift*.63), stoneFloor(sim.stones,me,ground), floats.under()?.y ?? -1e9); if (B_) S.wetD = 0;
+  const foot = Math.max(frozen?level-sag:Math.max(floorAt(sim.parts,me,ground), ground + depth - 1.35,ground+snowSupport(drift,packed,me.run,!!sim.carried,w.melt)), stoneFloor(sim.stones,me,ground), floats.under()?.y ?? -1e9); if (B_) S.wetD = 0;
   if(me.y===0)me.y=foot;
   if(me.y<=foot+.05&&me.vy<=0&&depth<1.1){
     w.travel+=l>.02?Math.hypot(me.x-from.x,me.z-from.z):0;
@@ -396,7 +396,7 @@ function moveWalk(dt) {
         if(sim.footMud.length>24)sim.footMud.shift();
       }
       sound.step(kind,impact ? 1 : running ? .8 : .58);
-      if(kind==='snow'){w.stamp(me.x,me.z,me.yaw,running||impact>0);sim.edited=true;const n=impact?20:running?11:drift>.35?5:0;if(n)view.held.burst(me.x+s*.1,ground+drift*.9,me.z+c*.1,[1.35,1.42,1.5],n,impact?2.4:running?1.9:1.1,.011,ground+drift*.8);}
+      if(kind==='snow'){w.stamp(me.x,me.z,me.yaw,running||impact>0,drift,packed,!!sim.carried);sim.edited=true;const n=impact?20:running?11:drift>.35?5:0;if(n)view.held.burst(me.x+s*.1,ground+drift*.9,me.z+c*.1,[1.35,1.42,1.5],n,impact?2.4:running?1.9:1.1,.011,ground+drift*.8);}
     }
   } // в глубокой воде плывём
   if (me.y <= foot + 0.05) { const up = (foot - me.y) * Math.min(1, dt * 14); me.y += me.y >= ground - 0.05 ? Math.min(up, 5 * dt) : up; /* накрыло водой: всплываем, а не выскакиваем */ if (life && fell > 0 && depth < 1) life.land(fell); me.vy = !life?.dead && (keys.has('Space') || me.jump) ? 5.2*(1-drag*.68) : 0; if (me.vy) me.y += 0.07; me.jump = false; } else me.vy -= 14 * dt;
@@ -853,7 +853,7 @@ const caves = caveWorld({ materialAt:profileAt, me, orb, S, sound, tip, kick, ke
 
 const wild = wildWorld({ me, S, sound, tip, kick, life: () => life, view: () => view, island: () => island, year: () => year, trees: treesNear, base: treeBase, fires: () => fires(), ground: (x, z) => slideGround(x, z) });
 const floats = vesselWorld({ me, S, sound, tip, touch, life: () => life, view: () => view, trees: treesNear, base: treeBase, info: (t) => { S.info = t; infoUI(); }, still: () => { sim.winter.dx = sim.winter.dz = 0; } });
-const volcano = volcanoWorld({ me, orb, S, sound, tip, kick, wild, life: () => life, view: () => view, trees: treesNear, base: treeBase, key: treeKey, save: () => doSave(), snowy: () => winterMode && sim.winter.melt < 0.6, mud: (at, rocks) => startMud(false, at, rocks), ground: (x, z) => slideGround(x, z) });
+const volcano = volcanoWorld({beforeEruption:()=>{sim.snapshot();showUndo();}, me, orb, S, sound, tip, kick, wild, life: () => life, view: () => view, trees: treesNear, base: treeBase, key: treeKey, save: () => doSave(), snowy: () => winterMode && sim.winter.melt < 0.6, mud: (at, rocks) => startMud(false, at, rocks), ground: (x, z) => slideGround(x, z) });
 const landW = { y: (x, z) => slideGround(x, z), wet: (x, z) => { const y = slideGround(x, z); if (y < 0.5) return true; const c = clamp((z / WORLD + 0.5) * N | 0, 0, N - 1) * N + clamp((x / WORLD + 0.5) * N | 0, 0, N - 1); return sim?.pool ? !!sim.pool[c] : island.data[c * 4 + 1] > 0.08; }, steep: (x, z) => Math.hypot(slideGround(x + 4, z) - slideGround(x - 4, z), slideGround(x, z + 4) - slideGround(x, z - 4)) / 8 };
 const town = villageWorld({ me, S, sound, tip, wild, volcano, world: landW, life: () => life, view: () => view, year: () => year, hour: () => hour, air: () => thawMode ? 4 : year.air(seasonLong()), omen: () => omen, mud: () => mud, slide: (c) => startMud(false, c), fires: () => fires(), save: () => { saveLife(); doSave(); }, ground: (x, z) => slideGround(x, z) });
 const herds = herdWorld({ folk: town, me, orb, S, sound, tip, wild, volcano, life: () => life, view: () => view, island: () => island, trees: treesNear, omen: () => omen, mud: () => mud, night: () => hour < 5.5 || hour > 21, ground: (x, z) => slideGround(x, z) });
@@ -1236,8 +1236,8 @@ function flight(dt) {
   orb.x += (fly.x - orb.x) * k; orb.z += (fly.z - orb.z) * k; orb.yaw += a * k; orb.pitch += (fly.pitch - orb.pitch) * k; orb.dt += (fly.dist - orb.dt) * k; if (fly.t > 5) fly = null;
 }
 function wakeVolcano() {
-  if (volcano.lava) return tip('Вулкан уже проснулся'); if (sim.tsu || sim.flood > 0) return tip('Подожди, пока уйдёт волна'); sim.snapshot(); showUndo(); const E = volcano.start(true); if (!E) return tip('На этом острове нет подходящей горы');
-  if (!S.walk) { const p = E.path[Math.min(E.path.length - 1, 24)] || E; fly = { x: (E.x + p.x) / 2, z: (E.z + p.z) / 2, yaw: Math.atan2(E.dx, E.dz) + 0.45, pitch: 0.36, dist: 520, t: 0 }; } tip('Земля дрожит: гора просыпается', 5000); return E;
+  if (volcano.lava) return tip('Вулкан уже проснулся'); if(life && (sim.tsu || sim.flood>0))return tip('Подожди, пока уйдёт волна'); const E = volcano.start(true); if (!E) return tip('На этом острове нет подходящей горы');
+  if (!S.walk && !sim.tsu && !(sim.flood>0)) { const p = E.path[Math.min(E.path.length - 1, 24)] || E; fly = { x: (E.x + p.x) / 2, z: (E.z + p.z) / 2, yaw: Math.atan2(E.dx, E.dz) + 0.45, pitch: 0.36, dist: 520, t: 0 }; } tip('Земля дрожит: гора просыпается', 5000); return E;
 }
 // Молния в ближайший лес перед камерой: в сухую погоду от неё начнётся пожар
 function boltNear() {
@@ -1265,7 +1265,7 @@ $('textures').addEventListener('change', (e) => {
   });
 });
 $('gfx').value = tier; $('gfx').addEventListener('change', (e) => { recovery=false; store.set('gpuRecovery','0'); store.set('g4', e.target.value); store.set('gmax', ''); busy('Меняю графику', () => { // остров и вода остаются на месте, меняется только рисование
-  tier = +e.target.value; const old = view; view = new View(renderer, tier, hd); view.weather = old.weather; view.cam.position.copy(old.cam.position); view.cam.rotation.copy(old.cam.rotation); view.waves = old.waves; old.dispose(); view.setHour(hour); view.setIsland(sim, island); keepSpeed(); pace.log = new Speed(oldSpeed()); scale = 1; cuts = []; bad = 1; badT = -1e9; rest = 25000; goal = 16.7; ema = 16; resize(); tick(0.001); }); });
+  tier = +e.target.value; const old = view; view = new View(renderer, tier, hd, !touch && !recovery); view.weather = old.weather; view.cam.position.copy(old.cam.position); view.cam.rotation.copy(old.cam.rotation); view.waves = old.waves; old.dispose(); view.setHour(hour); view.setIsland(sim, island); keepSpeed(); pace.log = new Speed(oldSpeed()); scale = 1; cuts = []; bad = 1; badT = -1e9; rest = 25000; goal = 16.7; ema = 16; resize(); tick(0.001); }); });
 async function busy(text, work) { if (!S.ready) return; S.ready = false; $('msg').textContent = text; $('bar').firstElementChild.style.width = '50%'; $('load').classList.remove('off'); await nextFrame(); await nextFrame(); if(graphicsError)return; try { await work(); if(graphicsError)return; renderer.getContext().finish(); last = performance.now(); scaleT = last + 1500; S.ready = true; $('load').classList.add('off'); } catch (e) { console.error(e); fail('Не получилось: ' + e.message); } }
 $('hour').addEventListener('input', (e) => { hour = +e.target.value; view.setHour(hour); hourUI(); }); $('hour').addEventListener('change', () => store.set('hour', hour));
 $('dayMinutes').value=dayMinutes; $('dayMinutes').addEventListener('change',e=>{dayMinutes=+e.target.value;store.set('dayMinutes',dayMinutes);});

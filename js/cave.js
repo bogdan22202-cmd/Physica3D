@@ -280,12 +280,27 @@ export function* growing(cave, seed, env, want = 12) {
   for (let t = 0; t < 9000 && made < want; t++) {
     const x = (R() * 2 - 1) * half, z = (R() * 2 - 1) * half, y = H(x, z), a0 = R() * 6.283; if (y < 7 || y > 120 || !env.dry(x, z)) continue; const gx = (H(x + 6, z) - H(x - 6, z)) / 12, gz = (H(x, z + 6) - H(x, z - 6)) / 12, g = hyp(gx, gz); if (g < 0.32 || g > 2) continue;
     const dx = gx / g, dz = gz / g; if (H(x + dx * 14, z + dz * 14) < y + 5 || H(x + dx * 32, z + dz * 32) < y + 8 || H(x - dx * 6, z - dz * 6) < 3) continue; if (cave.sites.some((q) => hyp(q.x - x, q.z - z) < 260)) continue; let ok = true; for (let i = -2; i <= 5 && ok; i++) for (let j = -1; j <= 1; j++) { const X = x + dx * i * 1.6 - dz * j * 2, Z = z + dz * i * 1.6 + dx * j * 2; if (!env.free(X, Z) || !env.dry(X, Z)) { ok = false; break; } } if (!ok) continue;
-    const ops = [], dig = (...q) => ops.push(q), real = (x, y, z, r, tall) => cave.shape(x - r - 1, y - 0.5, z - r - 1, x + r + 1, y + tall + 1, z + r + 1, (a, b, c) => { const far = r - Math.max(Math.abs(a - x), Math.abs(c - z)); if (far < -1.7 || b < y - 1.3 || b > y + tall + 1.8 || (a - x) ** 2 + (c - z) ** 2 > (r + 1.65) ** 2) return -1; const n = 0.42 * noise(a * 0.42, b * 0.42, c * 0.42) + 0.16 * noise(a * 1.3, b * 1.3, c * 1.3), m = y + tall - r, e = (b - Math.max(m, y)) / Math.max(1, tall / r); return Math.min(r + n - hyp(a - x, Math.max(0, e), c - z), b - y - 0.12 * noise(a * 0.7, 3, c * 0.7)); }, true, false);
+    const ops = [], dig = (...q) => ops.push(q), real = (x, y, z, r, tall) => cave.shape(x - r - 1, y - 0.5, z - r - 1, x + r + 1, y + tall + 1, z + r + 1, (a, b, c) => { const far = r - Math.max(Math.abs(a - x), Math.abs(c - z)); if (far < -1.7 || b < y - 1.3 || b > y + tall + 1.8 || (a - x) ** 2 + (c - z) ** 2 > (r + 1.65) ** 2) return -1; const n = 0.42 * noise(a * 0.42, b * 0.42, c * 0.42) + 0.16 * noise(a * 1.3, b * 1.3, c * 1.3), m = y + Math.max(0,tall-r), e = (b-m) / Math.min(1,tall/r); return Math.min(r + n - hyp(a - x, Math.max(0, e), c - z), b - y - 0.12 * noise(a * 0.7, 3, c * 0.7)); }, true, false);
+    // Свой профиль у каждой системы. Ширина и высота меняются на разных расстояниях.
+    const width=.78+.58*R(), vault=.84+.55*R(), phase=6.283*R(), gallery=R();
     const path = [], halls = []; let px = x - dx * 1.5, pz = z - dz * 1.5, py = y - 0.35, h = Math.atan2(dz, dx), bend = 0, len = 45 + R() * 75; const next = 18 + R() * 12;
     const walk = (px, py, pz, h, len, base, side) => { let hall = side ? 9 + R() * 8 : next; for (let i = 0; i < len; i++) {
       const cover = H(px, pz) - py; if (i > 7 && cover < 3.4 + Math.min(2.2, (i - 8) * 0.2) || py < -14) break; const mouth = !side && i < 6; bend = clamp(bend + (R() - 0.5) * 0.16, -0.11, 0.11); if (cover < 13 && !mouth) { const e = 7, l = H(px + Math.cos(h - 0.6) * e, pz + Math.sin(h - 0.6) * e), r = H(px + Math.cos(h + 0.6) * e, pz + Math.sin(h + 0.6) * e); bend = clamp(bend + (r > l ? 0.09 : -0.09), -0.13, 0.13); } /* держимся вглубь горы */ if (!mouth) h += bend; const fall = mouth ? 0.02 : -0.10 - 0.16 * R() * (i > 14 ? 1.6 : 1); px += Math.cos(h); pz += Math.sin(h); py += fall;
-      if (!env.dry(px, pz) && H(px, pz) - py < 9) break; const r = base * (0.85 + 0.3 * R()), tall = Math.max(2.3, r * 1.75); dig(px, py, pz, r, tall); path.push({ x: px, y: py, z: pz, r });
-      if (i > hall && H(px, pz) - py > 11) { hall = i + 24 + R() * 20; const q = 3.4 + R() * 2.2; dig(px, py - 0.5, pz, q, 3.6 + R() * 2.2); halls.push({ x: px, y: py - 0.5, z: pz, r: q }); if (!side && R() < 0.75) walk(px, py - 0.2, pz, h + (R() < 0.5 ? 1 : -1) * (0.9 + R() * 0.7), 16 + R() * 26, 1.25, true); }
+      if (!env.dry(px, pz) && H(px, pz) - py < 9) break; const wave=Math.sin(i*.24+phase), swell=Math.sin(i*.088-phase);
+      const widthHere=mouth?Math.min(1.36,width):width*(1+.26*wave+.19*swell);
+      const r=clamp(base*widthHere*(.91+.18*R()),1.08,mouth?2.05:Math.min(3.25,cover*.36));
+      const tall=clamp((2.65+.65*Math.sin(i*.17+phase)+.32*wave)*vault,2.25,mouth?4.2:Math.max(2.3,Math.min(cover-1.6,5.4)));
+      dig(px, py, pz, r, tall); path.push({ x: px, y: py, z: pz, r });
+      if (i > hall && H(px, pz) - py > 11) { hall = i + 24 + R() * 20; const depth=H(px,pz)-py;
+        const q=Math.min(depth*.34,3.1+R()*2.1+gallery*3.5);
+        const ceiling=Math.min(depth*.43,3.3+vault*R()*3+gallery*2);
+        dig(px,py-.5,pz,q,ceiling);
+        // Боковой зал смещён относительно оси хода. Не вскрываем склон.
+        if(depth>18 && gallery>.35){
+          const a=h+(R()<.5?-1:1)*(1+R()), bx=px+Math.cos(a)*q*.86,bz=pz+Math.sin(a)*q*.86;
+          const br=q*(.55+.4*R());
+          if(H(bx,bz)-py>br*1.6+ceiling)dig(bx,py-.28,bz,br,ceiling*.78);
+        } halls.push({ x: px, y: py - 0.5, z: pz, r: q }); if (!side && R() < 0.75) walk(px, py - 0.2, pz, h + (R() < 0.5 ? 1 : -1) * (0.9 + R() * 0.7), 16 + R() * 26, 1.25, true); }
     } return [px, py, pz]; };
     walk(px, py, pz, h, len, 1.45, false); if (path.length < 38) continue; cave.lazy = true; let A = 1e9, B = -1e9, C = 1e9, D = -1e9; for (const q of ops) { real(...q); A = Math.min(A, q[0] - q[3]); B = Math.max(B, q[0] + q[3]); C = Math.min(C, q[2] - q[3]); D = Math.max(D, q[2] + q[3]); } cave.lazy = false; cave.columns(Math.floor(A - 2), Math.floor(C - 2), Math.ceil(B + 2), Math.ceil(D + 2)); const low = halls.length ? halls.reduce((a, b) => b.y < a.y ? b : a) : null;
     if (low && low.y > 1 && R() < 0.7) { const Y = low.y - 1.5; real(low.x, Y, low.z, low.r * 0.72, 2.4); for (let i = Math.floor(low.x - low.r); i <= low.x + low.r; i++) for (let k = Math.floor(low.z - low.r); k <= low.z + low.r; k++) for (const c of cave.cols.get(ck(i, k)) || []) if (c.f < low.y - 0.3 && c.f > Y - 1) { c.w = low.y - 0.25 - c.f; } }

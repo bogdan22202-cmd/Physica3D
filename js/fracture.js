@@ -337,6 +337,22 @@ export function strikeIce(g,hit,{rand,t=0,valid,open}){
     hairs(q.x,q.z,p.a+(rand()<.5?-1:1)*(.35+1.1*rand()),size*(.06+.34*rand()**2),.16+.22*rand(),1);
   }
   for(let i=0,n=3+Math.round(5*rand()*Math.min(power,1.6));i<n;i++)hairs(x+(rand()-.5)*.12,z+(rand()-.5)*.12,rand()*TAU,size*(.08+.38*rand()**1.5),.14+.24*rand(),2);
+  // Поверхностное продолжение самых длинных лучей. Для них свой генератор,
+  // чтобы рисунок не менял разбиение плиты и последующие удары.
+  if(power>1.1 && valid){
+    const noise=rng(Math.floor((x*71+z*173+t*37)*1000));
+    for(const arm of arms.filter(a=>!a.old && a.length>.6).sort((a,b)=>b.length-a.length).slice(0,3)){
+      let X=arm.end.x,Z=arm.end.z;
+      const n=Math.ceil(Math.min(6,size*(power-1)*1.6)/.22);
+      for(let i=0;i<n;i++){
+        const angle=arm.a+(noise()-.5)*.56;
+        const u=X+.22*Math.cos(angle),v=Z+.22*Math.sin(angle);
+        if(!valid(u,v)||open?.(u,v))break;
+        g.hair.push([X,Z,u,v,t+Math.hypot(u-x,v-z)/12,.7-.48*i/n]);
+        X=u;Z=v;
+      }
+    }
+  }
   if(g.hair.length>5000)g.hair.splice(0,g.hair.length-5000);
   // Клин между лучами ломается у основания поперёк. У каждого клина своё расстояние, часть клиньев держится.
   const hinge=(chance,far)=>{

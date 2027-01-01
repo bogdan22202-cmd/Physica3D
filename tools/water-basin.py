@@ -1,4 +1,4 @@
-"""Проверка FLUX и WATER на Mesa EGL (Linux, Python 3, NumPy, Node).
+"""Проверка FLUX, WATER и FROST на Mesa EGL (Linux, Python 3, NumPy, Node).
 python3 tools/water-basin.py [--long] — без окна, без загрузки внешних файлов.
 Участок 64×64 с шагом штатной сетки 1024. Дно на нулевой отметке,
 без впитывания, обмена с океаном, дождя, эрозии и родников.
@@ -39,7 +39,7 @@ def shader(typ, src):
         g.glGetShaderInfoLog(s, 4096, None, buf)
         raise Exception(buf.value)
     return s
-vs = shader(35633, 'void main(){gl_Position=vec4(gl_VertexID==1?3.:-1.,gl_VertexID==2?3.:-1.,0.,1.);}')
+vs = shader(35633,'out vec2 vUv; void main(){vUv=vec2(gl_VertexID==1?2.:0.,gl_VertexID==2?2.:0.);gl_Position=vec4(vUv*2.-1.,0.,1.);}')
 # Получаем собранный GLSL из настоящих материалов Sim без отрисовки сцены.
 sources = json.loads(subprocess.check_output(['node','--input-type=module','-e', """
 import {Sim} from './js/sim.js';
@@ -47,7 +47,7 @@ const renderer = {setRenderTarget(){}, setClearColor(){}, clear(){}, render(){}}
 const data = new Float32Array(64*64*4);
 const sim = new Sim(renderer,64,{data,veg:data,soil:new Uint8Array(4),
     shore:{n:1,data:new Uint16Array(4)},springs:[]});
-console.log(JSON.stringify({FLUX:sim.m.FLUX.fragmentShader,WATER:sim.m.WATER.fragmentShader}));
+console.log(JSON.stringify({FROST:sim.m.FROST.fragmentShader,FLUX:sim.m.FLUX.fragmentShader,WATER:sim.m.WATER.fragmentShader}));
 """],cwd=Path(__file__).resolve().parents[1]))
 progs = {}
 for name, src in sources.items():
@@ -89,7 +89,7 @@ def draw(name, outs, **inputs):
     loc = lambda s: g.glGetUniformLocation(p, s.encode())
     g.glUniform1i(loc('N'), N)
     g.glUniform1i(loc('uBarriers'), gate)
-    for s, v in [('L', L), ('dt', 1 / 15), ('uOcean', 1)]:
+    for s, v in [('L', L), ('dt', 1 / 15), ('uOcean', 1), ('uDt', .5), ('uCold', 7)]:
         g.glUniform1f(loc(s), F(v))
     for i, t in enumerate([empty, *inputs.values()]):
         g.glActiveTexture(33984 + i)
@@ -149,3 +149,22 @@ for mode in ['pulse', 'outflow', 'gate']:
             if mode == 'gate':
                 assert (depth[:,32:].max() > 0) == (not gate), i
     print(mode, steps, initial, volume)
+
+
+# Одна и та же зрелая плита. Краткий приток, постоянный поток и удар волны.
+gate = 0
+for depth, speed, lower, upper in [(1.5, 0, .98, 1), (1, 3.5, .85, .99), (4, 8, 0, .01)]:
+    water, flow, ice = zero.copy(), zero.copy(), zero.copy()
+    water[:, :, :2] = [10, depth]
+    flow[:, :, 0] = speed
+    ice[:, :, :3] = [1, 0, 1]
+    bed, vel, old, new = map(tex, [water, flow, ice, zero])
+    for i in range(6):
+        draw('FROST', [new], tLog=old, tA=bed, tV=vel)
+        old, new = new, old
+    age = read(old)[:, :, 0].mean()
+    print('FROST 3s', depth, speed, float(age))
+    assert lower <= age <= upper
+    water[:, :, 1] = 0
+    draw('FROST', [new], tLog=old, tA=tex(water), tV=empty)
+    assert read(new)[:, :, 1].min() > .95, 'Снег вернулся сразу после ухода воды'

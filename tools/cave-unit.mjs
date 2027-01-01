@@ -148,3 +148,18 @@ console.log('OK: сухой склон, течение, напор, пересч
   };
   assert(seep(soils[1])>10*seep(soils[2]));
 }
+
+// Сравниваем геометрию входов, а не только число найденных гор.
+{
+  const sample = new Cave();
+  grow(sample,7,env,4);
+  const openings=sample.sites.map(q=>{
+    let area=0;
+    for(const spans of sample.cols.values())for(const s of spans){
+      if(Math.hypot(s.x-q.x,s.z-q.z)<14 && s.c>H(s.x,s.z))area++;
+    }
+    return area;
+  });
+  assert(Math.max(...openings)>1.6*Math.min(...openings),'Все входы почти одного размера');
+  console.log('Открытые столбцы у входов',openings);
+}

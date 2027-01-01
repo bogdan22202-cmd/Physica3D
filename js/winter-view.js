@@ -8,6 +8,7 @@ import {WORLD} from './island.js';
 import * as T from '../lib/three.min.js';
 
 export const MAX_VERTICES=60000;
+export const blowingSnow=(wind,fall)=>Math.max(0,Math.min(1,(wind-1.05)/.75))*Math.max(0,Math.min(1,fall));
 export const SHARD_V=`precision highp float;
 in vec3 position; in float light; in vec4 rest;uniform vec3 uCam;
 uniform mat4 projectionMatrix,viewMatrix;
@@ -140,13 +141,13 @@ export class WinterView{
     const g=new T.BufferGeometry();
     const attr=n=>new T.BufferAttribute(new Float32Array(MAX_VERTICES*n),n).setUsage(T.DynamicDrawUsage);
     g.setAttribute('position',attr(3));g.setAttribute('light',attr(1));g.setAttribute('rest',attr(4));
-    this.mesh=view.add(view.wet,new T.Mesh(g,mat(SHARD_V,SHARD_F,{side:T.DoubleSide})),3);
+    this.mesh=view.add(view.wet,new T.Mesh(g,mat(SHARD_V,SHARD_F,{side:T.DoubleSide,polygonOffset:true,polygonOffsetFactor:-.5,polygonOffsetUnits:-1})),3);
     this.mesh.visible=false;
   }
   update(w,u,cam,freeze,dt=1/60){
     u.uWinter.value=Number(!!w?.active);u.uFreeze.value=freeze?u.uWinter.value:0;
     this.mesh.visible=!!(u.uFreeze.value&&(w.pieces.length||w.chips.length));
-    if(!w?.active){u.uStorm.value=0;return;}
+    if(!w?.active){u.uStorm.value=0;u.uGust.value.y=0;return;}
     this.surface(w,u,cam,dt);
     const b=w.bank;
     if(this.bank!==b||this.bankRev!==b.rev){
@@ -160,7 +161,7 @@ export class WinterView{
     if(wind){
       const g=u.uGust.value,along=-(wind.x*GUST[0]+wind.y*GUST[1]);
       g.x=(g.x+dt*(along<0?1:-1)*(2.5+3.2*wind.z))%4000;
-      g.y=Math.max(0,Math.min(1,(wind.z-.62)/1.3));
+      g.y=blowingSnow(wind.z,this.view.weather.at(cam.x,cam.z));
     }
     const f=w.flex;
     u.uFlex.value.set(f.x,f.z,f.depth,f.v);

@@ -186,7 +186,9 @@ void main(){ vec2 g=position.xz, w=aN.xy+g*aN.z; float d=length(vec3(w-uCam.xz,u
         vRel=vec3(textureLod(tRelief,t+vec2(e,0.),0.).r-textureLod(tRelief,t-vec2(e,0.),0.).r,textureLod(tRelief,t+vec2(0.,e),0.).r-textureLod(tRelief,t-vec2(0.,e),0.).r,0.)*k;vRel.z=extra;
       }
     }
-    vDrift=max(0.,snowDepth(w,h.y,vRawDepth,h.z)*uPile.x-uPile.y+extra)*(1.-localBank.r)*(1.-smoothstep(.15,.70,vWash.x))*(1.-smoothstep(.55,.95,frost.y));
+    // На суше канал z передаёт оставшуюся долю покрова, включая след паводка.
+    vPack.z=(1.-localBank.r)*(1.-smoothstep(.15,.70,vWash.x))*(1.-smoothstep(.55,.95,frost.y));
+    vDrift=max(0.,snowDepth(w,h.y,vRawDepth,h.z)*uPile.x-uPile.y+extra)*vPack.z;
     vec2 tc=abs(w-uTrailCenter);
     float nearTrail=1.-smoothstep(12.,15.5,max(tc.x,tc.y));
     float dent=nearTrail>0.?trailAt(w)*nearTrail:0.;
@@ -376,11 +378,17 @@ void main(){ float hole=-1.;
     vec3 wc=mix(c*exp(-vec3(.5,.14,.12)*b.y*2.5),tb*(uSunC*.6*sh+uAmbT),.55+.35*smoothstep(.1,1.2,b.y)); wc=mix(wc,sky(normalize(R)),F); float fc=smoothstep(.12,.95,b.z); if(fc>.01){ vec2 fv=g.xy*min(1.,3./max(length(g.xy),.01))*2.4, fq=vP.xz*.075; float p1=fract(uFlowClock/2.4), p2=fract(uFlowClock/2.4+.5); vec2 fx=gx.xz*.075, fy=gy.xz*.075; float ft=mix(textureGrad(tMat,vec3(fq-fv*(p1-.5)*.075,5.),fx,fy).z,textureGrad(tMat,vec3(fq-fv*(p2-.5)*.075+.37,5.),fx,fy).z,abs(p1*2.-1.)); /* пена издалека: узор, а не белое пятно */ fc=mix(smoothstep(1.-fc,1.35-fc*.75,ft+.22),fc*.55,smoothstep(250.,1400.,dist)); wc=mix(wc,(uSunC*.55*sh+uAmbT)*.62*mix(vec3(1.),vec3(.78,.62,.46),mud(g.w)*.8),fc*(.5+.6*ft)); } c=mix(c,wc,rv); }
   if(uWinter>.5){
     // Полоса у воды, где снег подтаял и осел: рваная корка вместо голой земли, у самой кромки в ней больше просветов.
-    if(house<1.5&&vD<.14&&vP.y>.32&&vDrift<.30&&dist<260.){
+    if(house<1.5&&vD<.14&&vP.y>.32&&vDrift<.30&&vPack.z>.04&&dist<260.){
       float want=(1.-smoothstep(.10,.30,vDrift))*smoothstep(.40,.70,gn.y)*mix(.93,.66,smoothstep(-.45,.0,vD))*(1.-.30*smoothstep(.9,3.2,length(g.xy)))*smoothstep(-.35,-.08,vRel.z)*smoothstep(.05,.6,uPile.x)*(1.-smoothstep(.05,.4,vWash.x));
-      if(want>.05){ vec4 k=shoreCrust(vP.xz,want,amb(gn)+uSunC*max(0.,dot(normalize(gn+vec3(n.x-gn.x,0.,n.z-gn.z)*.5),uSun))*sh); c=mix(c,k.rgb,k.a); }
+      if(want>.05){ vec4 k=shoreCrust(vP.xz,want,amb(gn)+uSunC*max(0.,dot(normalize(gn+vec3(n.x-gn.x,0.,n.z-gn.z)*.5),uSun))*sh); c=mix(c,k.rgb,k.a*vPack.z); }
     }
-    c=snowCover(c,vDrift*(house>1.5?0.:1.),hx,can,dist,gn,V,gx,gy,li.x,sh,ao);
+    // Вдали вершины сетки пропускают целые сугробы. Считаем границу таяния в пикселе.
+    float coverDepth=vDrift;
+    if(dist>42. && vPack.z>.001){
+      float localSnow=max(0.,snowDepth(vP.xz,b.x,vRawDepth,1.)*uPile.x-uPile.y+vRel.z)*vPack.z;
+      coverDepth=mix(vDrift,localSnow,smoothstep(42.,145.,dist)*(1.-smoothstep(.01,.10,b.y)));
+    }
+    c=snowCover(c,coverDepth*(house>1.5?0.:1.),hx,can,dist,gn,V,gx,gy,li.x,sh,ao);
     if(uFreeze>.5&&rv>0.&&layerIce(vP.xz,b.x+vRawDepth,vRawDepth,length(g.xy),vPack.x)>0.)
       c=mix(c,iceLight(iceSkin(vP.xz,vec2(0.),layerIce(vP.xz,b.x+vRawDepth,vRawDepth,length(g.xy),vPack.x),max(.05,dist*.0015),0.,1),V,sh,vec3(0.),0.),rv);
   }
@@ -416,7 +424,7 @@ void main(){ if(vD<.004) discard; vec4 room=roomAt(vP.xz); if(room.a>.5&&vP.y>ro
   vec2 ts=sl+os+rn; vec3 n=normalize(vec3(-ts.x,1.,-ts.y)); float nv=min(dot(n,V),1.); if(nv<.04){ n=normalize(n+V*(.05-nv)); nv=.05; }
   float al2=2.*var+.0012+riv*.0015, F=.02+.98*pow(1.-nv,5.*exp(-1.2*sqrt(var)))/(1.+18.*var); F*=smoothstep(0.,.08,d);
   // преломление: дно видно сквозь смещённую поверхность
-  vec2 suv=gl_FragCoord.xy*uRes.zw; float zv=-(viewMatrix*vec4(vP,1.)).z, dz=zlin(texture(tDepth,suv).r)-zv; vec2 off=(viewMatrix*vec4(n.x,0.,n.z,0.)).xy*clamp(min(d,dz),0.,2.5)*.32/max(zv,1.); off.x*=uRes.y/uRes.x;
+  vec2 suv=gl_FragCoord.xy*uRes.zw; float zv=-(viewMatrix*vec4(vP,1.)).z, dz=zlin(texture(tDepth,suv).r)-zv; vec2 off=(viewMatrix*vec4(n.x,0.,n.z,0.)).xy*clamp(min(d,dz),0.,2.5)*mix(.11,.27,smoothstep(.2,2.,d))/max(zv,1.); off.x*=uRes.y/uRes.x;
   vec2 ru=clamp(suv+off,uRes.zw,1.-uRes.zw); float zr=zlin(texture(tDepth,ru).r); if(zr<zv){ ru=suv; zr=zv+max(dz,0.); }
   // муть лежит струями и клубами и плывёт с настоящей скоростью воды
   float clot=.5; if(se>.0015){ float m1=fract(uFlowClock/7.), m2=fract(uFlowClock/7.+.5); vec2 e1=q-vel*(m1-.5)*7., e2=q-vel*(m2-.5)*7.; vec2 dl=vel/max(sp,.05)*smoothstep(.1,1.5,sp)*26.; float k=0.; for(int j=-1;j<=1;j++){ vec2 e=dl*float(j); k+=mix(texture(tNoise,(e1+e)*.0075).r*.55+texture(tNoise,(e1+e*.45)*.027).g*.45,texture(tNoise,(e2+e)*.0075+.31).r*.55+texture(tNoise,(e2+e*.45)*.027+.31).g*.45,abs(m1*2.-1.)); } k=.5+(k/3.-.5)*1.25; clot=k; se*=mix(1.,.35+1.4*smoothstep(.28,.72,k),smoothstep(.0015,.006,se)); }

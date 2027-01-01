@@ -5,6 +5,11 @@ import {timberPoints} from './timber.js';
 import {Sheet,strikeIce,rng,inside,measure,triangulate} from './fracture.js';
 // Metres, seconds. Keep the surface functions in sync with WINTER_GLSL.
 const smooth=(a,b,x)=>{const t=Math.max(0,Math.min(1,(x-a)/(b-a)));return t*t*(3-2*t);};
+// Высота опоры после продавливания рыхлого слоя. Наст и старый след держат лучше.
+export function snowSupport(depth,packed,running,loaded,melt){
+  const yieldDepth=depth*(packed?.22:.56)*(1-.32*melt)*(running?1.12:1)*(loaded?1.22:1);
+  return depth-Math.min(depth*.8,.92,yieldDepth);
+}
 export function snow(x,z,y,d,wet=1){
   // Не размазываем глубину соседнего русла по сухому берегу.
   const cover=1+(wet-1)*smooth(.25,1.5,y);
@@ -64,7 +69,8 @@ float iceDepth(vec2 p,float y,float d,float speed){
   return h<.025?0.:h;
 }
 float layerIce(vec2 p,float y,float d,float speed,float cold){
-  float h=iceDepth(p,y,d,speed)*cold;
+  // Краткий порыв течения не уничтожает зрелую плиту за кадр.
+  float h=iceDepth(p,y,d,speed*(1.-.72*smoothstep(.32,.85,d)*smoothstep(.25,.90,cold)))*cold;
   return h<.025?0.:min(d,h);
 }
 // Ненесущий припай на мелководье. Та же поверхность и те же координаты
@@ -151,7 +157,8 @@ export class Winter {
         x0:n(p.x0),z0:n(p.z0),yaw0:n(p.yaw0),vx:n(p.vx),vz:n(p.vz),drift:!!p.drift,powder:n(p.powder||0),over:this.pieces.indexOf(p.over),ramp:p.ramp??1,tx:n(p.tx),tz:n(p.tz),vy:n(p.vy),wx:n(p.wx),wz:n(p.wz),dx:n(p.dx),dz:n(p.dz),spin:n(p.spin)}))}};
   }
   iceAt(x,z,y,d,speed){
-    const q=this.holes.length?this.holeAt(x,z):null,h=ice(x,z,y,d,speed)*this.cold*this.bank.sample(x,z,'age')*(q&&q.young>=CRUST?q.young:1);
+    const q=this.holes.length?this.holeAt(x,z):null,age=this.cold*this.bank.sample(x,z,'age'),
+      h=ice(x,z,y,d,speed*(1-.72*smooth(.32,.85,d)*smooth(.25,.90,age)))*age*(q&&q.young>=CRUST?q.young:1);
     return h<.025?0:Math.min(d,h);
   }
   // pile: сколько намело метелью поверх обычного снега, 0..1. Тот же множитель стоит в GRID_V.
@@ -296,7 +303,17 @@ export class Winter {
     for(const dt of release)this.due.push({t:this.clock+dt+.015,hit});
     return true;
   }
-  stamp(x,z,yaw,run=false){
+  stamp(x,z,yaw,run=false,depth=0,packed=false,loaded=false){
+    // Широкая вмятина остаётся в рельефе. Рисунок подошвы хранится отдельно.
+    if(depth>.12 && !packed){
+      const drop=Math.min(.22,depth*.18)*(run?1.16:1)*(loaded?1.18:1);
+      const a=Math.cos(yaw),b=-Math.sin(yaw);
+      const moved=-this.relief.add(x,z,.48,-drop,(u,v,h)=>Math.max(this.relief.at(u,v)-depth*.32,h));
+      if(moved>0)for(const side of [-1,1]){
+        const u=x+side*a*.47,v=z+side*b*.47;
+        this.relief.add(u,v,.39,Math.min(.07,moved*.44));
+      }
+    }
     this.side*=-1;
     this.record({x:x+.115*this.side*Math.cos(yaw),z:z-.115*this.side*Math.sin(yaw),yaw,run});
   }
