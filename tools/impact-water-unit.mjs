@@ -1,0 +1,24 @@
+import assert from 'node:assert/strict';
+import {Winter} from '../js/winter.js';
+import {stepTimber,fallingTree} from '../js/timber.js';
+import {SIDE} from '../js/bank.js';
+
+const w=new Winter(null,12),n=SIDE*SIDE,raw=new Float32Array(n*8);
+for(let i=0;i<n;i++)raw.set([5,.52,1.2,0],4*i);
+const center=n/2+SIDE/2;
+raw.set([1,0,.52,0],4*(n+center));
+w.shoreline(-16,-16,raw,.08);
+w.stress(3,()=>{});
+assert(w.pieces.some(p=>p.drift&&p.vx>0),'изолированная плита должна подхватить течение');
+const film=new Winter(null,8);
+for(let i=0;i<n;i++)raw.set([1,1,.52,.3],4*(i+n));
+film.shoreline(-16,-16,raw,.1);
+assert(film.iceAt(0,0,5.52,.52,4)>0,'вода поверх льда не удаляет опору');
+assert.equal(film.snowAt(0,0,5,0),0,'смытому снегу нужен новый снегопад');
+const b=fallingTree({x:0,z:0,s:1,kind:'fir'},5,0);
+Object.assign(b,{airborne:true,vx:12,vz:0,vy:8,omega:1.8});
+const ground=Array(3).fill({g:5,d:0,vx:0,vz:0});
+for(let i=0;i<20;i++)stepTimber(b,.02,ground);
+assert(b.x>4&&b.y>6);
+for(let i=0;i<120;i++)stepTimber(b,.02,ground);
+assert(!b.airborne&&b.state==='fallen');
