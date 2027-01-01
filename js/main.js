@@ -646,7 +646,7 @@ function strike() { // удар дошёл до цели
   if (T_.kind === 'cast') { angler.cast(T_.p.x, T_.p.z, T_.p.y, T_); if (herds.bite(T_.p.x, T_.p.z)) { angler.wait *= 0.4; angler.nib *= 0.4; tip('Прямо в стайку: сейчас клюнет'); } sound.hit('miss'); return; } if (T_.kind === 'reel') return;
   if (T_.kind==='dig' && !T_.snow) {
     once();
-    if (!sim.earth.move(T_.p.x,T_.p.z,sim.stock,T_.pour)) {
+    if (!sim.earth.move(T_.p.x,T_.p.z,sim.stock,T_.pour,me.yaw)) {
       tip(T_.pour?'Здесь уже высокая насыпь':'Глубже копай киркой');
       return;
     }
