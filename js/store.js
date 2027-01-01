@@ -22,8 +22,7 @@ export async function captureCheckpoint(sim, metadata, freeze, current) {
 
 // Средние по площади ячеек. A = высота, глубина воды, взвесь, слой почвы.
 // В отличие от выборки по центрам, интеграл каждого канала сохраняется.
-export function conserveGrid(src, M, N, from = WORLD) {
-  if (M === N && from === WORLD) return src;
+function overlapAxes(M,N,from){
   const ratio = WORLD / from * M / N, offset = (M - N * ratio) / 2;
   const axes = Array.from({length:N}, (_, i) => {
     const lo = offset + i * ratio, hi = lo + ratio, bins = [];
@@ -34,6 +33,29 @@ export function conserveGrid(src, M, N, from = WORLD) {
     let cover=0;for(let k=1;k<bins.length;k+=2)cover+=bins[k];
     return {bins, cover};
   });
+  return axes;
+}
+
+// Два байта на узел: возраст плиты и доля смытого снега.
+// Среднее по площади сохраняет узкую полосу смыва при смене детализации.
+export function frostGrid(src,M,N,from=WORLD){
+  if(!(src instanceof Uint8Array)||src.length!==2*M*M)return null;
+  if(M===N&&from===WORLD)return src;
+  const axes=overlapAxes(M,N,from),out=new Uint8Array(N*N*2);
+  for(let j=0,t=0;j<N;j++)for(let i=0;i<N;i++,t+=2){
+    const X=axes[i].bins,Z=axes[j].bins;
+    let age=0,wash=0;
+    for(let z=0;z<Z.length;z+=2)for(let x=0;x<X.length;x+=2){
+      const k=2*(Z[z]*M+X[x]),w=Z[z+1]*X[x+1];
+      age+=src[k]*w;wash+=src[k+1]*w;
+    }
+    out[t]=Math.round(age);out[t+1]=Math.round(wash);
+  }
+  return out;
+}
+export function conserveGrid(src, M, N, from = WORLD) {
+  if (M === N && from === WORLD) return src;
+  const axes=overlapAxes(M,N,from);
   const out = new Float32Array(N*N*4);
   for (let j=0,t=0;j<N;j++) for (let i=0;i<N;i++,t+=4) {
     const X=axes[i], Z=axes[j], sea=SEA_DEPTH*Math.max(0,1-X.cover*Z.cover);
@@ -66,5 +88,5 @@ export function resample(d, N) {
       for(let c=0;c<4;c++)mud[(j*N+i)*4+c]=source[k+c];
     }
   }
-  const soil = d.soil && d.layer ? W === WORLD ? d.soil : Uint8Array.from(stretch(d.soil, 4, 1024, 1024, W, [0, 0, 0, 0])) : null; /* насыпанный грунт */ return { ...d, frost: same ? d.frost : null, mud, soil, N, world: WORLD, moved: !same, data: conserveGrid(d.data, M, N, W), veg };
+  const soil = d.soil && d.layer ? W === WORLD ? d.soil : Uint8Array.from(stretch(d.soil, 4, 1024, 1024, W, [0, 0, 0, 0])) : null; /* насыпанный грунт */ return { ...d, frost: frostGrid(d.frost,M,N,W), mud, soil, N, world: WORLD, moved: !same, data: conserveGrid(d.data, M, N, W), veg };
 }
