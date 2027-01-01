@@ -1,0 +1,39 @@
+import assert from 'node:assert/strict';
+import {startGraphics} from '../js/graphics.js';
+const gl={isContextLost:()=>false,getExtension:name=>name==='EXT_color_buffer_float'};
+class Renderer{constructor(o){this.gl=o.context;}}
+function run(results,Type=Renderer){
+  const requests=[];
+  let listener;
+  const canvas={
+    addEventListener:(name,fn)=>{listener=fn;},
+    removeEventListener:(name,fn)=>{assert.equal(listener,fn);listener=null;},
+    getContext(name,options){
+      assert.equal(name,'webgl2');requests.push(options.powerPreference);
+      const result=results.shift();
+      if(!result)listener({statusMessage:'GPU unavailable'});
+      return result;
+    }
+  };
+  try{assert.equal(startGraphics(canvas,Type).gl,gl);return requests;}
+  finally{assert.equal(listener,null);}
+}
+assert.deepEqual(run([gl]),['high-performance']);
+assert.deepEqual(run([null,gl]),['high-performance','default']);
+assert.throws(()=>run([]),/GPU unavailable/);
+assert.throws(()=>run([{...gl,isContextLost:()=>true}]),/потеряна/);
+assert.throws(()=>run([{...gl,getExtension:()=>null}]),/EXT_color_buffer_float/);
+assert.throws(()=>run([gl],class {constructor(){throw Error('driver');}}),/Three.js.*driver/);
+console.log('OK: запуск, повтор, диагностика контекста и Three.js');
+import {lightURL} from '../js/graphics.js';
+let calls=0;
+const blocked=new EventTarget();
+blocked.getContext=()=>{
+  calls++;
+  blocked.dispatchEvent(Object.assign(new Event('webglcontextcreationerror'),{statusMessage:'Web page caused context loss and was blocked'}));
+  return null;
+};
+assert.throws(()=>startGraphics(blocked,Renderer),/заблокировал/);
+assert.equal(calls,1);
+assert.equal(lightURL('https://example.org/game/?n=768&g=2&seed=7'),'https://example.org/game/?n=768&g=0&seed=7');
+assert.equal(lightURL('https://example.org/game/'),'https://example.org/game/?g=0');

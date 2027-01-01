@@ -41,23 +41,29 @@ vec3 sedimentColor(int id,float grain){
 }
 `;
 // Общие счётчики остаются для старых сохранений и рецептов.
+export const LOAD=96; // 60 л по 0,625 л. Считаем доли порции в целых единицах.
 export function bins(stock,group=soils){
   const total=group===soils?'soil':'stone';
-  let left=stock[total]||0;
+  const scale=group===soils?LOAD:1;
+  let left=Math.round((stock[total]||0)*scale);
   for(const m of group){
-    stock[m.key]=Math.min(left,Math.max(0,stock[m.key]||0));
-    left-=stock[m.key];
+    const units=Math.min(left,Math.max(0,Math.round((stock[m.key]||0)*scale)));
+    stock[m.key]=units/scale;
+    left-=units;
   }
-  stock[group===soils?'loam':'rock']+=left;
+  stock[group===soils?'loam':'rock']+=left/scale;
   return group.filter(m=>stock[m.key]>0);
 }
 export function spend(stock,n,group=soils){
   const total=group===soils?'soil':'stone';
   if(!(stock[total]>=n))return false;
   const list=bins(stock,group);
-  stock[total]-=n;
+  const scale=group===soils?LOAD:1;
+  n=Math.round(n*scale);
+  stock[total]=(Math.round(stock[total]*scale)-n)/scale;
   for(const m of list){
-    const q=Math.min(n,stock[m.key]);stock[m.key]-=q;n-=q;
+    const units=Math.round(stock[m.key]*scale),q=Math.min(n,units);
+    stock[m.key]=(units-q)/scale;n-=q;
   }
   return true;
 }

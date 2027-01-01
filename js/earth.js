@@ -1,7 +1,8 @@
-import {bins,soils} from './geology.js';
+import {bins,soils,LOAD} from './geology.js';
 // Лопата работает в мировых координатах независимо от шага гидравлики.
 // Единица высоты — 1 см. 96 единиц на сетке 25 см дают ровно 60 литров.
-export const STEP = .25, RADIUS = .65, SIDE = 256, LOAD = 96, CAP = 40, WALL = 8;
+export {LOAD};
+export const STEP = .25, RADIUS = .65, SIDE = 256, CAP = 40, WALL = 8;
 const key = (x,z) => (x+16384)*32768+z+16384;
 export class Earth {
   constructor(data = []) {
@@ -47,13 +48,16 @@ export class Earth {
   }
   // Одна порция распределяется по узлам чаши. Остаток сантиметров
   // распределяем по наибольшим дробным частям, не теряя объём при переносе.
-  move(x,z,stock,pour,yaw=0,material=null,limit=null) {
+  move(x,z,stock,pour,yaw=0,material=null,limit=null,native=null) {
     const cs=Math.cos(yaw),sn=Math.sin(yaw);
     const n = stock.soil || 0;
-    if (pour ? n < 1 : n >= CAP) return false;
+    if (pour ? n <= 0 : n >= CAP) return false;
     const have=bins(stock);
     const m=pour ? material||have[0] : this.cover(x,z)||material||soils[0];
     if(!m || m.hard || (pour && !stock[m.key]))return false;
+    const units=Math.round(n*LOAD);
+    const load=Math.min(LOAD,pour?Math.round(stock[m.key]*LOAD):CAP*LOAD-units);
+    if(load<=0)return false;
     const nodes = [], sign = pour ? 1 : -1;
     let sum = 0;
     for (let i=Math.ceil((x-RADIUS)/STEP); i<=(x+RADIUS)/STEP; i++)
@@ -70,9 +74,9 @@ export class Earth {
         sum+=weight;
       }
     if (!sum) return false;
-    let left=LOAD;
+    let left=load;
     for (const p of nodes) {
-      const amount=LOAD*p.weight/sum;
+      const amount=load*p.weight/sum;
       p.cm=Math.floor(amount); p.frac=amount-p.cm; left-=p.cm;
     }
     nodes.sort((a,b)=>b.frac-a.frac);
@@ -81,13 +85,23 @@ export class Earth {
       if(!pour && limit && p.cm && (p.h-p.cm)*.01 < -limit(p.i*STEP,p.j*STEP)-.005)return false;
       if (Math.abs(p.h+sign*p.cm)>120) return false;
     }
+    // Учитываем каждый сантиметр среза до изменения рельефа.
+    const gain=soils.map(()=>0);
+    if(!pour)for(const p of nodes)for(let i=0;i<p.cm;i++){
+      const u=p.i*STEP,v=p.j*STEP;
+      const layer=this.cover(u,v,(i+.5)*.01) ??
+        (native?native(u,v,(p.h-i-.5)*.01):material||soils[0]);
+      if(!layer || layer.hard)return false;
+      gain[layer.id]++;
+    }
     for (const p of nodes) if (p.cm) {
       this.cells.set(p.k,p.h+sign*p.cm);
       if(pour)this.deposit(p.k,m.id,p.cm);
       else this.strip(p.k,p.cm);
     }
-    stock[m.key]-=sign;
-    stock.soil=n-sign; this.rev++;
+    if(pour)gain[m.id]=-load;
+    for(const type of soils)stock[type.key]=(Math.round(stock[type.key]*LOAD)+gain[type.id])/LOAD;
+    stock.soil=(units-sign*load)/LOAD; this.rev++;
     return true;
   }
   // Переносим целые сантиметры между соседними узлами, не меняя запас игрока.
@@ -124,7 +138,10 @@ export class Earth {
         const cm=sign*Math.min(2,available,Math.ceil(excess/2));
         if(excess<=0 || Math.abs(ha-cm)>120 || Math.abs(hb+cm)>120)continue;
         const from=sign>0?k:j,to=sign>0?j:k;
-        this.strip(from,Math.abs(cm));this.deposit(to,1,Math.abs(cm));
+        for(let i=0;i<Math.abs(cm);i++){
+          const id=this.fill.get(from)?.at(-2)??1;
+          this.strip(from,1);this.deposit(to,id,1);
+        }
         this.cells.set(k,ha-cm);this.cells.set(j,hb+cm);moved=true;
       }
     }

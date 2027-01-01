@@ -1,3 +1,4 @@
+import {Earth} from '../js/earth.js';
 import assert from 'node:assert/strict';
 import {WORLD} from '../js/island.js';
 import {Sim} from '../js/sim.js';
@@ -11,7 +12,7 @@ assert.equal(treeRay({...tree,x:5},O,D),Infinity);
 assert(nearPoint({x:1,y:11.7,z:4},O,D));
 assert(!nearPoint({x:1,y:11.7,z:8},O,D));
 assert(!nearPoint({x:3,y:11.7,z:3},O,D));
-const s=Object.create(Sim.prototype);Object.assign(s,{felled:new Set(),wood:0,manualVersion:0,timber:[],parts:[],timberSamples:new Map(),partsVersion:0});assert.equal(s.fellTree(tree),1);assert.equal(s.fellTree(tree),0);
+const s=Object.create(Sim.prototype);Object.assign(s,{earth:new Earth(),felled:new Set(),wood:0,manualVersion:0,timber:[],parts:[],timberSamples:new Map(),partsVersion:0});assert.equal(s.fellTree(tree),1);assert.equal(s.fellTree(tree),0);
 assert.equal(s.wood,0);assert.equal(s.timber[0].wood,treeYield(tree));assert(s.felled.has(treeKey(tree)));assert(s.edited);
 const saved=s.manualState(),cl=copyManual(saved);cl.felled.push('new');assert.equal(saved.felled.length,1);
 for(const N of [768,1024,1536]){

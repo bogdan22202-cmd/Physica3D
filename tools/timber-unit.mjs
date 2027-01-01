@@ -1,3 +1,4 @@
+import {Earth} from '../js/earth.js';
 import assert from 'node:assert/strict';
 import {Sim} from '../js/sim.js';
 import {copyManual,treeYield} from '../js/manual.js';
@@ -15,7 +16,7 @@ for(let i=0;i<150;i++)stepTimber(body,.025,wet);
 assert(body.x>x+1);assert(body.y>11);assert(Number.isFinite(body.y));
 const wall={a:{x:body.x+1,z:-5},b:{x:body.x+1,z:5},crest:15,radius:.3};const edge=wall.a.x;
 for(let i=0;i<150;i++)stepTimber(body,.025,wet,[wall]);assert(body.x<edge);
-const s=Object.assign(Object.create(Sim.prototype),{wood:0,felled:new Set(),timber:[b],parts:[],partsVersion:0,manualVersion:0,timberSamples:new Map()});
+const s=Object.assign(Object.create(Sim.prototype),{earth:new Earth(),wood:0,felled:new Set(),timber:[b],parts:[],partsVersion:0,manualVersion:0,timberSamples:new Map()});
 assert(s.cutTrunk(b));assert(s.takeLog(s.timber[0]));assert.equal(s.wood,0);assert(!s.takeLog(s.timber[1]));
 assert(s.dropLog());assert(s.takeLog(s.timber[0]));assert.equal(s.manualState(true).timber[0].state,'log');assert.equal(s.carried.state,'carried');
 const yield_=s.carried.wood;assert.equal(s.sawLog(),yield_);assert.equal(s.wood,yield_);assert.equal(s.sawLog(),0);

@@ -103,3 +103,29 @@ import {bins,rocks,soils,spend,layerAt} from '../js/geology.js';
   assert(spend(stock,2,rocks));assert.equal(stock.rock,1);
   console.log('OK: пласты, насыпь, старый запас, склад, оплата');
 }
+
+{
+  const e=new Earth(), s={soil:1,sand:1};
+  const sandUnits=g=>[...g.fill.values()].reduce((n,a)=>n+a.reduce((v,id,i)=>v+(i%2===0&&id===1?a[i+1]:0),0),0);
+  assert(e.move(0,0,s,true,0,soils[1]));
+  assert(e.move(.25,0,s,false,0,soils[1],()=>2,()=>soils[0]));
+  assert.equal(sandUnits(e),39);
+  assert.equal(s.sand*LOAD,57);
+  assert.equal(s.loam*LOAD,39);
+  const g=new Earth(structuredClone(e.save())),bag=copyManual({stock:s}).stock;
+  assert(g.move(3,0,bag,true,0,soils[1]));
+  assert.equal(sandUnits(g),LOAD);
+  assert.equal(bag.sand,0);
+  assert(g.move(4,0,bag,true,0,soils[0]));
+  assert.equal(bag.soil,0);
+  assert.equal(volume(g),LOAD);
+  assert(!g.move(4,0,bag,true,0,soils[0]));
+  const b={soil:CAP-1/LOAD};
+  assert(g.move(6,0,b,false));
+  assert.equal(b.soil,CAP);
+  assert.equal(volume(g),LOAD-1);
+  const mix={soil:8,sand:57/96,clay:7+39/96};
+  assert(spend(mix,8));
+  assert.equal(bins(mix).length,0);
+  console.log('OK: песок 57 + 39 = 96, частичные порции, сохранение и оплата');
+}

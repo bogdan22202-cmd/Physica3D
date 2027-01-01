@@ -1,3 +1,4 @@
+import {startGraphics,lightURL} from './graphics.js';
 import {bins,rocks} from './geology.js';
 import { RADIUS, CAP, WALL } from './earth.js';
 import { airAt, waterAt, degrees } from './climate.js';
@@ -40,7 +41,8 @@ const params = new URLSearchParams(location.search);
 const touch = matchMedia('(pointer:coarse)').matches;
 const store = { get: (k) => { try { return localStorage.getItem('physica3d.' + k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem('physica3d.' + k, v); } catch { /* хранилище закрыто */ } } };
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
-const fail = (t) => { $('load').classList.remove('off'); $('msg').textContent = t; $('bar').hidden = true; };
+let graphicsError='';
+const fail = (t) => { $('load').classList.remove('off'); $('msg').textContent = graphicsError||t; $('bar').hidden = true; };
 const sound = new Sound(store.get('snd') !== '0');
 // Сезон идёт сам (js/season.js). Закрепить его можно только в «Креативе» или адресной строкой
 const pinned=()=>{const s=params.get('season')||(mode==='survival'?'auto':seasonPick)||'';return SEASONS.includes(s)?s:s==='auto'||!params.has('seed')?'':'winter';};
@@ -83,6 +85,10 @@ function seasonWorld(dt){ // dt: секунды игры
   view.dust.emit({x:t.x+Math.cos(a)*r,y:y+(2.2+2.4*Math.random())*t.s,z:t.z+Math.sin(a)*r,vx:.3*Math.cos(a),vz:.3*Math.sin(a),vy:0,size:.045+.03*Math.random(),grow:0,life:5+3*Math.random(),alpha:3,sink:1.5,drag:1.9,floor:y,color:Math.random()<.5?[.55,.30,.03]:[.50,.13,.03]});
 }
 const nextFrame = () => new Promise((r) => requestAnimationFrame(r));
+const loadingFrame = async () => {
+  await nextFrame();
+  if(graphicsError)throw Error(graphicsError);
+};
 
 let N = +(params.get('n') || store.get('n3') || 1024); if (![256, 384, 512, 768, 1024, 1536].includes(N)) N = 1024;
 // Графика: `g4` это выбор человека, игра его не меняет. Если видеокарта не справилась, `gmax` держит предел, но только до следующей версии (BUILD)
@@ -90,7 +96,7 @@ const BUILD = 2;
 if (store.get('g4') === null) { const was = store.get('g2'); if (was !== null) store.set('g4', was === '0' ? 3 : was); } // прежняя версия сама опускала графику до нуля из-за ошибки в шейдере воды
 const choice = +(store.get('g4') ?? (touch ? 1 : 2)), cap = () => { const [b, t] = (store.get('gmax') || '').split(':'); return +b === BUILD ? +t : 3; }, lower = (t) => store.set('gmax', BUILD + ':' + t);
 let tier = params.has('g') ? +params.get('g') : Math.min(choice, cap()); if (![0, 1, 2, 3].includes(tier)) tier = 1;
-let hd = store.get("textures") === "1";
+let hd = tier>0 && store.get("textures") === "1";
 let renderer, view, sim, island, hour = +(params.get('hour') || store.get('hour') || 9.5), clock = !params.has('hour') && store.get('clock') !== '0';
 // Режим меняется на том же острове. life есть только в выживании, в креативе она отложена в rested
 let noStore = false; const guest = () => noStore || params.has('seed'); // играем без записи: острова на устройстве не читаем и не затираем
@@ -105,17 +111,28 @@ const me = { x: 0, y: 0, z: 0, vy: 0, yaw: 0, pitch: -0.12, mx: 0, my: 0, bob: 0
 const keys = new Set(), ndc = new T.Vector2(), O = new T.Vector3(), D = new T.Vector3();
 
 /* ---------- запуск ---------- */
+function graphicsFailure(message){
+  graphicsError=message;
+  fail(message);
+  $('pick').hidden=true;
+  const retry=document.createElement('button');
+  retry.textContent='Перезапустить с простой графикой';
+  retry.style.cssText='padding:12px 16px;background:#236078;border-radius:10px';
+  retry.onclick=()=>location.replace(lightURL(location.href));
+  $('msg').after(retry);
+}
 function boot() {
-  try { renderer = new T.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' }); } catch { return fail('Этот браузер не поддерживает WebGL 2. Обнови браузер или открой игру на другом устройстве.'), false; }
-  const gl = renderer.getContext();
-  if (!gl.getExtension('EXT_color_buffer_float')) return fail('Видеокарта этого устройства не умеет считать физику воды (нет EXT_color_buffer_float). Попробуй другой браузер или устройство.'), false;
+  try { renderer=startGraphics(canvas,T.WebGLRenderer); }
+  catch(e){ console.error(e,e.cause); graphicsFailure(e.message); return false; }
   renderer.autoClear = false; renderer.outputColorSpace = T.LinearSRGBColorSpace; renderer.toneMapping = T.NoToneMapping;
-  // телефон может отобрать видеокарту у свёрнутой игры: возвращаемся сами, остров берётся из сохранения
-  canvas.addEventListener('webglcontextlost', (e) => { if(hd) store.set('textures','0'); e.preventDefault(); S.ready = false; fail('Видеокарта сбросила игру. Сейчас запущу её заново.'); const t = Date.now(), often = t - +(store.get('lost') || 0) < 60000; store.set('lost', t);
-    if (often) return tier > 0 && !params.has('g') && lower(tier - 1), fail('Видеокарта сбросила игру. Обнови страницу: качество графики я снизил.'); // второй сброс подряд: игре не хватает памяти
-    const again = () => { if (document.hidden) document.addEventListener('visibilitychange', again, { once: true }); else setTimeout(() => location.reload(), 600); }; again(); });
+  // Не перезапускаем тяжёлую сцену автоматически после сброса драйвера.
+  canvas.addEventListener('webglcontextlost', (e) => {
+    e.preventDefault();
+    S.ready=false;
+    graphicsFailure('Потеряна связь с видеокартой. Можно перезапустить игру с простой графикой. Несохранённые изменения могут потеряться.');
+  },{once:true});
   // если видеокарта не осилила шейдеры, один раз опускаемся на уровень ниже
-  renderer.debug.onShaderError = (g, p, vs, fs) => { console.error('Шейдер не собрался', g.getProgramInfoLog(p), g.getShaderInfoLog(vs), g.getShaderInfoLog(fs)); if (tier > 0 && !params.has('g')) { lower(tier - 1); location.reload(); } else if (!broken) { broken = true; fail('Видеокарта не смогла собрать картинку. Обнови браузер или открой игру на другом устройстве.'); } }; let broken = false;
+  renderer.debug.onShaderError = (g, p, vs, fs) => { if(graphicsError || g.isContextLost())return; console.error('Шейдер не собрался', g.getProgramInfoLog(p), g.getShaderInfoLog(vs), g.getShaderInfoLog(fs)); if (tier > 0 && !params.has('g')) { lower(tier - 1); location.reload(); } else if (!broken) { broken = true; fail('Видеокарта не смогла собрать картинку. Обнови браузер или открой игру на другом устройстве.'); } }; let broken = false;
   view = new View(renderer, tier, hd); const mode = params.get('weather') || (params.has('seed') ? 'clear' : store.get('weather') || 'auto'); view.weather.set(KINDS[mode] ? mode : 'auto'); $('sky').value = view.weather.mode; view.setHour(hour); hourUI(); resize(); return true;
 }
 // Увеличь GEN, если поменялась генерация: нетронутые острова тогда создаются заново, а не берутся из сохранения
@@ -126,14 +143,14 @@ function make(n, seed, ver) { // в отдельном потоке, а если
 // Реки сперва добегают до моря на грубой сетке: она в 8 раз дешевле, потом вода переносится на точную
 async function flow(progress) {
   const M = N / 2, half = (src) => { const o = new Float32Array(M * M * 4); for (let j = 0; j < M; j++) for (let i = 0; i < M; i++) { const k = (j * 2 * N + i * 2) * 4, t = (j * M + i) * 4; for (let c = 0; c < 4; c++) o[t + c] = (src[k + c] + src[k + 4 + c] + src[k + N * 4 + c] + src[k + N * 4 + 4 + c]) / 4; } return o; };
-  const rough = new Sim(renderer, M, { ...island, data: half(island.data), veg: half(island.veg) }); rough.erosion = 0; rough.springs = island.springs.map((s) => s.lake ? { ...s, q: 60 } : s); /* озеро сразу полное, из него течёт река */ rough.setSprings(); for (let i = 0; i < 420; i++) { rough.step(); if (i % 30 === 29) { progress(i / 420); await nextFrame(); } }
+  const rough = new Sim(renderer, M, { ...island, data: half(island.data), veg: half(island.veg) }); rough.erosion = 0; rough.springs = island.springs.map((s) => s.lake ? { ...s, q: 60 } : s); /* озеро сразу полное, из него течёт река */ rough.setSprings(); for (let i = 0; i < 420; i++) { rough.step(); if (i % 30 === 29) { progress(i / 420); await loadingFrame(); } }
   const got = await rough.save(); rough.dispose(); if (!got) return; const R = got.data, D = island.data, top = (i, j) => { const k = (clamp(j, 0, M - 1) * M + clamp(i, 0, M - 1)) * 4; return R[k + 1] > 0.02 ? R[k] + R[k + 1] : -1e9; };
   for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) { const k = (j * N + i) * 4; if (D[k] < -0.5) continue; const a = i >> 1, b = j >> 1, u = i & 1 ? 1 : -1, v = j & 1 ? 1 : -1; let s = 0, w = 0; for (const [x, y, q] of [[a, b, 9], [a + u, b, 3], [a, b + v, 3], [a + u, b + v, 1]]) { const t = top(x, y); if (t > -1e8) { s += t * q; w += q; } } D[k + 1] = Math.max(D[k + 1], w > 5 ? Math.min(s / w - D[k], 6) : 0); }
 }
 async function newIsland(seed, saved) {
   stopHand(); S.seed = seed; life = null; if (pace.log) pace.log = new Speed(oldSpeed()); S.hydroFirst=null; S.hydroTap=null; S.hydroAim=null; S.hydroPreview=null; S.hydroPreviewKey=null;
   S.ready = false; $('load').classList.remove('off'); const bar = $('bar').firstElementChild;
-  $('msg').textContent = 'Поднимаю остров со дна'; bar.style.width = '5%'; await nextFrame(); await nextFrame();
+  $('msg').textContent = 'Поднимаю остров со дна'; bar.style.width = '5%'; await loadingFrame(); await loadingFrame();
   const ver = !saved || saved.gen >= 7 ? 5 : saved.gen >= 6 ? 4 : saved.gen >= 4 ? 3 : saved.gen >= 3 ? 2 : 1; S.gen = [0, 1, 3, 5, 6, GEN][ver]; /* перекопанный старый остров остаётся прежним */ const key = `${GEN}.${ver}:${N}:${seed}`, cache = !params.has('seed'); let made = cache ? await loadMade(key, slot()).catch(() => null) : null; const old = sim; sim = null;
   if (made) island = made; else { const job = make(N, seed, ver); view.compile(); island = await job; }
   stage = null; $('tsuLast').hidden = true; old?.dispose(); if (!saved) { $('msg').textContent = 'Пускаю реки к морю'; if (N >= 512) await flow((k) => { bar.style.width = 15 + 45 * k + '%'; }); }
@@ -144,12 +161,12 @@ async function newIsland(seed, saved) {
   if (saved) { sim.springs.forEach((s) => { s.q = s.own ? s.q || 9 : S.gen < 3 ? 14 : s.q; }); sim.setSprings(); } enterMode(seed, saved?.life); weather(0);
   $('msg').textContent = saved ? 'Возвращаю твой остров' : 'Пускаю реки к морю';
   const total = saved ? 24 : +(params.get('warm') || (N >= 512 ? 140 : 700)), ero = sim.erosion; sim.erosion = 0.15; let t0 = performance.now();
-  for (let i = 0; i < total; i++) { sim.step(); if (i % 5 === 4) { renderer.getContext().flush(); if (performance.now() - t0 > 12 || i % 20 === 19) { bar.style.width = 60 + 40 * i / total + '%'; await nextFrame(); t0 = performance.now(); } } }
+  for (let i = 0; i < total; i++) { sim.step(); if (i % 5 === 4) { renderer.getContext().flush(); if (performance.now() - t0 > 12 || i % 20 === 19) { bar.style.width = 60 + 40 * i / total + '%'; await loadingFrame(); t0 = performance.now(); } } }
   if (!saved) { const d = await sim.save(); if (d) { sim.ground = island.data = d.data; view.setIsland(sim, island); } } surgeUI(); /* камни и деревья встают на землю, которая уже улеглась */
   if (cache && !made) { const { ver: _, soil, data, veg, trees, bushes, rocks, springs, start, shore } = island; saveMade(key, { ver, soil, data: data.slice(), veg, trees: trees.map(({ h, d, ...t }) => t), bushes, rocks, springs, start, shore }, slot()).catch(() => {}); }
   sim.init.forEach((t) => t.dispose()); /* начальные карты больше не нужны: 48 МБ видеопамяти телефону */ sim.erosion = ero; sim.DT = Sim.gameplayStep(sim.L); // более частые шаги после генерации острова
   sim.chill(winterMode, 1, saved?.frost); /* когда вода уже успокоилась */ sim.riverBoost = 0.69; // только после прогрева, одинаково для всех скоростей
-  caves.begin(sim, await hollow); sim.show(); sim.show(); sim.changed = !!saved && saved.changed !== false; sim.edited = !saved; sim.readWet(); $('msg').textContent = 'Навожу красоту'; await nextFrame(); await nextFrame();
+  caves.begin(sim, await hollow); sim.show(); sim.show(); sim.changed = !!saved && saved.changed !== false; sim.edited = !saved; sim.readWet(); $('msg').textContent = 'Навожу красоту'; await loadingFrame(); await loadingFrame();
   me.x = island.start.x; me.z = island.start.z; me.look = Math.atan2(-me.x, -me.z); me.yaw = 0; if (life?.pos) { me.x = life.pos.x; me.z = life.pos.z; me.look = life.pos.yaw; } sim.stale(); fly = null;
   // Первый видимый кадр выживания уже должен быть с уровня глаз.
   if (life) {
@@ -159,7 +176,7 @@ async function newIsland(seed, saved) {
     view.cam.position.set(me.x, (me.y || slideGround(me.x, me.z)) + 1.72, me.z);
     view.cam.rotation.set(me.pitch, me.yaw, 0);
   }
-  tick(0.016); renderer.getContext().finish(); await nextFrame(); last = saveT = performance.now(); S.ready = true; showUndo(); hydroUI(); if (life) walkHint(); handUI(); lifeUI(); $('load').classList.add('off'); doSave();
+  tick(0.016); renderer.getContext().finish(); await loadingFrame(); last = saveT = performance.now(); S.ready = true; showUndo(); hydroUI(); if (life) walkHint(); handUI(); lifeUI(); $('load').classList.add('off'); doSave();
 }
 
 /* ---------- кадр ---------- */
@@ -538,6 +555,7 @@ const handActive = () => S.walk && !S.ride && !S.dive && !$('dock').classList.co
 const hits = new Map(), dead = new Map(); // сколько ударов получил ствол; что вода сделала с деревом
 function stopHand() { S.handDown = S.queue = S.handSnapshot = false; S.swing = null; angler.state = ''; S.target = S.take = S.deed = S.grab = S.place = null; S.handPreview = S.handPreviewKey = S.handTree = S.partGuide = S.partGuideKey = null; }
 const catalog = $('catalog');
+const portions=n=>String(+n.toFixed(3)).replace('.',',');
 function selectedSoil(){
   const list=sim?bins(sim.stock):[];
   return list.find(m=>m.key===S.soilType)||list[0];
@@ -553,7 +571,7 @@ function shovelUI() {
   const amount=sim?.stock.soil || 0;
   const selected=selectedSoil();
   const multiple=sim && bins(sim.stock).length>1;
-  $('soilCount').textContent=selected?selected.name+' × '+sim.stock[selected.key]+(multiple?' ▸':'')+'\nВсего '+amount+'/'+CAP:'Грунт 0/'+CAP;
+  $('soilCount').textContent=selected?selected.name+' × '+portions(sim.stock[selected.key])+(multiple?' ▸':'')+'\nВсего '+portions(amount)+'/'+CAP:'Грунт 0/'+CAP;
   $('soilCount').disabled=!multiple;
   $('digEarth').setAttribute('aria-pressed',String(!S.pour));
   $('pourEarth').setAttribute('aria-pressed',String(!!S.pour));
@@ -678,7 +696,7 @@ function strike() { // удар дошёл до цели
   if (T_.kind==='dig' && !T_.snow) {
     once();
     const material=T_.pour?selectedSoil():caves.surface(T_.p.x,T_.p.z);
-    if (!sim.earth.move(T_.p.x,T_.p.z,sim.stock,T_.pour,me.yaw,material,caves.loose)) {
+    if (!sim.earth.move(T_.p.x,T_.p.z,sim.stock,T_.pour,me.yaw,material,caves.loose,caves.nativeSoil)) {
       tip(T_.pour?'Здесь уже высокая насыпь':'Глубже копай киркой');
       return;
     }
@@ -717,7 +735,7 @@ function strike() { // удар дошёл до цели
     else if (T_.kind === 'part' && T_.p.mat === 'earth') {
       cut_(T_);
       const got=Math.min(CAP-sim.stock.soil,WALL/2);
-      sim.stock.soil+=got; sim.markManual(); tip('Грунт +'+got);
+      sim.stock.soil+=got; sim.markManual(); tip('Грунт +'+portions(got));
     }
     else if (T_.kind === 'part' && T_.p.mat === 'rock') { cut_(T_); sim.stock.stone = Math.min(60, (sim.stock.stone || 0) + 3); sound.hit('stone'); tip('Стена разобрана: вернулось 3 камня'); packUI(); handUI(); }
     else if (T_.kind === 'part') { got = cut_(T_); sim.wood += got; sound.hit('crack'); tip(got ? `Разобрано: ${boards(got)} вернулось` : 'Костёр разобран, доски сгорели'); handUI(); }
@@ -915,7 +933,7 @@ function lifeUI() {
 /* ---------- рюкзак: ветки и осколки, инструменты, еда ---------- */
 function pack(on) { on &&= !!life && !life.dead; $('pack').hidden = !on; $('bag').classList.toggle('on', on); if (!on) return; resetInput(); $('menu').hidden = true; document.exitPointerLock?.(); packUI(); }
 function packUI() {
-  if ($('pack').hidden || !sim) return; const s = sim.stock; const detail=[...bins(s),...bins(s,rocks)].map(m=>m.name+' × '+s[m.key]).join(' · '); $('packHave').textContent = `Ветки ${s.stick}, осколки камня ${s.flint}, доски ${sim.wood}, грунт ${s.soil||0}/${CAP}${s.snow ? `, снег ${s.snow}` : ''}${s.ice ? `, льдины ${s.ice}` : ''}${s.stone ? `, камни для стены ${s.stone}` : ''}`+(detail?' — '+detail:''); $('packHow').hidden = !!(sim.tools.axe && sim.tools.dig && sim.tools.rod);
+  if ($('pack').hidden || !sim) return; const s = sim.stock; const detail=[...bins(s),...bins(s,rocks)].map(m=>m.name+' × '+portions(s[m.key])).join(' · '); $('packHave').textContent = `Ветки ${s.stick}, осколки камня ${s.flint}, доски ${sim.wood}, грунт ${portions(s.soil||0)}/${CAP}${s.snow ? `, снег ${s.snow}` : ''}${s.ice ? `, льдины ${s.ice}` : ''}${s.stone ? `, камни для стены ${s.stone}` : ''}`+(detail?' — '+detail:''); $('packHow').hidden = !!(sim.tools.axe && sim.tools.dig && sim.tools.rod);
   for (const b of document.querySelectorAll('#pack [data-craft]')) { const C = CRAFT[b.dataset.craft], n = sim.tools[b.dataset.craft] || 0, full = n >= C.uses; b.disabled = full || !canCraft(b.dataset.craft, s); b.querySelector('b').textContent = n ? `${C.name}, прочность ${Math.ceil(n / C.uses * 100)}%` : C.name; b.querySelector('span').textContent = full ? 'Новый' : `Ветки ${s.stick}/${C.stick}${C.flint ? `, осколки ${s.flint}/${C.flint}` : ''}. Чтобы ${C.why}`; }
   const t = town.text(); if ($('packTown').textContent !== t) $('packTown').textContent = t; $('give').hidden = !town.V?.folk.length; const by = town.by(); $('giveFood').disabled = !by || !(s.fish + s.cooked); $('giveWood').disabled = !by || sim.wood < 2; $('giveFood').querySelector('span').textContent = !by ? 'Подойди к посёлку' : s.fish + s.cooked ? 'Одна рыба' : 'Рыбы нет'; $('giveWood').querySelector('span').textContent = !by ? 'Подойди к посёлку' : sim.wood < 2 ? 'Досок нет' : `Досок: ${Math.min(10, sim.wood)}`;
   for (const [k, id] of [['cooked', 'eatCooked'], ['fish', 'eatRaw']]) { $(id).disabled = !s[k]; $(id).querySelector('span').textContent = s[k] ? `Осталось: ${s[k]}` : 'Нет'; }
@@ -932,7 +950,7 @@ async function captureIsland(s) {
   return captureCheckpoint(s, meta, d => volcano.freeze(d), () => s === sim);
 }
 async function doSave() {
-  if (saving || !S.ready || guest()) return false;
+  if (graphicsError || saving || !S.ready || guest()) return false;
   if (!sim.edited) return true;
   saving = true; const s = sim, to = slot(); s.edited = false;
   try {
@@ -1225,7 +1243,7 @@ $('textures').addEventListener('change', (e) => {
 });
 $('gfx').value = tier; $('gfx').addEventListener('change', (e) => { store.set('g4', e.target.value); store.set('gmax', ''); busy('Меняю графику', () => { // остров и вода остаются на месте, меняется только рисование
   tier = +e.target.value; const old = view; view = new View(renderer, tier, hd); view.weather = old.weather; view.cam.position.copy(old.cam.position); view.cam.rotation.copy(old.cam.rotation); view.waves = old.waves; old.dispose(); view.setHour(hour); view.setIsland(sim, island); keepSpeed(); pace.log = new Speed(oldSpeed()); scale = 1; cuts = []; bad = 1; badT = -1e9; rest = 25000; goal = 16.7; ema = 16; resize(); tick(0.001); }); });
-async function busy(text, work) { if (!S.ready) return; S.ready = false; $('msg').textContent = text; $('bar').firstElementChild.style.width = '50%'; $('load').classList.remove('off'); await nextFrame(); await nextFrame(); try { await work(); renderer.getContext().finish(); last = performance.now(); scaleT = last + 1500; S.ready = true; $('load').classList.add('off'); } catch (e) { console.error(e); fail('Не получилось: ' + e.message); } }
+async function busy(text, work) { if (!S.ready) return; S.ready = false; $('msg').textContent = text; $('bar').firstElementChild.style.width = '50%'; $('load').classList.remove('off'); await nextFrame(); await nextFrame(); if(graphicsError)return; try { await work(); if(graphicsError)return; renderer.getContext().finish(); last = performance.now(); scaleT = last + 1500; S.ready = true; $('load').classList.add('off'); } catch (e) { console.error(e); fail('Не получилось: ' + e.message); } }
 $('hour').addEventListener('input', (e) => { hour = +e.target.value; view.setHour(hour); hourUI(); }); $('hour').addEventListener('change', () => store.set('hour', hour));
 $('dayMinutes').value=dayMinutes; $('dayMinutes').addEventListener('change',e=>{dayMinutes=+e.target.value;store.set('dayMinutes',dayMinutes);});
 function clockUI() { $('clock').textContent = clock ? 'Остановить время суток' : 'Пустить время суток'; } clockUI(); $('clock').addEventListener('click', () => { clock = !clock; store.set('clock', clock ? 1 : 0); clockUI(); });
@@ -1323,6 +1341,6 @@ if (boot()) {
     if (saved) return newIsland(saved.seed, saved);
     return newIsland(+(params.get('seed') || firstSeed()));
   };
-  start().then(() => { if (!params.has('still')) requestAnimationFrame(frame); }, (e) => { console.error(e); fail('Не получилось запустить игру: ' + e.message); });
+  start().then(() => { if (!graphicsError && !params.has('still')) requestAnimationFrame(frame); }, (e) => { console.error(e); fail('Не получилось запустить игру: ' + e.message); });
   if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 }
