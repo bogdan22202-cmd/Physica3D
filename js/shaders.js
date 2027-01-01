@@ -145,7 +145,7 @@ void main(){ vec2 g=position.xz, w=aN.xy+g*aN.z; float d=length(vec3(w-uCam.xz,u
   // рельеф и мелкие неровности берега в мировых координатах.
   float level=h.x-h.y, coverage=h.z;
   if(bankMask>0. && h.z>.12 && h.z<.88){
-    float rough=.025*sin(dot(w,vec2(.47,.29)))+.014*sin(dot(w,vec2(-.93,.62)));
+    float rough=.010*sin(dot(w,vec2(.35,.24)))+.004*sin(dot(w,vec2(-.52,.39)));
     float band=smoothstep(.12,.44,h.z)*(1.-smoothstep(.56,.88,h.z));
     coverage+=band*(rough+clamp(level*.16,-.085,.085));
     level+=band*rough*.84;
@@ -162,7 +162,7 @@ void main(){ vec2 g=position.xz, w=aN.xy+g*aN.z; float d=length(vec3(w-uCam.xz,u
   // Разные уровни детализации земли и воды дают разные диагонали.
   // Компенсируем ошибку только внутри мокрой части русла.
   // У соседних плиток разный шаг, но общая вершина должна иметь одну высоту.
-  float lift=min(.085,min(vBedFoam.z*.85,.095*slope));
+  float lift=min(.085,.095*slope)*smoothstep(.035,.14,vBedFoam.z);
   edgeDepth=mix(edgeDepth,vBedFoam.z,cascade);
   h.x=mix(h.x,h.y+vBedFoam.z+lift,cascade);
   if(cut.y>.001){
@@ -574,11 +574,14 @@ void main(){ if(vD<.004) discard; vec4 room=roomAt(vP.xz); if(room.a>.5&&vP.y>ro
   float fall=smoothstep(.13,.68,drop)*smoothstep(.52,2.6,sp)*riverMask
     *smoothstep(.008,.06,d)*(1.-smoothstep(95.,205.,dist));
   if(fall>.001){
-    float stream=lic<0. ? .5 : lic;
-    float ribbon=smoothstep(.37,.65,stream);
-    float churn=smoothstep(.04,.55,fo)*smoothstep(.06,.34,d);
-    vec3 spray=mix(vec3(.32,.65,.69),vec3(.88,.96,.98),.35+.65*ribbon);
-    c=mix(c,spray*Ls,fall*(.12+.28*ribbon+.18*churn));
+    // Тонкие струи движутся вместе с рябью. Основной цвет воды
+    // виден и на крутом участке, плотная пена остаётся у подножия.
+    vec2 grainUV=q*.19+vP.y*vec2(.018,.027);
+    float detail=mix(texture(tNoise,grainUV-f1*.19).r,
+                     texture(tNoise,grainUV-f2*.19+.37).r,w);
+    float ribbon=smoothstep(.44,.75,mix(detail,lic<0. ? detail : lic,.28));
+    float churn=smoothstep(.28,.85,fo)*smoothstep(.08,.42,d);
+    c=mix(c,vec3(.68,.85,.89)*Ls,fall*(.025+.17*ribbon+.065*churn));
   }
   if(uWinter>.5&&vPack.y>.001)c=mix(snowRunoff(c,vQ-f1,vPack.y,Ls),snowRunoff(c,vQ-f2,vPack.y,Ls),w);
   float slab=0.;
@@ -650,7 +653,16 @@ void main(){ if(vD<.004) discard; vec4 room=roomAt(vP.xz); if(room.a>.5&&vP.y>ro
     c=iceBelow(vQ,V,max(hb,.02),hb>0.?hollow(vQ):1.,px,li,cutsNear(vQ)?1.:0.);
     o=vec4(fog(c,vP),1.);return;
   }
-  c=fog(mix(c,farSea,horizon),vP); o=vec4(mix(texture(tScene,suv).rgb,c,max(slab,smoothstep(.004,mix(.045,.15,smoothstep(1.,2.5,vBedFoam.x)*(1.-fall)),d))*fade),1.); }`;
+  // На зимнем склоне тонкая плёнка частично скрыта снегом.
+  // Покрытие берём до подъёма сетки, глубину у пересечения — из кадра.
+  float opacity=max(slab,smoothstep(.004,mix(.045,.15,smoothstep(1.,2.5,vBedFoam.x)*(1.-fall)),d));
+  float bankSnow=uWinter*smoothstep(.4,1.5,vBedFoam.x)*(1.-smoothstep(.14,.38,vBedFoam.z));
+  float filmCover=smoothstep(.026,.090,vBedFoam.z);
+  float contactFade=smoothstep(0.,clamp(.04+.35*px,.04,.22),max(dz,0.));
+  opacity*=mix(1.,filmCover*contactFade,bankSnow);
+  c=fog(mix(c,farSea,horizon),vP);
+  o=vec4(mix(texture(tScene,suv).rgb,c,opacity*fade),1.);
+}`;
 
 export const SKY_V = `in vec3 position; uniform mat4 viewMatrix,projectionMatrix; out vec3 vD_; void main(){ vD_=position; vec4 p=projectionMatrix*vec4(mat3(viewMatrix)*position,1.); gl_Position=p.xyww; }`;
 export const SKY_F = `${COMMON} uniform float uNight; in vec3 vD_;
