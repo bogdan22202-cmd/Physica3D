@@ -913,14 +913,14 @@ export class Sim {
     const enabled=winter?.active;
     if(dt)bank.wait=0;
     this.u.uHandTree.value.set(tree?.x||0,tree?.z||0,tree?1:0); this.u.uPts.value.set(px, pz, cx, cz); this.u.uPt2.value.set(tx, tz); this.u.tP1.value = this.p[1].texture; this.u.tSediment.value=this.silt[0].textures[0];this.run('PROBE', this.probe); const gen = this.gen;
-    this.r.readRenderTargetPixelsAsync(this.probe, 0, 0, dt?51+2*SIDE*SIDE:pulse?51:11, 1, this.buf).then(() => {
+    return this.r.readRenderTargetPixelsAsync(this.probe, 0, 0, dt?51+2*SIDE*SIDE:pulse?51:11, 1, this.buf).then(() => {
       if(pulse&&gen===this.gen)pulse.samples=this.buf.slice(44,204);
       if(dt&&enabled&&gen===this.gen&&winter===this.winter&&winter.active){
         const previous=bank.eroded;
         winter.shoreline(bx,bz,this.buf.subarray(204),dt);
         if(bank.eroded!==previous||winter.due.length)this.edited=true;
       }
-      this.vals.set(this.buf.subarray(0,44)); this.ready = gen === this.gen; this.busy = false; this.onPick?.(this.vals); }, () => { this.busy = false; }); }
+      this.busy = false; if (gen !== this.gen) return; this.vals.set(this.buf.subarray(0,44)); this.ready = true; this.onPick?.(this.vals); }, () => { this.busy = false; }); }
   // Точка опроса резко сменилась: старый ответ, который ещё в пути, не годится
   stale() { this.gen++; this.ready = false; }
   readWet() { if (this.wbusy) return; this.wbusy = true; const w = this.wetN; this.run('WETMAP', this.wetRT); this.r.readRenderTargetPixelsAsync(this.wetRT, 0, 0, w, w, this.wetBuf).then(() => { for (let i = 0; i < w * w; i++) this.wetMap[i] = this.wetBuf[i * 4] ? 1 : 0; this.wbusy = false; }, () => { this.wbusy = false; }); }
