@@ -32,6 +32,7 @@ export function startGraphics(canvas,Renderer){
 export function lightURL(href){
   const url=new URL(href);
   url.searchParams.set('g','0');
+  url.searchParams.set('safe','1');
   return url.href;
 }
 
@@ -55,4 +56,13 @@ export async function warmGPU(gl,sim,count,batch,frame,progress){
     }finally{gl.deleteSync(fence);}
     progress(i/count);
   }
+}
+
+// Сетка существующего острова имеет приоритет над экономией памяти.
+export function recoveryGrid(requested,saved,recovery){
+  if(!recovery)return requested;
+  return saved?.N ?? Math.min(requested,512);
+}
+export function recoveryDpr(dpr,w,h){
+  return Math.min(dpr,1,Math.sqrt(921600/Math.max(1,w*h)));
 }

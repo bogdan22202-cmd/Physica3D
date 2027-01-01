@@ -1,4 +1,4 @@
-import {startGraphics,lightURL,warmGPU} from './graphics.js';
+import {startGraphics,lightURL,warmGPU,recoveryGrid,recoveryDpr} from './graphics.js';
 import {bins,rocks} from './geology.js';
 import { RADIUS, CAP, WALL } from './earth.js';
 import { airAt, waterAt, degrees } from './climate.js';
@@ -96,7 +96,9 @@ const BUILD = 2;
 if (store.get('g4') === null) { const was = store.get('g2'); if (was !== null) store.set('g4', was === '0' ? 3 : was); } // прежняя версия сама опускала графику до нуля из-за ошибки в шейдере воды
 const choice = +(store.get('g4') ?? (touch ? 1 : 0)), cap = () => { const [b, t] = (store.get('gmax') || '').split(':'); return +b === BUILD ? +t : 3; }, lower = (t) => store.set('gmax', BUILD + ':' + t);
 let tier = params.has('g') ? +params.get('g') : Math.min(choice, cap()); if (![0, 1, 2, 3].includes(tier)) tier = 1;
-if(!params.has('g') && store.get('gpuRecovery')==='1')tier=0;
+let recovery=params.get('safe')==='1'||(!touch && !params.has('g') && store.get('gpuRecovery')==='1');
+if(recovery || (!params.has('g') && store.get('gpuRecovery')==='1'))tier=0;
+let gpuStage='запуск графики';
 let hd = tier>0 && store.get("textures") === "1";
 let renderer, view, sim, island, hour = +(params.get('hour') || store.get('hour') || 9.5), clock = !params.has('hour') && store.get('clock') !== '0';
 // Режим меняется на том же острове. life есть только в выживании, в креативе она отложена в rested
@@ -119,7 +121,7 @@ function graphicsFailure(message,blocked=false){
   $('pick').hidden=true;
   if(blocked)return;
   const retry=document.createElement('button');
-  retry.textContent='Перезапустить с простой графикой';
+  retry.textContent='Снизить нагрузку и перезапустить';
   retry.style.cssText='padding:12px 16px;background:#236078;border-radius:10px';
   retry.onclick=()=>location.replace(lightURL(location.href));
   $('msg').after(retry);
@@ -132,10 +134,11 @@ function boot() {
   canvas.addEventListener('webglcontextlost', (e) => {
     e.preventDefault();
     S.ready=false;
-    graphicsFailure('Потеряна связь с видеокартой. Можно перезапустить игру с простой графикой. Несохранённые изменения могут потеряться.');
+    graphicsFailure(`Сброс графики · ${gpuStage} · сетка ${N} · кадр ${canvas.width}×${canvas.height}. Несохранённые изменения могут потеряться.`);
   },{once:true});
   // если видеокарта не осилила шейдеры, один раз опускаемся на уровень ниже
   renderer.debug.onShaderError = (g, p, vs, fs) => { if(graphicsError || g.isContextLost())return; console.error('Шейдер не собрался', g.getProgramInfoLog(p), g.getShaderInfoLog(vs), g.getShaderInfoLog(fs)); if (tier > 0 && !params.has('g')) { lower(tier - 1); location.reload(); } else if (!broken) { broken = true; fail('Видеокарта не смогла собрать картинку. Обнови браузер или открой игру на другом устройстве.'); } }; let broken = false;
+  gpuStage='создание сцены';
   view = new View(renderer, tier, hd); const mode = params.get('weather') || (params.has('seed') ? 'clear' : store.get('weather') || 'auto'); view.weather.set(KINDS[mode] ? mode : 'auto'); $('sky').value = view.weather.mode; view.setHour(hour); hourUI(); resize(); return true;
 }
 // Увеличь GEN, если поменялась генерация: нетронутые острова тогда создаются заново, а не берутся из сохранения
@@ -146,10 +149,11 @@ function make(n, seed, ver) { // в отдельном потоке, а если
 // Реки сперва добегают до моря на грубой сетке: она в 8 раз дешевле, потом вода переносится на точную
 async function flow(progress) {
   const M = N / 2, half = (src) => { const o = new Float32Array(M * M * 4); for (let j = 0; j < M; j++) for (let i = 0; i < M; i++) { const k = (j * 2 * N + i * 2) * 4, t = (j * M + i) * 4; for (let c = 0; c < 4; c++) o[t + c] = (src[k + c] + src[k + 4 + c] + src[k + N * 4 + c] + src[k + N * 4 + 4 + c]) / 4; } return o; };
+  gpuStage='русла рек';
   const rough = new Sim(renderer, M, { ...island, data: half(island.data), veg: half(island.veg) }); rough.erosion = 0; rough.springs = island.springs.map((s) => s.lake ? { ...s, q: 60 } : s); /* озеро сразу полное, из него течёт река */ rough.setSprings();
   let got;
   try{
-    await warmGPU(renderer.getContext(),rough,420,10,loadingFrame,progress);
+    await warmGPU(renderer.getContext(),rough,420,recovery?3:10,loadingFrame,progress);
     got=await rough.save();
   }finally{rough.dispose();}
   if (!got) return; const R = got.data, D = island.data, top = (i, j) => { const k = (clamp(j, 0, M - 1) * M + clamp(i, 0, M - 1)) * 4; return R[k + 1] > 0.02 ? R[k] + R[k + 1] : -1e9; };
@@ -160,19 +164,24 @@ async function newIsland(seed, saved) {
   S.ready = false; $('load').classList.remove('off'); const bar = $('bar').firstElementChild;
   $('msg').textContent = 'Поднимаю остров со дна'; bar.style.width = '5%'; await loadingFrame(); await loadingFrame();
   const ver = !saved || saved.gen >= 7 ? 5 : saved.gen >= 6 ? 4 : saved.gen >= 4 ? 3 : saved.gen >= 3 ? 2 : 1; S.gen = [0, 1, 3, 5, 6, GEN][ver]; /* перекопанный старый остров остаётся прежним */ const key = `${GEN}.${ver}:${N}:${seed}`, cache = !params.has('seed'); let made = cache ? await loadMade(key, slot()).catch(() => null) : null; const old = sim; sim = null;
+  gpuStage='рельеф и шейдеры';
   if (made) island = made; else { const job = make(N, seed, ver); view.compile(); island = await job; }
   stage = null; $('tsuLast').hidden = true; old?.dispose(); if (!saved) { $('msg').textContent = 'Пускаю реки к морю'; if (N >= 512) await flow((k) => { bar.style.width = 15 + 45 * k + '%'; }); }
   const hollow = caves.seek(island, saved ? saved.data : island.data, N, seed, saved); // пещеры ищутся в отдельном потоке, пока прогревается вода
   // Прежние каменные русла получают рыхлый грунт: высота земли та же, меняется только то, из чего она сложена
   if (saved?.gen === 7) { const A = saved.data, B = island.data; for (let k = 0; k < A.length; k += 4) if (A[k] > 0 && A[k + 3] < B[k + 3] && Math.abs(A[k] - B[k]) < 1.5) A[k + 3] = B[k + 3]; }
+  gpuStage='создание сетки';
   sim = new Sim(renderer, N, island, saved); year=new Year(saved?.year,pinned()||(saved?store.get('season')||'winter':mode==='survival'?'summer':'winter')); if(pinned()&&year.name!==pinned())year.set(pinned()); winterMode=year.cold;thawMode=winterMode&&year.name==='thaw';view.weather.season=year.name;view.weather.ground=(x,z)=>Math.max(Math.abs(x),Math.abs(z))<WORLD*.49?groundAt(x,z):-9;S.fresh_=true;seasonUI(); sim.winter=new Winter(saved?.winter); sim.winter.active=winterMode; sim.icicles=new Icicles(); sim.damp=new Soak(saved?.soak); mud=null; mudNext=40; omen=null; S.alarm=''; if (saved?.moved || saved?.changed === false) sim.ground = saved.data; /* сменилась точность: деревья встают на новую сетку */ sim.plant(island.trees); sim.boulders(island.rocks, saved?.rocks); indexTrees(); indexBushes(); if (mode === 'survival' && saved && sim.fresh) sim.tools = { axe: CRAFT.axe.uses, dig: CRAFT.dig.uses }; /* в прежних играх инструменты были сразу: не отнимаем */ twigs.clear(); games.begin(sim); wild.begin(sim); volcano.begin(sim); caves.begin(sim, null); floats.begin(sim); herds.begin(sim); town.begin(sim); sim.onFloat = () => { sound.hit('crack'); tip('Дом сорвало, но каркас держится: он уплывает целиком!', 6000); }; sim.onStone = onStone; sim.onPick = onProbe; sim.onBreak = (p) => { const near = clamp(1 - Math.hypot(p.x - me.x, p.z - me.z) / 90, 0, 1); if (near > 0) sound.hit(icy(p) ? 'shatter' : snowy(p) ? 'flump' : p.mat === 'rock' ? 'stone' : 'crack', near); view.held.burst(p.x, p.y + 1, p.z, icy(p) ? ICE : snowy(p) ? SNOW : p.mat === 'rock' ? ROCKC : CHIP, snowy(p) || icy(p) ? 40 : 14, 3, 0.05, p.y - 1); }; sim.onDike = (w, d) => { const e = view.cam.position, k = clamp(1.2 - Math.hypot(d.x - e.x, d.z - e.z) / 500, 0, 1); hydroUI(); if (k <= 0) return; sound.hit(w.mat === 'stone' ? 'roar' : 'crack', k); sound.hit('thud', k, 0.1); if (performance.now() - (S.dikeT || 0) > 6000) { S.dikeT = performance.now(); tip(w.mat === 'stone' ? 'Каменную дамбу прорвало!' : 'Дамбу из брёвен прорвало!'); } }; hits.clear(); dead.clear(); slide = null; sim.onThud = (b) => { const near = clamp(1 - Math.hypot(b.x - me.x, b.z - me.z) / 40, 0, 1), c = Math.cos(b.yaw), s = Math.sin(b.yaw); sound.hit('thud', near); if (S.walk) kick(0.03 * near); for (const k of [0.55, 0.75, 0.95]) view.held.burst(b.x + c * b.length * k, b.y + 0.7, b.z + s * b.length * k, LEAVES, 9, 2.4, 0.06, b.y + 0.05); }; view.setIsland(sim, island);
   if (saved) { sim.springs.forEach((s) => { s.q = s.own ? s.q || 9 : S.gen < 3 ? 14 : s.q; }); sim.setSprings(); } enterMode(seed, saved?.life); weather(0);
   $('msg').textContent = saved ? 'Возвращаю твой остров' : 'Пускаю реки к морю';
-  const total = saved ? 24 : +(params.get('warm') || (N >= 512 ? 140 : 700)), ero = sim.erosion; sim.erosion = 0.15;
-  await warmGPU(renderer.getContext(),sim,total,4,loadingFrame,k=>{bar.style.width=60+40*k+'%';});
+  gpuStage='расчёт воды';
+  const total = saved ? 24 : +(params.get('warm') || (recovery && N===512 ? 20 : N >= 512 ? 140 : 700)), ero = sim.erosion; sim.erosion = 0.15;
+  await warmGPU(renderer.getContext(),sim,total,recovery?1:4,loadingFrame,k=>{bar.style.width=60+40*k+'%';});
+  gpuStage='чтение рельефа';
   if (!saved) { const d = await sim.save(); if (d) { sim.ground = island.data = d.data; view.setIsland(sim, island); } } surgeUI(); /* камни и деревья встают на землю, которая уже улеглась */
   if (cache && !made) { const { ver: _, soil, data, veg, trees, bushes, rocks, springs, start, shore } = island; saveMade(key, { ver, soil, data: data.slice(), veg, trees: trees.map(({ h, d, ...t }) => t), bushes, rocks, springs, start, shore }, slot()).catch(() => {}); }
   sim.init.forEach((t) => t.dispose()); /* начальные карты больше не нужны: 48 МБ видеопамяти телефону */ sim.erosion = ero; sim.DT = Sim.gameplayStep(sim.L); // более частые шаги после генерации острова
+  gpuStage='сезон и пещеры';
   sim.chill(winterMode, 1, saved?.frost); /* когда вода уже успокоилась */ sim.riverBoost = 0.69; // только после прогрева, одинаково для всех скоростей
   caves.begin(sim, await hollow); sim.show(); sim.show(); sim.changed = !!saved && saved.changed !== false; sim.edited = !saved; sim.readWet(); $('msg').textContent = 'Навожу красоту'; await loadingFrame(); await loadingFrame();
   me.x = island.start.x; me.z = island.start.z; me.look = Math.atan2(-me.x, -me.z); me.yaw = 0; if (life?.pos) { me.x = life.pos.x; me.z = life.pos.z; me.look = life.pos.yaw; } sim.stale(); fly = null;
@@ -184,12 +193,13 @@ async function newIsland(seed, saved) {
     view.cam.position.set(me.x, (me.y || slideGround(me.x, me.z)) + 1.72, me.z);
     view.cam.rotation.set(me.pitch, me.yaw, 0);
   }
-  tick(0.016); renderer.getContext().finish(); await loadingFrame(); last = saveT = performance.now(); S.ready = true; showUndo(); hydroUI(); if (life) walkHint(); handUI(); lifeUI(); $('load').classList.add('off'); doSave();
+  gpuStage='первый кадр';
+  tick(0.016); renderer.getContext().finish(); await loadingFrame(); last = saveT = performance.now(); S.ready = true; gpuStage='игра'; showUndo(); hydroUI(); if (life) walkHint(); handUI(); lifeUI(); $('load').classList.add('off'); doSave();
 }
 
 /* ---------- кадр ---------- */
 let last = 0, ema = 16, slow = 0, scale = clamp(+(store.get('sc2') || 1) || 1, 0.6, 1), scaleT = 0;
-const dots = () => Math.min(devicePixelRatio || 1, TIERS[tier].dpr); // точек картинки на точку экрана при полной чёткости
+const dots = () => recovery ? recoveryDpr(devicePixelRatio||1,innerWidth,innerHeight) : Math.min(devicePixelRatio || 1, TIERS[tier].dpr); // точек картинки на точку экрана при полной чёткости
 function resize() { const w = innerWidth, h = innerHeight, base = dots(); scale = Math.max(scale, floor()); renderer.setDrawingBufferSize(w, h, base * scale); view.post.u.uSharp.value = (1 - scale) * 1.3; /* мельче картинка, сильнее резкость: мыла нет */ view.cam.aspect = w / h; view.cam.fov = w < h ? 68 : 58; view.cam.updateProjectionMatrix(); }
 let bad = 1, badT = -1e9, goal = 16.7, cuts = [], rest = 25000, degT = 0;
 const floor = () => Math.min(1, view.spent ? Math.max(0.6, 1 / dots()) : Math.max(0.8, 1.15 / dots())); // мельче экранной точки картинку не делаем, иначе мыло. Сперва снимаем незаметные эффекты, чёткость ниже 80% только когда снимать больше нечего
@@ -1249,7 +1259,7 @@ $('textures').addEventListener('change', (e) => {
     tick(.001);
   });
 });
-$('gfx').value = tier; $('gfx').addEventListener('change', (e) => { store.set('gpuRecovery','0'); store.set('g4', e.target.value); store.set('gmax', ''); busy('Меняю графику', () => { // остров и вода остаются на месте, меняется только рисование
+$('gfx').value = tier; $('gfx').addEventListener('change', (e) => { recovery=false; store.set('gpuRecovery','0'); store.set('g4', e.target.value); store.set('gmax', ''); busy('Меняю графику', () => { // остров и вода остаются на месте, меняется только рисование
   tier = +e.target.value; const old = view; view = new View(renderer, tier, hd); view.weather = old.weather; view.cam.position.copy(old.cam.position); view.cam.rotation.copy(old.cam.rotation); view.waves = old.waves; old.dispose(); view.setHour(hour); view.setIsland(sim, island); keepSpeed(); pace.log = new Speed(oldSpeed()); scale = 1; cuts = []; bad = 1; badT = -1e9; rest = 25000; goal = 16.7; ema = 16; resize(); tick(0.001); }); });
 async function busy(text, work) { if (!S.ready) return; S.ready = false; $('msg').textContent = text; $('bar').firstElementChild.style.width = '50%'; $('load').classList.remove('off'); await nextFrame(); await nextFrame(); if(graphicsError)return; try { await work(); if(graphicsError)return; renderer.getContext().finish(); last = performance.now(); scaleT = last + 1500; S.ready = true; $('load').classList.add('off'); } catch (e) { console.error(e); fail('Не получилось: ' + e.message); } }
 $('hour').addEventListener('input', (e) => { hour = +e.target.value; view.setHour(hour); hourUI(); }); $('hour').addEventListener('change', () => store.set('hour', hour));
@@ -1257,6 +1267,7 @@ $('dayMinutes').value=dayMinutes; $('dayMinutes').addEventListener('change',e=>{
 function clockUI() { $('clock').textContent = clock ? 'Остановить время суток' : 'Пустить время суток'; } clockUI(); $('clock').addEventListener('click', () => { clock = !clock; store.set('clock', clock ? 1 : 0); clockUI(); });
 $('sky').addEventListener('change', (e) => { view.weather.set(e.target.value); store.set('weather', e.target.value); });
 function hourUI() { if (document.activeElement !== $('hour')) $('hour').value = hour; const m = Math.floor(hour * 60 + 0.01); $('hourV').textContent = `${m / 60 | 0}:${String(m % 60).padStart(2, '0')}`; }
+if(recovery || N===512)$('qual').add(new Option('Мини','512'),0);
 $('qual').value = N; $('qual').addEventListener('change', async (e) => {
   const n = +e.target.value;
   if (!S.ready || S.switching || n === N) { e.target.value = N; return; }
@@ -1343,7 +1354,9 @@ if (boot()) {
   const start = async () => {
     if (!mode) { mode = await pickMode(); store.set('mode', mode); } modeUI();
     // Браузер не даёт хранилище (инкогнито, запрет сайта): играем без записи, а не отказываем в запуске
-    const saved = guest() ? null : await loadIsland(N, slot()).catch((e) => { console.warn('Остров не прочитан', e); noStore = true; return null; });
+    const saved = guest() ? null : await loadIsland(recovery ? null : N, slot()).catch((e) => { console.warn('Остров не прочитан', e); noStore = true; return null; });
+    N=recoveryGrid(N,saved,recovery);
+    $('qual').value=N;
     if (noStore) setTimeout(() => tip('Браузер не даёт прочитать сохранение. Играть можно, но остров не запишется', 9000), 4000);
     if (mode !== 'survival' && !saved?.life && saved?.changed === false && (saved.gen !== GEN || saved.moved)) return newIsland(saved.seed);
     if (saved) return newIsland(saved.seed, saved);

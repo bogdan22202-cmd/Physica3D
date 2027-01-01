@@ -9,7 +9,7 @@ export const hasIsland = async (slot = '') => !!await run('readonly', (s) => s.c
 // То, что долго придумывать (рельеф, деревья, камни), хранится рядом и берётся готовым при следующем запуске
 export const saveMade = (key, m, slot = '') => run('readwrite', (s) => s.put({ key, ...m }, 'made' + slot));
 export async function loadMade(key, slot = '') { const d = await run('readonly', (s) => s.get('made' + slot)); return d?.key === key ? d : null; }
-export async function loadIsland(N, slot = '') { const d = await run('readonly', (s) => s.get('island2' + slot)); return d && resample(d, N); }
+export async function loadIsland(N, slot = '') { const d = await run('readonly', (s) => s.get('island2' + slot)); return d && resample(d, N ?? d.N); }
 
 // Метаданные собираются перед асинхронным чтением GPU. Пустой или устаревший снимок нельзя записывать.
 export async function captureCheckpoint(sim, metadata, freeze, current) {

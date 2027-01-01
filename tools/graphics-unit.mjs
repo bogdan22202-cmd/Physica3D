@@ -35,8 +35,8 @@ blocked.getContext=()=>{
 };
 assert.throws(()=>startGraphics(blocked,Renderer),/заблокировал/);
 assert.equal(calls,1);
-assert.equal(lightURL('https://example.org/game/?n=768&g=2&seed=7'),'https://example.org/game/?n=768&g=0&seed=7');
-assert.equal(lightURL('https://example.org/game/'),'https://example.org/game/?g=0');
+assert.equal(lightURL('https://example.org/game/?n=768&g=2&seed=7'),'https://example.org/game/?n=768&g=0&seed=7&safe=1');
+assert.equal(lightURL('https://example.org/game/'),'https://example.org/game/?g=0&safe=1');
 import {warmGPU} from '../js/graphics.js';
 {
   let steps=0,frames=0,live=0,lost=false;
@@ -51,3 +51,12 @@ import {warmGPU} from '../js/graphics.js';
   await assert.rejects(warmGPU(gpu,sim,12,4,async()=>{lost=true;},()=>{}),/Сброс/);
   assert.deepEqual([steps,live],[13,0]);
 }
+import {recoveryGrid,recoveryDpr} from '../js/graphics.js';
+assert.equal(recoveryGrid(1024,null,true),512);
+assert.equal(recoveryGrid(1024,null,false),1024);
+assert.equal(recoveryGrid(1024,{N:1536},true),1536);
+assert.equal(recoveryGrid(1024,{N:512},true),512);
+assert.equal(recoveryGrid(256,null,true),256);
+assert.equal(recoveryDpr(2,3840,2160),1/3);
+assert.equal(recoveryDpr(1,1920,1080),2/3);
+assert.equal(recoveryDpr(1,800,600),1);
