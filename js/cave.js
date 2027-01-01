@@ -280,7 +280,17 @@ export function* growing(cave, seed, env, want = 12) {
   for (let t = 0; t < 9000 && made < want; t++) {
     const x = (R() * 2 - 1) * half, z = (R() * 2 - 1) * half, y = H(x, z), a0 = R() * 6.283; if (y < 7 || y > 120 || !env.dry(x, z)) continue; const gx = (H(x + 6, z) - H(x - 6, z)) / 12, gz = (H(x, z + 6) - H(x, z - 6)) / 12, g = hyp(gx, gz); if (g < 0.32 || g > 2) continue;
     const dx = gx / g, dz = gz / g; if (H(x + dx * 14, z + dz * 14) < y + 5 || H(x + dx * 32, z + dz * 32) < y + 8 || H(x - dx * 6, z - dz * 6) < 3) continue; if (cave.sites.some((q) => hyp(q.x - x, q.z - z) < 260)) continue; let ok = true; for (let i = -2; i <= 5 && ok; i++) for (let j = -1; j <= 1; j++) { const X = x + dx * i * 1.6 - dz * j * 2, Z = z + dz * i * 1.6 + dx * j * 2; if (!env.free(X, Z) || !env.dry(X, Z)) { ok = false; break; } } if (!ok) continue;
-    const ops = [], dig = (...q) => ops.push(q), real = (x, y, z, r, tall) => cave.shape(x - r - 1, y - 0.5, z - r - 1, x + r + 1, y + tall + 1, z + r + 1, (a, b, c) => { const far = r - Math.max(Math.abs(a - x), Math.abs(c - z)); if (far < -1.7 || b < y - 1.3 || b > y + tall + 1.8 || (a - x) ** 2 + (c - z) ** 2 > (r + 1.65) ** 2) return -1; const n = 0.42 * noise(a * 0.42, b * 0.42, c * 0.42) + 0.16 * noise(a * 1.3, b * 1.3, c * 1.3), m = y + tall - r, e = (b - Math.max(m, y)) / Math.max(1, tall / r); return Math.min(r + n - hyp(a - x, Math.max(0, e), c - z), b - y - 0.12 * noise(a * 0.7, 3, c * 0.7)); }, true, false);
+    const ops = [], dig = (...q) => ops.push(q), real = (x, y, z, r, tall) => cave.shape(x - r - 1, y - 0.5, z - r - 1, x + r + 1, y + tall + 1, z + r + 1, (a, b, c) => { const far = r - Math.max(Math.abs(a - x), Math.abs(c - z)); if (far < -1.7 || b < y - 1.3 || b > y + tall + 1.8 || (a - x) ** 2 + (c - z) ** 2 > (r + 1.65) ** 2) return -1; const n = 0.42 * noise(a * 0.42, b * 0.42, c * 0.42) + 0.16 * noise(a * 1.3, b * 1.3, c * 1.3), m = y + tall - r, e = (b - Math.max(m, y)) / Math.max(1, tall / r); // В залах слоистые уступы выступают из боковых стен. Проходы
+      // остаются свободными, пол и столкновения используют то же поле.
+      let rim=0, shelf=0;
+      if(r>3){
+        const t=Math.hypot(a-x,c-z)/r;
+        const fold=noise(a*.39,1,c*.39);
+        const edge=clamp((t-.52)*2.35,0,1);
+        rim=edge*(.29*Math.sin(b*4.1+fold*3)+.43*fold+.14*Math.sin(b*8.6+a*.45));
+        shelf=edge*edge*(.36+.27*fold+.13*Math.sin(a*2+c*1.5));
+      }
+      return Math.min(r+n+rim-hyp(a-x,Math.max(0,e),c-z),b-y-shelf-.12*noise(a*.7,3,c*.7)); }, true, false);
     const path = [], halls = []; let px = x - dx * 1.5, pz = z - dz * 1.5, py = y - 0.35, h = Math.atan2(dz, dx), bend = 0, len = 45 + R() * 75; const next = 18 + R() * 12;
     const walk = (px, py, pz, h, len, base, side) => { let hall = side ? 9 + R() * 8 : next; for (let i = 0; i < len; i++) {
       const cover = H(px, pz) - py; if (i > 7 && cover < 3.4 + Math.min(2.2, (i - 8) * 0.2) || py < -14) break; const mouth = !side && i < 6; bend = clamp(bend + (R() - 0.5) * 0.16, -0.11, 0.11); if (cover < 13 && !mouth) { const e = 7, l = H(px + Math.cos(h - 0.6) * e, pz + Math.sin(h - 0.6) * e), r = H(px + Math.cos(h + 0.6) * e, pz + Math.sin(h + 0.6) * e); bend = clamp(bend + (r > l ? 0.09 : -0.09), -0.13, 0.13); } /* держимся вглубь горы */ if (!mouth) h += bend; const fall = mouth ? 0.02 : -0.10 - 0.16 * R() * (i > 14 ? 1.6 : 1); px += Math.cos(h); pz += Math.sin(h); py += fall;
