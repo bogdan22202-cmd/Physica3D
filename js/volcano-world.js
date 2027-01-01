@@ -6,7 +6,7 @@ export function volcanoWorld(C) {
   let next_ = null, count = 0, sim = null, E = null, lava = null, bombs = [], rest = 0, smoke = 0, jet = 0, steam = 0, act = 0, mudAt = 0, danger = false; const heat = new WeakMap();
   const quiet = () => { lava?.dispose(); lava = null; E = null; bombs = []; danger = false; };
   function start(asked, power = 1) {
-    if (E || lava || sim.tsu || sim.flood > 0) return null; const S = C.S, P = S.walk ? C.me : C.orb, place = next_ || site(C.ground, P); next_ = null; if (!place) return null; count++; E = new Eruption(place, power); E.asked = asked; mudAt = 0; rest = 0;
+    if (E || lava || ((!asked || C.life()) && (sim.tsu || sim.flood > 0))) return null; const S = C.S, P = S.walk ? C.me : C.orb, place = next_ || site(C.ground, P); next_ = null; if (!place) return null; if(asked)C.beforeEruption?.(); count++; E = new Eruption(place, power); E.asked = asked; mudAt = 0; rest = 0;
     lava = new Lava(sim, C.view(), place); sim.edited = true; C.sound.hit('roar', 1); C.sound.hit('thud', 0.8, 0.3); if (S.walk) navigator.vibrate?.([200, 80, 300]); return E;
   }
   const dust = (o) => C.view().dust.emit(o), R = (a) => (Math.random() - 0.5) * 2 * a;
