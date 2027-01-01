@@ -32,6 +32,15 @@ export function stepTimber(b,dt,samples,walls=[]){
   const [mid,a,z]=samples;if(!mid||!a||!z)return false;
   let changed=false;
   if(b.state==='fall'){
+    if(b.airborne){
+      b.vy-=9.81*dt;
+      const next={x:b.x+b.vx*dt,z:b.z+b.vz*dt,y:b.y};
+      for(const wall of walls)collideWall(b,next,{...wall,radius:wall.radius+b.radius});
+      b.x=next.x;b.z=next.z;b.y+=b.vy*dt;
+      b.angle=Math.min(1.52,b.angle+dt*b.omega);
+      if(b.vy>0||b.y>mid.g+b.radius)return true;
+      b.airborne=false;b.vx=b.vy=b.vz=0;
+    }
     // Вращение ствола вокруг основания под действием тяжести. Верх прекращает падение при контакте с землёй.
     const stop=clamp(Math.acos(clamp((z.g-mid.g)/Math.max(.1,b.length),-.35,.8)),.25,1.95);
     b.y=mid.g; b.omega+=dt*(14.715/b.length)*Math.sin(b.angle);b.omega=Math.min(3.4,b.omega);b.angle+=dt*b.omega;
