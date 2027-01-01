@@ -1,3 +1,4 @@
+import {bins,soils} from './geology.js';
 // Лопата работает в мировых координатах независимо от шага гидравлики.
 // Единица высоты — 1 см. 96 единиц на сетке 25 см дают ровно 60 литров.
 export const STEP = .25, RADIUS = .65, SIDE = 256, LOAD = 96, CAP = 40, WALL = 8;
@@ -7,12 +8,37 @@ export class Earth {
     this.cells = new Map();
     this.water = new Map();
     this.rev = 0;
+    this.fill=new Map((data.fillLayers||[]).map(([k,v])=>[k,v.slice()]));
+    data=data.heights||data;
     for (let i=0; i+1<data.length; i+=2) this.cells.set(data[i],data[i+1]);
   }
   save() {
     const out = [];
     for (const [k,h] of this.cells) out.push(k,h);
-    return out;
+    return this.fill.size ? {heights:out,fillLayers:[...this.fill].map(([k,v])=>[k,v.slice()])} : out;
+  }
+  // Пары [материал, сантиметры] от основания насыпи к поверхности.
+  deposit(k,id,cm){
+    const a=this.fill.get(k)||[];
+    if(a.at(-2)===id)a[a.length-1]+=cm;
+    else a.push(id,cm);
+    this.fill.set(k,a);
+  }
+  strip(k,cm){
+    const a=this.fill.get(k);
+    while(a?.length && cm>0){
+      const n=Math.min(cm,a.at(-1));cm-=n;a[a.length-1]-=n;
+      if(!a.at(-1))a.length-=2;
+    }
+    if(!a?.length)this.fill.delete(k);
+  }
+  cover(x,z,below=0){
+    const a=this.fill.get(key(Math.round(x/STEP),Math.round(z/STEP)));
+    if(a)for(let i=a.length-2;i>=0;i-=2){
+      below-=a[i+1]*.01;
+      if(below<0)return soils[a[i]];
+    }
+    return null;
   }
   at(x,z,field=this.cells) {
     const u=x/STEP,v=z/STEP,i=Math.floor(u),j=Math.floor(v),a=u-i,b=v-j;
@@ -21,10 +47,13 @@ export class Earth {
   }
   // Одна порция распределяется по узлам чаши. Остаток сантиметров
   // распределяем по наибольшим дробным частям, не теряя объём при переносе.
-  move(x,z,stock,pour,yaw=0) {
+  move(x,z,stock,pour,yaw=0,material=null,limit=null) {
     const cs=Math.cos(yaw),sn=Math.sin(yaw);
     const n = stock.soil || 0;
     if (pour ? n < 1 : n >= CAP) return false;
+    const have=bins(stock);
+    const m=pour ? material||have[0] : this.cover(x,z)||material||soils[0];
+    if(!m || m.hard || (pour && !stock[m.key]))return false;
     const nodes = [], sign = pour ? 1 : -1;
     let sum = 0;
     for (let i=Math.ceil((x-RADIUS)/STEP); i<=(x+RADIUS)/STEP; i++)
@@ -37,7 +66,7 @@ export class Earth {
           1-Math.max(along*along,1.6*across*across,.46*(Math.abs(along)+1.2*Math.abs(across))**2)+chip;
         if(f<=0) continue;
         const k=key(i,j), weight=f*f;
-        nodes.push({k,weight,h:this.cells.get(k)||0});
+        nodes.push({k,i,j,weight,h:this.cells.get(k)||0});
         sum+=weight;
       }
     if (!sum) return false;
@@ -49,9 +78,15 @@ export class Earth {
     nodes.sort((a,b)=>b.frac-a.frac);
     for (const p of nodes) {
       p.cm+=left-- > 0 ? 1 : 0;
+      if(!pour && limit && p.cm && (p.h-p.cm)*.01 < -limit(p.i*STEP,p.j*STEP)-.005)return false;
       if (Math.abs(p.h+sign*p.cm)>120) return false;
     }
-    for (const p of nodes) if (p.cm) this.cells.set(p.k,p.h+sign*p.cm);
+    for (const p of nodes) if (p.cm) {
+      this.cells.set(p.k,p.h+sign*p.cm);
+      if(pour)this.deposit(p.k,m.id,p.cm);
+      else this.strip(p.k,p.cm);
+    }
+    stock[m.key]-=sign;
     stock.soil=n-sign; this.rev++;
     return true;
   }
@@ -88,6 +123,8 @@ export class Earth {
         const excess=Math.abs(slope)-Math.max(a.wet||b.wet?12:16,Math.abs(a.base-b.base));
         const cm=sign*Math.min(2,available,Math.ceil(excess/2));
         if(excess<=0 || Math.abs(ha-cm)>120 || Math.abs(hb+cm)>120)continue;
+        const from=sign>0?k:j,to=sign>0?j:k;
+        this.strip(from,Math.abs(cm));this.deposit(to,1,Math.abs(cm));
         this.cells.set(k,ha-cm);this.cells.set(j,hb+cm);moved=true;
       }
     }
@@ -150,6 +187,8 @@ export class Earth {
       const u=Math.floor(k/32768)-16384-x0,v=k%32768-16384-z0;
       if(u<0||v<0||u>=SIDE||v>=SIDE)continue;
       const q=4*(v*SIDE+u);
+      const top=this.fill.get(k)?.at(-2);
+      if(top!=null)a[q+4*SIDE*SIDE+top]=255;
       a[q]=h+128; a[q+1]=255;
       const w=this.water.get(k)||0;
       a[q+2]=Math.max(0,w); a[q+3]=Math.max(0,-w);
@@ -161,11 +200,16 @@ export class Earth {
 export const EARTH_GLSL = `
 uniform sampler2D tEarth;
 uniform vec4 uEarth;
+vec4 fillAt(vec2 p){
+  vec2 t=(p-uEarth.xy+.125)/max(.01,uEarth.z);
+  if(uEarth.w<.5||max(abs(t.x-.5),abs(t.y-.5))>.48)return vec4(0.);
+  return textureLod(tEarth,vec2(t.x,.5+.5*t.y),0.);
+}
 vec3 spadeAt(vec2 p){
   if(uEarth.w<.5)return vec3(0.);
   vec2 t=(p-uEarth.xy+.125)/uEarth.z;
   float edge=max(abs(t.x-.5),abs(t.y-.5));
   if(edge>=.5)return vec3(0.);
-  vec4 m=textureLod(tEarth,t,0.);
+  vec4 m=textureLod(tEarth,t*vec2(1.,.5),0.);
   return vec3((255.*m.r-128.*m.g)*.01,m.g,2.55*(m.b-m.a))*(1.-smoothstep(.42,.5,edge));
 }`;
