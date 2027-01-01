@@ -394,3 +394,40 @@ print('bank shear',scour)
 assert scour > bank_shear(7,0) > 0
 assert abs(scour-bank_shear(-7,axis=1))<1e-5
 assert bank_shear(1)==bank_shear(7,rate=0)==bank_shear(7,thickness=0)==0
+
+# Узкий поток между песчаными склонами. Проверяем запуск обвала и
+# последующий перенос грунта, когда струя уже остановлена.
+def slide(height, speed, thickness=5., material=1, direction=0):
+    a, v, soil = zero.copy(), zero.copy(), zero.copy()
+    a[:,:,0] = 3 + np.minimum(abs(np.arange(N)-32),3)*height
+    a[:,:,3] = thickness
+    a[:,32,1] = 1
+    v[:,32,1] = speed
+    soil[:,:,material] = 1
+    if direction:
+        a = a.transpose(1,0,2).copy()
+        v = v.transpose(1,0,2)[:,:,[1,0,2,3]].copy()
+    initial = a[:,:,0].sum(dtype=float)
+    src, native, field, soil0 = map(tex,[a,a,v,soil])
+    plants, out, growth = map(tex,[zero,zero,zero])
+    p = progs['EROSION']
+    g.glUseProgram(p)
+    g.glUniform1f(g.glGetUniformLocation(p,b'uEro'),F(1))
+    for step in range(12):
+        draw('EROSION',[out,growth],tA=src,tNative=native,tV=field if step==0 else empty,
+             tSoil0=soil0,tG=plants,tSoil=empty,tDrift=empty,tSediment=empty,tWash=empty)
+        r = read(out)
+        assert np.isfinite(r).all() and r[:,:,3].min() >= 0
+        assert abs(r[:,:,0].sum(dtype=float)+r[:,:,2].sum(dtype=float)-initial)<.02
+        if step==0:
+            trigger = read(growth)[31,31,3]
+            first = r[32,32,0]
+        src,out,plants,growth = out,src,growth,plants
+    return trigger, r[32,32,0]-first
+
+active = slide(3,7)
+print('slide trigger, bed rise after current stops',active)
+assert active[0]>.5 and active[1]>.2
+assert np.allclose(active, slide(3,-7,direction=1),atol=1e-5)
+for quiet in [slide(3,0), slide(1.25,7), slide(3,7,.1), slide(3,7,material=0)]:
+    assert quiet[0]<.5, quiet

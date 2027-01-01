@@ -349,11 +349,29 @@ void main(){ ivec2 c=ivec2(gl_FragCoord.xy); vec4 a=rd(tA,c), g=rd(tG,c); if(a.x
   // оползень: подмытый, раскопанный или размокший склон срывается, тянет за собой соседей выше и растекается внизу
   if(uFl>0.&&a.y>2.2&&length(v.xy)>2.) g.y=max(g.y,.45); /* волна расшатала склон */ float sl=max(0.,g.w-dt*(steep<.35?.5:.13)); if(a.w>.15&&a.x>.3&&steep>.55){ float tall=0.; for(int k=0;k<8;k++){ float q=float(k)*.7854; ivec2 d=ivec2(round(vec2(cos(q),sin(q))*14./L)); tall=max(tall,rd(tA,c+d).x-rd(tA,c-d).x); } bool big=tall>8.5; /* маленькие ямы и русла держатся, срываются только высокие склоны */ if(big&&g.y>.2&&steep>.82) sl=1.; if(big&&nb>.5) sl=max(sl,nb*mix(.985,.90,uFl*step(a.y,.05))-dt*.1); /* пока идёт волна, сухая гора не осыпается вся раньше воды */ if(big&&uRain>.0004&&uRain*rainAt(wpos(c))>.0004&&steep>.8&&a.w>1.5){ vec2 h=fract(sin(vec2(dot(vec2(c)+uTime,vec2(12.98,78.23)),dot(vec2(c)-uTime,vec2(39.35,11.13))))*vec2(43758.5,24634.6)); if(h.x>.999&&h.y>.9997) sl=1.; } } if(steep>.18&&up>.3) sl=max(sl,up*.93-dt*.1); if(sl>.5&&g.w<.05&&steep>.6) a.w=max(a.w,3.2*sl); /* срываясь, склон дробит и верх скалы: высота та же, рыхлого больше */ g.w=sl;
   a.x-=out_; a.w=max(0.,a.w-out_);
-  if(uEro>0.&&uFl<=0.&&rd(tA,c).x>-3.){ vec4 a0=rd(tA,c); vec2 P=rd(tDrift,c).zw; float bank=0., fall=0.; for(int k=0;k<4;k++){ ivec2 e=k==0?ivec2(1,0):k==1?ivec2(-1,0):k==2?ivec2(0,1):ivec2(0,-1), q=c+e; if(any(lessThan(q,ivec2(0)))||any(greaterThanEqual(q,ivec2(N)))) continue; vec4 b=rd(tA,q); if(b.x<-14.) continue;
+  if(uEro>0.&&uFl<=0.&&rd(tA,c).x>-3.){ vec4 a0=rd(tA,c); vec2 P=rd(tDrift,c).zw; float bank=0., fall=0., undermined=0.; for(int k=0;k<4;k++){ ivec2 e=k==0?ivec2(1,0):k==1?ivec2(-1,0):k==2?ivec2(0,1):ivec2(0,-1), q=c+e; if(any(lessThan(q,ivec2(0)))||any(greaterThanEqual(q,ivec2(N)))) continue; vec4 b=rd(tA,q); if(b.x<-14.) continue;
       vec2 tangent=vec2(-e.y,e.x);
       if(b.x>a0.x) fall+=cave(a0,b,dot(P,vec2(e)),dot(v.xy,tangent),q,rd(tG,q).x);
-      else if(b.x<a0.x&&b.y>=.15) bank+=cave(b,a0,-dot(rd(tDrift,q).zw,vec2(e)),dot(rd(tV,q).xy,tangent),c,g.x); }
-    if(bank>0.){ a.x-=bank; a.w=max(0.,a.w-bank); g.x*=.4; g.w=max(g.w,.27); } a.z+=fall; }
+      else if(b.x<a0.x&&b.y>=.15){
+        vec4 waterV=rd(tV,q);
+        float cut=cave(b,a0,-dot(rd(tDrift,q).zw,vec2(e)),dot(waterV.xy,tangent),c,g.x);
+        bank+=cut;
+        // Срез у самого подножия. Пологий пляж и затопленное дно не
+        // запускают обвал из-за крутого склона с другой стороны клетки.
+        if(cut>0.&&a0.x>b.x+b.y){
+          float slope=(a0.x-b.x)/(L*bankLimit(a0,b,v,waterV,hc,pc));
+          undermined=max(undermined,smoothstep(.72,1.1,slope)*smoothstep(.008,.05,cut/dt));
+        }
+      }
+    }
+    if(bank>0.){
+      a.x-=bank; a.w=max(0.,a.w-bank); g.x*=.4;
+      // На следующем шаге slump переносит оставшуюся массу вниз.
+      // Только сильный подмыв может передать срыв соседям выше.
+      g.w=max(g.w,mix(.27,.95,undermined*smoothstep(.2,1.,a.w)));
+    }
+    a.z+=fall;
+  }
   float sp=length(v.xy), sea=max(mix(.04,1.,smoothstep(1.2,2.8,a.x+a.y)),.45*uFl), C=min(a.y,1.6+3.0*uFl)*mix(.06,.17,uFl)*sqrt(max(uEro,1.))*sea, ch=0.; vec4 so_=ground((vec2(c)+.5)/float(N)); float still=mix(.7+.5*so_.r,4.,smoothstep(.10,.40,so_.b))*(1.-.7*uFl); C*=smoothstep(still,still+4.,sp); /* окатанное дно держит обычное течение, сильное его срывает */ float lm=max(0.,1.-so_.r-so_.g-so_.b), sm=so_.r+so_.g+so_.b+lm; // песок уносит легко, глину трудно, галька оседает сразу
   float returnFlow=smoothstep(.5,4.,-dot(v.xy,uTs.xy))*uFl*smoothstep(.12,.85,a.y);
   C*=1.+.38*returnFlow*(1.-smoothstep(3.,16.,a.y));
