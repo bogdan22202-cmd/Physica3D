@@ -35,3 +35,16 @@ c.begin(sim, record); c.wake(pos);
 assert.equal(c.air, pos.caveAir);
 assert(Math.abs(c.cave.volume() - volume) < 0.00001);
 console.log('Вода', volume, c.cave.volume(), 'воздух', pos.caveAir, c.air, 'ветки', fuel, sim.stock.stick);
+
+// Запоздалое чтение поверхности предыдущего мира не должно запустить шаг нового.
+{
+  const pending = [];
+  sim.patch = () => new Promise(resolve => pending.push(resolve));
+  c.begin(sim, kept); c.step(0.1);
+  c.begin(sim, kept); c.step(0.1);
+  assert.equal(pending.length, 2);
+  pending[0](true); await Promise.resolve(); c.step(0.1);
+  assert.equal(c.cave.spans.length, 0);
+  pending[1](true); await Promise.resolve(); c.step(0.1);
+  assert(c.cave.spans.length > 0);
+}
