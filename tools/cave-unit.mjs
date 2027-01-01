@@ -137,3 +137,14 @@ console.log('OK: сухой склон, течение, напор, пересч
   assert(Math.abs(debit-.25)<1e-6);
   assert(d.volume()<=.250001);
 }
+
+// Одинаковый напор, разные породы под выработкой.
+{
+  const {soils}=await import('../js/geology.js');
+  const seep=m=>{
+    const d=room(2);d.build(1,1,20,flat);
+    d.water(.1,{...dry,table:()=>14,seep:()=>m.seep});
+    return d.volume();
+  };
+  assert(seep(soils[1])>10*seep(soils[2]));
+}
