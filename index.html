@@ -14,7 +14,7 @@
 </head>
 <body>
 <canvas id="c"></canvas>
-<output id="winterInfo" hidden style="position:absolute;left:50%;top:59%;transform:translateX(-50%);color:white;background:#10283bc9;padding:5px 12px;border-radius:12px;pointer-events:none;white-space:nowrap"></output>
+<output id="winterInfo" hidden></output>
 <div id="cross" hidden></div>
 <div id="stick" hidden><i></i></div>
 <button id="act" hidden></button>
@@ -23,7 +23,10 @@
 <button id="ride" class="chip" hidden></button>
 <div id="aim" hidden><span id="handHint" role="status"></span><div id="handProgress" hidden><i></i></div></div>
 <div id="hands" hidden role="group" aria-label="Что в руках">
-  <div id="handBuild" hidden role="group" aria-label="Что строить"><button data-part="post">Крепь<b></b></button><button data-part="ladder">Лестница<b></b></button><button data-part="torch">Факел<b></b></button><button data-part="bar">Брус<b></b></button><button data-part="deck">Пол<b></b></button><button data-part="panel">Стена<b></b></button><button data-part="door">Дверь<b></b></button><button data-part="rail">Борт<b></b></button><button data-part="oar">Весло<b></b></button><button data-part="sail">Парус<b></b></button><button data-part="anchor">Якорь<b></b></button><button data-part="logwall">Частокол<b></b></button><button data-part="rockwall">Стена камня<b></b></button><button data-part="wall">Запруда<b></b></button><button data-part="icewall">Стена льда<b></b></button><button data-part="snowwall">Стена снега<b></b></button><button data-part="snowroof">Крыша снега<b></b></button><button data-part="fire">Костёр<b></b></button></div>
+  <div id="buildRow" hidden>
+    <button id="allParts" aria-haspopup="dialog" aria-controls="catalog"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z"/></svg>Все</button>
+    <div id="handBuild" hidden role="group" aria-label="Что строить"><button data-part="post">Крепь<b></b></button><button data-part="ladder">Лестница<b></b></button><button data-part="torch">Факел<b></b></button><button data-part="bar">Брус<b></b></button><button data-part="deck">Пол<b></b></button><button data-part="panel">Стена<b></b></button><button data-part="door">Дверь<b></b></button><button data-part="rail">Борт<b></b></button><button data-part="oar">Весло<b></b></button><button data-part="sail">Парус<b></b></button><button data-part="anchor">Якорь<b></b></button><button data-part="logwall">Частокол<b></b></button><button data-part="rockwall">Каменная стена<b></b></button><button data-part="wall">Запруда<b></b></button><button data-part="icewall">Ледяная стена<b></b></button><button data-part="snowwall">Снежная стена<b></b></button><button data-part="snowroof">Снежная крыша<b></b></button><button data-part="fire">Костёр<b></b></button></div>
+  </div>
   <div id="handTools">
     <button data-hand="hands" aria-pressed="true"><span>1</span><svg viewBox="0 0 24 24"><path d="M7 12V6a1.500 1.500 0 0 1 3 0v5V4.500a1.500 1.500 0 0 1 3 0V11V5.500a1.500 1.500 0 0 1 3 0V12V8a1.500 1.500 0 0 1 3 0v7c0 4-2.500 6.500-6 6.500-3 0-4.500-1.500-6-4l-2.700-4.500c-.8-1.500 1.200-2.700 2.200-1.500z"/></svg>Руки</button>
     <button data-hand="axe" aria-pressed="false"><span>2</span><svg viewBox="0 0 24 24"><path d="M4 21 15 7M12 4c3-2 7-1 9 2-1 2-2 4-2 6-3-1-6-3-7-8z"/></svg>Топор</button>
@@ -57,6 +60,11 @@
   <button id="menuB" class="chip" aria-label="Меню">Меню</button>
 </div>
 
+<dialog id="catalog" aria-labelledby="catalogTitle">
+  <header><strong id="catalogTitle">Строительство</strong><button id="closeCatalog" aria-label="Закрыть каталог">×</button></header>
+  <p>Материалы в запасе / нужно</p>
+  <div id="partGroups"></div>
+</dialog>
 <div id="pack" hidden role="dialog" aria-label="Рюкзак">
   <p id="packHave"></p>
   <p id="packHow">Руками ломай ветки с деревьев и отбивай осколки от камней.</p>
