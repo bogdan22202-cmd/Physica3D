@@ -1,3 +1,4 @@
+import {GEO_GLSL} from './geology.js';
 import { EARTH_GLSL } from './earth.js';
 import { SLIDE } from './slide.js';
 import { WINTER_GLSL } from './winter.js';
@@ -74,7 +75,7 @@ vec3 entryWave(sampler2D heights,sampler2D flow,ivec2 cell,vec2 offset,vec4 h){
   float amp=hit*smoothstep(.28,.55,along)*(1.-smoothstep(.79,1.,length(offset)));
   float phase=16.*r-7.4*uFlowClock;
   return vec3(radial/max(r,.02)*sin(phase),cos(phase))*amp;
-} out vec3 vAt; out vec2 vQ; out float vH,vT; uniform float uEbb; ${SEA_WAVES}${TSU}` : TRAIL_GLSL+'out vec2 vEarth; uniform sampler2D s1a,s1,tRelief,tWash; out vec4 vWash; uniform vec4 uRelief; out vec3 vRel; out float vDrift,vRawDepth; out vec4 vSurface,vFlow; uniform sampler2D tP1; flat out vec4 vPick;'}
+} out vec3 vAt; out vec2 vQ; out float vH,vT; uniform float uEbb; ${SEA_WAVES}${TSU}` : TRAIL_GLSL+'out vec4 vFill; out vec3 vEarth; uniform sampler2D s1a,s1,tRelief,tWash; out vec4 vWash; uniform vec4 uRelief; out vec3 vRel; out float vDrift,vRawDepth; out vec4 vSurface,vFlow; uniform sampler2D tP1; flat out vec4 vPick;'}
 // Покрытие считаем до интерполяции. Глубина реки не должна расширять её на сухой берег.
 // При переливе тонкий слой покрывает ячейку со стороны притока.
 // Равномерное мелководье, сухой грунт и стоячие лужи сохраняют прежнюю кромку.
@@ -172,7 +173,7 @@ void main(){ vec2 g=position.xz, w=aN.xy+g*aN.z; float d=length(vec3(w-uCam.xz,u
   }
   vRawDepth=vSurface.y;
   vSurface.yz*=shore;
-  vEarth=cut.xy; vP=vec3(w.x,h.y+vEarth.x,w.y); vD=edgeDepth;
+  vEarth=vec3(cut.xy,h.w); vFill=fillAt(w); vP=vec3(w.x,h.y+vEarth.x,w.y); vD=edgeDepth;
   vWash=textureLod(tWash,uv,0.);
   vDrift=0.;vRel=vec3(0.);vPick=texelFetch(tP1,ivec2(0),0);
   if(uWinter>.5){
@@ -229,7 +230,7 @@ void main(){ vA=0.; vM=0.; vU=position.xy; gl_Position=vec4(2.,2.,2.,1.); float 
   ivec2 c=ivec2(uv*float(N)); float sl=texelFetch(tG,c,0).w; vec4 H=mix(texelFetch(tHa,c,0),texelFetch(tH,c,0),uMix), b=mix(textureLod(s1a,uv,0.),textureLod(s1,uv,0.),uMix); vec4 v4=mix(textureLod(s2a,uv,0.),textureLod(s2,uv,0.),uMix); vec2 v=v4.xy, g=textureLod(s0,uv,0.).xy; float sp=length(v), wet=smoothstep(4.5,8.,sp)*smoothstep(.25,.7,b.z)*smoothstep(.3,1.2,H.z)*smoothstep(-1.,1.5,H.y), dust=smoothstep(.12,.5,sl)*step(H.z,.1)*(1.-.85*uMud); float a=max(wet,dust); if(a<.03) return; vW=step(dust,wet); vM=vW*smoothstep(.08,.35,v4.w);
   vec3 P=vec3(p.x,max(H.x,H.y),p.y); vec2 d=vW>.5?v/max(sp,.1):-g/max(length(g),.1); float D=distance(P,uCam); P.xz+=d*t*(vW>.5?9.:14.); float bg=sqrt(uFlH); P.y+=vW>.5?(t*15.-t*t*15.)*bg+.5:1.+t*6.; float R=vW>.5?(2.+7.*t)*bg*(.6+.8*aG.w):(3.+9.*t)*(.7+.6*aG.w); vA=a*smoothstep(0.,.15,t)*smoothstep(1.,.4,t)*(vW>.5?.42:.34)*smoothstep(3.,14.,D)*smoothstep(S*.95,S*.6,D); vec4 q=viewMatrix*vec4(P,1.); q.xy+=position.xy*R; gl_Position=projectionMatrix*q; }`;
 export const PUFF_F = `${PREC} in vec2 vU; in float vA,vW,vM; out vec4 o; uniform vec3 uSunC,uAmbT,uSun; uniform sampler2D tNoise; void main(){ float r=length(vU); if(r>1.||vA<=0.) discard; float a=vA*(1.-r*r)*(.3+1.2*texture(tNoise,vU*.16+vA*.5).r); vec3 c=mix(vec3(.42,.31,.21),mix(vec3(1.),vec3(.30,.21,.13),vM),vW); o=vec4((uSunC*max(uSun.y,.1)*.34+uAmbT*.8)*c*a,a); }`;
-export const LAND_F = `${COMMON} in vec2 vEarth;${SLIDE}${ICE_GLSL}${SHADOW}${ROOM_GLSL}${CELLS}
+export const LAND_F = `${COMMON}${GEO_GLSL} in vec4 vFill; in vec3 vEarth;${SLIDE}${ICE_GLSL}${SHADOW}${ROOM_GLSL}${CELLS}
 in vec4 vPack;in vec3 vSilt;in float vDeposit;uniform vec4 uScar;uniform vec4 uScarSize;uniform int uContactCount;uniform vec4 uContact[16];uniform int uPrintCount,uRutCount;uniform vec4 uRuts[16];uniform vec4 uPrints[24]; in vec3 vP; in float vD; layout(location=0) out vec4 o; in float vDrift,vRawDepth; in vec4 vWash; in vec4 vSurface,vFlow; uniform float uMix,uFlowClock; flat in vec4 vPick; uniform sampler2D s0a,s0,tLight,tTrees,tH,tSoil,tSoil0; uniform float uR,uFin; uniform int uTool,N,uTier;
 float soilAt(vec2 uv){ vec2 q=uv*float(N)-.5; ivec2 i=ivec2(floor(q)); vec2 f=q-vec2(i); ivec2 m=ivec2(N-1),X=ivec2(1,0),Y=ivec2(0,1); return mix(mix(texelFetch(tH,clamp(i,ivec2(0),m),0).w,texelFetch(tH,clamp(i+X,ivec2(0),m),0).w,f.x),mix(texelFetch(tH,clamp(i+Y,ivec2(0),m),0).w,texelFetch(tH,clamp(i+X+Y,ivec2(0),m),0).w,f.x),f.y); }
 // два масштаба прячут повтор узора; выборки идут только для слоёв, которые здесь видны
@@ -297,15 +298,16 @@ void main(){ float hole=-1.;
   if(vEarth.y>.002 || hole>-.32){
     float bare=max(smoothstep(-.32,-.04,hole),smoothstep(.02,.40,vEarth.y+.12*(di.z-.5)));
     vec3 face=normalize(cross(gx,gy));
-    float sandCut=smoothstep(.5,.75,so.g)*(1.-wr);
-    bare*=mix(1.,max(smoothstep(-.32,-.04,hole),smoothstep(.002,.14,abs(vEarth.x))),sandCut);
-    vec4 clod=mt(vP.xz*.56,sandCut>.5?1.:3.,far,gx.xz*.56,gy.xz*.56);
-    float grain=clod.z;
-    hx=mix(hx,grain,bare);
+    int layerId=stratum(vP.xz,max(0.,-vEarth.x),vEarth.z,textureLod(tSoil0,uv,0.));
+    float amount=max(max(vFill.x,vFill.y),max(vFill.z,vFill.w));
+    if(amount>.2)layerId=amount==vFill.x?0:amount==vFill.y?1:amount==vFill.z?2:3;
+    float layer=layerId==1?1.:layerId==2?7.:layerId==3?8.:3.;
+    if(layerId==1)bare*=max(smoothstep(-.32,-.04,hole),smoothstep(.002,.14,abs(vEarth.x)));
+    vec4 clod=mt(vP.xz*.56,layer,far,gx.xz*.56,gy.xz*.56);
+    hx=mix(hx,clod.z,bare);
     face=normalize(face+vec3(clod.x-.5,0.,clod.y-.5)*.65);
-    vec3 dirt=mix(vec3(.125,.052,.022),vec3(.32,.164,.074),smoothstep(-.26,.18,vEarth.x));
-    vec3 cutColor=dirt*(.32+.43*di.z+1.08*grain);
-    cutColor=mix(cutColor,mix(vec3(.31,.20,.10),vec3(.57,.44,.26),sd.z)*(.84+.16*face.y),sandCut);
+    vec3 cutColor=layerId<4?sedimentColor(layerId,clod.z):vec3(.23,.215,.2)*(.5+clod.z);
+    cutColor*=.78+.22*face.y;
     c=mix(c,cutColor*(1.-.28*wet),bare);
     n=normalize(mix(n,face, .92*bare));
   }
