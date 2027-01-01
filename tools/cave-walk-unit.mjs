@@ -6,7 +6,7 @@ const sim = { N, L, ready: true, winter: {}, wood: 9, stock: { stick: 1, flint: 
 const c = caveWorld({ me, S, keys, sound: { hit: nop, step: nop }, tip: (t) => tips.push(t), kick: nop, ground: () => 30, trees: () => [], base: nop, life: () => life, view: () => V, once: nop, ui: nop, stock: nop, changed: nop, count: () => 1, mark: nop, wear: nop, wet: () => false, held: () => 0, drop: nop, info: nop, enter: nop }); c.begin(sim);
 const dir = () => { const p = Math.cos(me.pitch); return { x: -Math.sin(me.yaw) * p, y: Math.sin(me.pitch), z: -Math.cos(me.yaw) * p }; }, eye = () => ({ x: me.x, y: me.y + 1.72, z: me.z });
 const act = (kind = 'pick', part = 'post') => { const a = c.aim(eye(), dir(), kind, part, true); if (a?.T) c.strike(a.T, eye(), dir()); return a; }, tick = async (n) => { for (let i = 0; i < n; i++) { if (!c.walk(1 / 30)) me.y = Math.max(me.y, 30); c.step(1 / 30); if (i % 10 === 0) await 0; } };
-await tick(12); me.pitch = -1.45; for (let i = 0; i < 6; i++) { assert.equal(act().say, 'Копать шахту вниз'); await tick(30); } assert(S.under && me.y < 25, `шахта: ${me.y}`); const bottom = me.y;
+await tick(12); me.pitch = -1.45; for (let i = 0; i < 6; i++) { assert.equal(act().say, i ? 'Копать шахту вниз' : 'Сколоть верхний слой'); await tick(30); } assert(S.under && me.y < 25, `шахта: ${me.y}`); const bottom = me.y;
 me.pitch = -0.05; for (let i = 0; i < 8; i++) { act(); me.my = -1; await tick(25); me.my = 0; } assert(me.z < -7, `ход вбок: ${me.z}`); assert(Math.abs(me.y - bottom) < 0.6, 'пол хода ровный'); assert(S.muff > 0.5, 'в ходе тихо'); assert(sim.stock.stone > 0, 'камень добыт');
 const beforeDig = c.cave.rev; S.hand="dig"; assert(!act("dig")?.T); assert.equal(c.cave.rev,beforeDig); S.hand="pick";
 const t = c.temp(-20); assert(t.t > 4, `под землёй не мороз: ${t.t}`);
@@ -39,6 +39,7 @@ console.log('Вода', volume, c.cave.volume(), 'воздух', pos.caveAir, c.
 
 // Запоздалое чтение поверхности предыдущего мира не должно запустить шаг нового.
 {
+  const originalPatch = sim.patch;
   const pending = [];
   sim.patch = () => new Promise(resolve => pending.push(resolve));
   c.begin(sim, kept); c.step(0.1);
@@ -48,4 +49,24 @@ console.log('Вода', volume, c.cave.volume(), 'воздух', pos.caveAir, c.
   assert.equal(c.cave.spans.length, 0);
   pending[1](true); await Promise.resolve(); c.step(0.1);
   assert(c.cave.spans.length > 0);
+  sim.patch = originalPatch;
+}
+
+// Открытая затопленная выемка не перекрывает небо и не даёт укрытия.
+{
+  c.begin(sim,kept);
+  Object.assign(me,{x:0,y:29.8,z:0,vy:0});
+  c.wake(me);
+  await tick(12);
+  const col=c.cave.near(0,29.8,0);
+  assert(col?.open);
+  col.w=30.9-col.f;
+  Object.assign(me,{x:0,y:29.8,z:0,vy:0});
+  c.walk(.01);
+  c.show(V,.01,null);
+  assert(me.depth>.15);
+  assert(!S.info.includes('под землёй'));
+  assert.equal(c.sheltered,false);
+  assert.equal(V.deep,false);
+  assert.equal(V.caveSub,null);
 }
