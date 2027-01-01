@@ -1,3 +1,4 @@
+import {drawEjecta} from './ejecta-view.js';
 import {contacts} from './debris.js';
 import {debrisView} from './debris-view.js';
 import { SnowView } from './snow-view.js';
@@ -223,6 +224,7 @@ export class View {
     }
   }
   render(sim, dt, physicsDt = dt) {
+    drawEjecta(this,sim);
     const u = this.u, c = this.cam, q = this.q, r = this.r, W_ = this.weather; this.sim = sim; if(this.takenSeen!==sim.takenVersion)this.syncTaken(sim); if(this.manualSeen!==sim.manualVersion){this.manualSeen=sim.manualVersion;this.updateTreeShade(sim);this.seen.p.x=1e9;this.n=0;} u.uClock.value += dt; u.uFlowClock.value += physicsDt; u.uWind.value.copy(W_.vec); u.uGO.value.copy(W_.offset); this.sky.off.copy(W_.offset); u.uCam.value.copy(c.position); const rainy = u.uRainy.value; sim.tsuShown(u.uTs.value); u.uTn.value = sim.u.uTn.value; u.tWash.value = sim.wash[0].textures[0]; u.tFrost.value = sim.u.tFrost.value; u.uEbb.value = sim.u.uEbb.value; u.tSilt.value = sim.silt[0].textures[0];
     this.house.update(sim,c.position,dt);this.iceBuild.update(sim,c.position);this.snowPlay.update(sim.play,c.position);this.dust.update(dt,W_.vec);
     this.winter.update(sim.winter,u,c.position,true,dt);

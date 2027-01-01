@@ -47,7 +47,7 @@ const renderer = {setRenderTarget(){}, setClearColor(){}, clear(){}, render(){}}
 const data = new Float32Array(64*64*4);
 const sim = new Sim(renderer,64,{data,veg:data,soil:new Uint8Array(4),
     shore:{n:1,data:new Uint16Array(4)},springs:[]});
-console.log(JSON.stringify({CAST:sim.m.CAST.fragmentShader,ATLAS:sim.m.ATLAS.fragmentShader,PROBE:sim.m.PROBE.fragmentShader,EROSION:sim.m.EROSION.fragmentShader,STIR:sim.m.STIR.fragmentShader,WETMAP:sim.m.WETMAP.fragmentShader,BRUSH:sim.m.BRUSH.fragmentShader,FLUX:sim.m.FLUX.fragmentShader,WATER:sim.m.WATER.fragmentShader}));
+console.log(JSON.stringify({LAUNCH:sim.m.LAUNCH.fragmentShader,LANDFILL:sim.m.LANDFILL.fragmentShader,LANDBED:sim.m.LANDBED.fragmentShader,CAST:sim.m.CAST.fragmentShader,ATLAS:sim.m.ATLAS.fragmentShader,PROBE:sim.m.PROBE.fragmentShader,EROSION:sim.m.EROSION.fragmentShader,STIR:sim.m.STIR.fragmentShader,WETMAP:sim.m.WETMAP.fragmentShader,BRUSH:sim.m.BRUSH.fragmentShader,FLUX:sim.m.FLUX.fragmentShader,WATER:sim.m.WATER.fragmentShader}));
 """],cwd=Path(__file__).resolve().parents[1]))
 progs = {}
 for name, src in sources.items():
@@ -475,3 +475,26 @@ assert abs(delta+.6)<.002, delta
 assert ((rim[:,:,1]>.05)&(rim[:,:,2]>.05)&(rim[:,:,3]>.1)).any()
 assert rim[0,0,3]==0
 print('OK: ocean recovery, atlas vectors, crater + stone volume')
+
+# Отложенный выброс: баланс кратера, мгновенного вала, отдельных
+# камней и порций до/после посадки. Смещения проверяет ejecta-unit.
+for name,outs in [('LAUNCH',[aa]),('BRUSH',[ab,vb])]:
+    p=progs[name]
+    g.glUseProgram(p)
+    g.glUniform3f(g.glGetUniformLocation(p,b'uChips'),F(32),F(32),F(.6))
+    g.glUniform3f(g.glGetUniformLocation(p,b'uFlight'),F(0),F(0),F(64))
+    draw(name,outs,(0,0,60,0),tA=source,tSoil0=tex(soil),tSoil=empty,tG=empty)
+airborne=read(aa)
+cut=read(ab)
+mass=airborne[:,:,3].sum(dtype=float)
+assert mass>0 and abs((cut[:,:,0].astype(float)-25).sum()+.6+mass)<.002
+airborne[:,:,:3]*=airborne[:,:,3:]
+deposits=tex(np.roll(airborne,10,axis=1))
+for name,outs in [('LANDFILL',[aa,veg]),('LANDBED',[qb])]:
+    p=progs[name]
+    g.glUseProgram(p)
+    g.glUniform3f(g.glGetUniformLocation(p,b'uFlight'),F(0),F(0),F(64))
+    draw(name,outs,tA=ab,tG=vb,tFall=deposits,tSoil=empty)
+assert abs((read(aa)[:,:,0].astype(float)-25).sum()+.6)<.002
+assert abs(read(qb)[:,:,3].sum(dtype=float)-mass)<.002
+print('OK: airborne and landed volume', mass*L**2)

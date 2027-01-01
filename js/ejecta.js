@@ -1,0 +1,43 @@
+// Толщина порции в метрах на клетку. Объём равен толщине × L².
+// Движение по параболе до первого пересечения с исходным рельефом.
+const gravity=9.81;
+export function launch(m, size, L, soil, surface){
+  const packets=[];
+  for(let i=0;i<size*size;i++){
+    const k=4*i, amount=soil[k+3];
+    if(!(amount>0))continue;
+    const x=i%size,z=Math.floor(i/size),y=surface[k]+.1;
+    const clay=soil[k],sand=soil[k+1],stone=soil[k+2];
+    const phase=(i*.61803398875%1)*2*Math.PI;
+    const n=size>128?4:8;
+    for(let j=0;j<n;j++){
+      const angle=phase+j*2*Math.PI/n;
+      const bias=m.radial?0:.35*Math.cos(m.angle);
+      const dx=Math.cos(angle)+bias*m.dx,dz=Math.sin(angle)+bias*m.dz;
+      const f=(i*.217+j*.419)%1;
+      const speed=Math.sqrt(gravity*m.radius)*(.51+.24*f+.09*sand-.075*stone);
+      const vx=dx*speed,vz=dz*speed,vy=speed*(.85+.62*((i*.381+j*.73)%1));
+      const interval=Math.min(.15,L/(2*Math.hypot(vx,vz)));
+      let dest=i,time=0;
+      for(let t=interval;t<=18;t+=interval){
+        const a=Math.round(x+vx*t/L),b=Math.round(z+vz*t/L);
+        if(a<0||a>=size||b<0||b>=size)break;
+        dest=b*size+a;time=t;
+        if(y+vy*t-gravity*t*t*.5<=surface[4*dest])break;
+      }
+      packets.push({x,z,y,vx,vy,vz,time,dest,clay,sand,stone,amount:amount/n});
+    }
+  }
+  return packets.sort((a,b)=>a.time-b.time);
+}
+
+// Возвращаем материал ровно один раз, суммируя состав по объёму.
+export function settle(f,age){
+  const data=f.data;
+  data.fill(0);
+  while(f.index<f.packets.length && f.packets[f.index].time<=age){
+    const p=f.packets[f.index++],k=p.dest*4;
+    data[k]+=p.amount*p.clay;data[k+1]+=p.amount*p.sand;
+    data[k+2]+=p.amount*p.stone;data[k+3]+=p.amount;
+  }
+}
