@@ -11,7 +11,7 @@ export const rigged=p=>p.kind==='oar'||p.kind==='sail'||p.kind==='anchor'; // о
 export const icy=p=>p.mat==='ice',iceCost=p=>icy(p)?3:0; // прозрачная стена из вырубленных льдин
 export const snowy=p=>p.mat==='snow',snowCost=p=>snowy(p)?4:0; // снежные детали лепят из комьев, доски не нужны
 export const hard=p=>p.mat==='log'||p.mat==='rock',stoneCost=p=>p.mat==='rock'?4:0; // частокол и каменная стена держат бурную воду
-export const partCost=p=>snowy(p)||icy(p)||p.mat==='rock'?0:p.mat==='log'?6:p.low||p.kind==='oar'||p.kind==='anchor'?2:p.kind==='sail'?5:p.kind==='deck'||plate(p)||p.kind==='fire'?3:1;
+export const partCost=p=>p.mat==='earth'||snowy(p)||icy(p)||p.mat==='rock'?0:p.mat==='log'?6:p.low||p.kind==='oar'||p.kind==='anchor'?2:p.kind==='sail'?5:p.kind==='deck'||plate(p)||p.kind==='fire'?3:1;
 export const partBack=p=>p.kind==='fire'?Math.min(3,Math.floor((p.fuel||0)/FUEL)):partCost(p); // сгоревшие доски не вернуть
 export const partName={post:'Брус',beam:'Брус',deck:'Пол',panel:'Стена',door:'Дверь',fire:'Костёр',oar:'Весло',sail:'Парус',anchor:'Якорь'};
 export const boards=n=>`${n} ${n%10===1&&n%100!==11?'доска':n%10>1&&n%10<5&&(n%100<10||n%100>20)?'доски':'досок'}`;
@@ -24,7 +24,7 @@ export function partBox(p){
   if(p.kind==='sail')return b(p.x-.12,p.y,p.z-.12,p.x+.12,p.y+3.4,p.z+.12);
   if(p.kind==='anchor')return b(p.x-.25,p.y,p.z-.25,p.x+.25,p.y+.4,p.z+.25);
   if(p.kind==='deck')return b(p.x-1,p.y-B_,p.z-1,p.x+1,p.y+T_,p.z+1);
-  if(plate(p)){const w=p.mat==='rock'?.25:snowy(p)?.17:p.mat==='log'?.16:icy(p)?.12:.08,x=p.ax==='x'?1:w,z=p.ax==='x'?w:1;return b(p.x-x,p.y,p.z-z,p.x+x,p.y+tall(p),p.z+z);}
+  if(plate(p)){const w=p.mat==='earth'?.22:p.mat==='rock'?.25:snowy(p)?.17:p.mat==='log'?.16:icy(p)?.12:.08,x=p.ax==='x'?1:w,z=p.ax==='x'?w:1;return b(p.x-x,p.y,p.z-z,p.x+x,p.y+tall(p),p.z+z);}
   return b(Math.min(p.x,p.bx)-.11,Math.min(p.y,p.by)-T_,Math.min(p.z,p.bz)-.11,Math.max(p.x,p.bx)+.11,Math.max(p.y,p.by)+T_,Math.max(p.z,p.bz)+.11);
 }
 // Луч в коробку: расстояние и грань, в которую он попал
