@@ -19,3 +19,19 @@ c.begin(sim, kept); await tick(12); me.x = 0; me.z = -6; me.y = 0; c.wake({ x: 0
 // вода сверху: озеро над шахтой стекает вниз, человек всплывает, а под водой кончается воздух
 const was = took.d; lake = 1; life = { hp: 100, hurt(n, w) { this.hp -= n; this.why = w; }, land: nop }; await tick(900); assert(me.depth > 1.2, `ход затоплен: ${me.depth}`); await tick(1500); assert(life.hp < 100 && life.why === 'drown', `воздух кончился: ${life.hp}`); assert(took.d < was - 0.001, 'озеро отдало воду');
 console.log('OK: шахта, ход, крепь, лестница, запись, вода');
+// Контрольный снимок в момент, когда затопленный ход оставляет меньше 10 секунд воздуха.
+c.begin(sim, kept); lake = 0; life.hp = 100; me.x = 0; me.z = -6; me.vy = 0;
+c.wake({ x: 0, y: bottom, z: -6 }); await tick(10);
+assert.equal(c.air, 30);
+lake = 1; await tick(900);
+const pos = { x: me.x, y: me.y, z: me.z, caveAir: c.air };
+assert(c.air > 0 && c.air < 10, 'герой под водой');
+const fuel = sim.stock.stick;
+c.show(V, 0.1, null);
+assert.equal(V.caveNow.hand, 0);
+assert.equal(sim.stock.stick, fuel);
+const volume = c.cave.volume(), record = c.save();
+c.begin(sim, record); c.wake(pos);
+assert.equal(c.air, pos.caveAir);
+assert(Math.abs(c.cave.volume() - volume) < 0.00001);
+console.log('Вода', volume, c.cave.volume(), 'воздух', pos.caveAir, c.air, 'ветки', fuel, sim.stock.stick);
