@@ -48,7 +48,21 @@ export function findRooms(parts) {
 const same = (a, b) => Math.abs(a.y - b.y) < 1.2 && a.list.some(([x, z]) => b.cells.has(key(x, z)));
 // Постройка изменилась: новые комнаты помнят, сколько в них воды, а бывшие с проломом доливаются до уровня снаружи
 export function updateRooms(old, parts) {
-  const R = findRooms(parts); for (const r of R) { const O = old.filter((o) => same(o, r)); if (O.length) { let s = 0, n = 0; for (const o of O) if (o.level !== null) { s += o.level * o.area; n += o.area; } r.level = n ? s / n : null; r.g = O[0].g; } }
+  const R = findRooms(parts);
+  for (const r of R) {
+    // При сносе перегородки переносим объём по общим метровым клеткам.
+    const prev = old.filter(o => same(o, r));
+    if (!prev.length) continue;
+    const sampled = r.walls.filter(w => Number.isFinite(w.g));
+    r.g = sampled.length ? sampled.reduce((sum, w) => sum + w.g, 0) / sampled.length : prev[0].g;
+    let volume = 0, known = false;
+    for (const o of prev) if (o.level !== null) {
+      known = true;
+      const depth = Math.max(0, o.level - bottom(o));
+      for (const cell of o.cells) if (r.cells.has(cell)) volume += depth;
+    }
+    if (known) r.level = bottom(r) + volume / r.area;
+  }
   for (const o of old) if (o.level !== null && !R.some((r) => same(o, r))) { const W = o.walls.filter((w) => parts.includes(w)); if (W.length) R.push({ ...o, walls: W, doors: W.filter((w) => w.kind === 'door'), breach: true, roof: false }); }
   return R;
 }
@@ -59,14 +73,16 @@ export function outside(r, skip) { let y = null; for (const w of r.walls) if (w.
 export function flood(rooms, dt) {
   const own = new Map(); for (const r of rooms) if (!r.breach) for (const w of r.walls) own.has(w) ? own.get(w).push(r) : own.set(w, [r]); // стена между двумя комнатами не выходит наружу
   const inner = (w) => own.get(w)?.length === 2;
-  for (const [d, two] of own) if (two.length === 2 && d.open && two.every((r) => r.level !== null)) { const [a, b] = two, head = a.level - b.level, wet = clamp(Math.max(a.level, b.level) - Math.max(bottom(a), bottom(b)), 0, H); if (wet > 0) { const V = Math.min(Math.abs(head) / (1 / a.area + 1 / b.area), 0.9 * wet * 0.6 * Math.sqrt(19.6 * Math.abs(head)) * dt) * Math.sign(head); a.level -= V / a.area; b.level += V / b.area; } }
+  for (const [d, two] of own) if (two.length === 2 && d.open && two.every((r) => r.level !== null)) { const [a, b] = two, head = a.level - b.level, wet = clamp(Math.max(a.level, b.level) - Math.max(bottom(a), bottom(b)), 0, H); if (wet > 0) { const source = head > 0 ? a : b;
+    const available = source.area * Math.max(0, source.level - Math.max(bottom(a), bottom(b)));
+    const V = Math.min(available, Math.abs(head) / (1 / a.area + 1 / b.area), 0.9 * wet * 0.6 * Math.sqrt(19.6 * Math.abs(head)) * dt) * Math.sign(head); a.level -= V / a.area; b.level += V / b.area; } }
   return rooms.filter((r) => {
     r.ice = r.walls.some((w) => w.onIce); if (r.ice) { r.level = null; return true; } // дом на льду: пол это лёд, воды внутри нет
     const G = r.walls.filter((w) => w.g !== undefined); if (!G.length) return true; r.g = r.floor ?? G.reduce((s, w) => s + w.g, 0) / G.length; const low = bottom(r), out = outside(r, inner), was = r.level;
     if (r.level === null) r.level = r.breach ? low : out !== null && out > low + 0.05 && !r.dry ? out : low; // построил в воде: вода осталась внутри
     const o = Math.max(out ?? low, low); let gate = 0.0016 * r.walls.length; r.pour = 0;
     for (const d of r.doors) if (!inner(d)) gate += d.open ? 0.9 : 0.006; if (r.breach) gate += 2.4; if (!r.roof && Math.max(o, r.level) > r.top) gate += 5;
-    const head = o - r.level, wet = clamp(Math.max(o, r.level) - low, 0, H); if (Math.abs(head) > 1e-3 && wet > 0) { const q = gate * wet * 0.6 * Math.sqrt(19.6 * Math.abs(head)) * dt / r.area; r.level += Math.sign(head) * Math.min(Math.abs(head), q); r.pour = Math.min(Math.abs(head), q) / dt * Math.sign(head); }
+    const head = o - r.level, wet = clamp(Math.max(o, r.level) - low, 0, H); if (Math.abs(head) > 1e-3 && wet > 0) { const q = gate * wet * 0.6 * Math.sqrt(19.6 * Math.abs(head)) * dt / r.area; r.level += Math.sign(head) * Math.min(Math.abs(head), q); r.pour = dt > 0 ? Math.min(Math.abs(head), q) / dt * Math.sign(head) : 0; }
     r.level = Math.max(r.level, low); r.depth = r.level - low; r.out = o; for (const w of r.walls) w.press = r.breach ? 0 : inner(w) ? Math.abs((own.get(w)[0].level ?? r.level) - (own.get(w)[1].level ?? r.level)) : Math.abs(o - r.level); r.moved = Math.abs((was ?? 1e9) - r.level) > 1e-4;
     return !r.breach || Math.abs(o - r.level) > 0.03;
   });
