@@ -151,6 +151,8 @@ export class Winter {
         x0:n(p.x0),z0:n(p.z0),yaw0:n(p.yaw0),vx:n(p.vx),vz:n(p.vz),drift:!!p.drift,powder:n(p.powder||0),over:this.pieces.indexOf(p.over),ramp:p.ramp??1,tx:n(p.tx),tz:n(p.tz),vy:n(p.vy),wx:n(p.wx),wz:n(p.wz),dx:n(p.dx),dz:n(p.dz),spin:n(p.spin)}))}};
   }
   iceAt(x,z,y,d,speed){
+    const film=smooth(.01,.14,this.bank.sample(x,z,'film'));
+    speed-=film*Math.max(0,speed-1.2);
     const q=this.holes.length?this.holeAt(x,z):null,h=ice(x,z,y,d,speed)*this.cold*this.bank.sample(x,z,'age')*(q&&q.young>=CRUST?q.young:1);
     return h<.025?0:Math.min(d,h);
   }
