@@ -5,6 +5,12 @@ import {timberPoints} from './timber.js';
 import {Sheet,strikeIce,rng,inside,measure,triangulate} from './fracture.js';
 // Metres, seconds. Keep the surface functions in sync with WINTER_GLSL.
 const smooth=(a,b,x)=>{const t=Math.max(0,Math.min(1,(x-a)/(b-a)));return t*t*(3-2*t);};
+// В рыхлом снегу опора ниже. Мокрый снег плотнее. Не поднимаем
+// игрока на свежем отпечатке, который он сам только что оставил.
+export function snowSupport(depth,melt=0,loaded=false){
+  const sink=depth*(.35+.21*smooth(.08,.85,depth))*(1-.32*melt)*(loaded?1.14:1);
+  return depth-Math.min(.92,sink);
+}
 export function snow(x,z,y,d,wet=1){
   // Не размазываем глубину соседнего русла по сухому берегу.
   const cover=1+(wet-1)*smooth(.25,1.5,y);
@@ -298,9 +304,12 @@ export class Winter {
     for(const dt of release)this.due.push({t:this.clock+dt+.015,hit});
     return true;
   }
-  stamp(x,z,yaw,run=false){
+  stamp(x,z,yaw,run=false,depth=0,packed=false,loaded=false){
+    // Размер лунки хранится вместе со следом и засыпается вместе с ним.
+    const powder=smooth(.09,1.1,depth)*(packed?.55:1)*(1-.35*this.melt);
+    const spread=Math.min(1,powder*(loaded?1.2:1)*(run?1.1:1));
     this.side*=-1;
-    this.record({x:x+.115*this.side*Math.cos(yaw),z:z-.115*this.side*Math.sin(yaw),yaw,run});
+    this.record({x:x+.115*this.side*Math.cos(yaw),z:z-.115*this.side*Math.sin(yaw),yaw,run,spread});
   }
   record(t){
     t.f=+this.fall.toFixed(3);

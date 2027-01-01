@@ -8,7 +8,7 @@ export const GUST=[-.863,-.505];
 // left: сколько следа ещё видно, 0 значит засыпан.
 export function bootprint(data,t,center,left=1){
   if(left<=.02)return;
-  const {size,span,flat}=TRAIL,k=size/span,X=(t.x-center.x)*k+size/2,Z=(t.z-center.y)*k+size/2,R=.30*k;
+  const {size,span,flat}=TRAIL,k=size/span,X=(t.x-center.x)*k+size/2,Z=(t.z-center.y)*k+size/2,R=(.30+.12*(t.spread||0))*k;
   if(t.kind){
     const dx=t.bx-t.x,dz=t.bz-t.z,len=Math.hypot(dx,dz),pad=t.r+.12;
     const x0=Math.max(0,Math.floor(X+(Math.min(0,dx)-pad)*k)),x1=Math.min(size,X+(Math.max(0,dx)+pad)*k);
@@ -29,11 +29,23 @@ export function bootprint(data,t,center,left=1){
   for(let j=Math.max(0,Math.floor(Z-R));j<Math.min(size,Z+R);j++)for(let i=Math.max(0,Math.floor(X-R));i<Math.min(size,X+R);i++){
     const a=(i+.5-X)/k,b=(j+.5-Z)/k,u=c*a-s*b,v=s*a+c*b;
     const heel=(Math.hypot(u/.050,(v-.115)/.062)-1)*.050,sole=(Math.hypot(u/.062,(v+.055)/.125)-1)*.062,d=Math.min(heel,sole);
-    if(d>.09)continue;
+    const spread=t.spread||0;
+    if(!spread&&d>.09)continue;
+    if(spread>0){
+      // Рыхлый снег оседает вокруг всей стопы, особенно у носка.
+      // Валик идёт по краю лунки и не затирает соседний отпечаток.
+      const edge=Math.hypot(u,(v+.012)*.61)-.056-.067*spread
+        +.012*Math.sin(32*u+7*t.x)*Math.cos(26*v+5*t.z);
+      const bowl=1-smooth(-.085,.035,edge);
+      const ridge=smooth(.008,.045,edge)*(1-smooth(.045,.112,edge));
+      const q=j*size+i;
+      if(bowl>.01)data[q]=Math.max(data[q],flat+(255-flat)*.62*spread*bowl*left);
+      else if(data[q]<=flat)data[q]=Math.min(data[q],flat*(1-.95*spread*ridge*left));
+    }
     const ragged=.010*Math.sin(41*u+7*t.x)*Math.cos(37*v+5*t.z),hole=1-smooth(-.018,.014,d+ragged);
     const rim=smooth(.004,.022,d)*(1-smooth(.022,.085,d+3*ragged)),q=j*size+i;
-    if(hole>.02)data[q]=Math.max(data[q],flat+(255-flat)*hole*(t.run?1:.78)*left);
-    else if(data[q]<=flat)data[q]=Math.min(data[q],flat*(1-(t.run?.97:.72)*rim*left));
+    if(hole>.02)data[q]=Math.max(data[q],flat+(255-flat)*hole*(t.run?1:.78+.22*spread)*left);
+    else if(data[q]<=flat)data[q]=Math.min(data[q],flat*(1-(t.run?.97:.72)*rim*(1-spread)*left));
   }
 }
 // Подключать в LAND_F: нужны tMat, tNoise, uTier, amb, fireLit.
