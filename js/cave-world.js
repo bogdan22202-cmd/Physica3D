@@ -21,13 +21,28 @@ export function caveWorld(G) {
   const under = () => S.walk && S.under, who = () => S.walk ? me : G.orb; // вокруг чего считаем: человек или точка под камерой
   function refresh(dt) {
     if (busy || (patchT -= dt) > 0 || !sim.ready) return; patchT = 0.3; const N = sim.N, n = Math.min(N, Math.ceil(2 * (R + 6) / sim.L) + 3), p = who(), i = clamp(Math.floor((p.x + WORLD / 2) / sim.L) - (n >> 1), 0, N - n), j = clamp(Math.floor((p.z + WORLD / 2) / sim.L) - (n >> 1), 0, N - n), A = new Float32Array(n * n * 4), s = sim; busy = true;
-    flush(); s.patch(i, j, n, A).then((ok) => { busy = false; if (ok && s === sim) { P = { i, j, n, A }; L = s.L; } });
+    const owner = cave;
+    flush();
+    s.patch(i, j, n, A).then((ok) => {
+      if (owner !== cave) return;
+      busy = false;
+      if (!ok) return;
+      // Пока видеокарта читала участок, часть воды могла уйти в шахту.
+      for (const [q, delta] of sinks) {
+        const x = q % N - i, z = Math.floor(q / N) - j;
+        if (x < 0 || z < 0 || x >= n || z >= n) continue;
+        const k = (z * n + x) * 4 + 1;
+        A[k] = Math.max(0, A[k] + delta);
+      }
+      if (!P || P.i !== i || P.j !== j) tableT = 0;
+      P = { i, j, n, A }; L = s.L;
+    });
   }
   // Грунтовые воды: у рек и моря стоят вровень с ними, в стороне глубже
   function tables() { const n = P.n, A = P.A, T = table?.length === n * n ? table : table = new Float32Array(n * n), d = 0.22 * L; for (let k = 0; k < n * n; k++) T[k] = Math.max(-0.4, A[k * 4 + 1] > 0.08 ? A[k * 4] + A[k * 4 + 1] : A[k * 4] - 26); for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) { const k = j * n + i; if (i) T[k] = Math.max(T[k], T[k - 1] - d); if (j) T[k] = Math.max(T[k], T[k - n] - d); } for (let j = n - 1; j >= 0; j--) for (let i = n - 1; i >= 0; i--) { const k = j * n + i; if (i < n - 1) T[k] = Math.max(T[k], T[k + 1] - d); if (j < n - 1) T[k] = Math.max(T[k], T[k + n] - d); } }
   const env = { outside: (x, z) => { const k = cell(x, z); return k < 0 ? null : { h: P.A[k * 4], d: P.A[k * 4 + 1] }; }, table: (x, z) => { const k = cell(x, z); return k < 0 || !table || table.length !== P.n * P.n ? -99 : Math.min(table[k], P.A[k * 4] + P.A[k * 4 + 1]); }, soft,
     give: (x, z, v) => { const k = cell(x, z); if (k < 0) return; const m = v / (L * L); P.A[k * 4 + 1] = Math.max(0, P.A[k * 4 + 1] + m); const q = (P.j + Math.floor(k / P.n)) * sim.N + P.i + k % P.n; sinks.set(q, (sinks.get(q) || 0) + m); } };
-  function flush() { if (!sinks.size) return; const out = []; for (const [q, m] of sinks) if (Math.abs(m) > 2e-4) { out.push([q % sim.N, Math.floor(q / sim.N), m]); sinks.delete(q); } if (out.length) sim.sink(out); }
+  function flush(all = false) { if (!sinks.size) return; const out = []; for (const [q, m] of sinks) if (all || Math.abs(m) > 2e-4) { out.push([q % sim.N, Math.floor(q / sim.N), m]); sinks.delete(q); } if (out.length) sim.sink(out); }
   const near = (x, z, r = 30) => clamp(1 - hyp(x - me.x, z - me.z) / r, 0, 1);
   function dust(x, y, z, n, floor, k = 1) { for (let i = 0; i < n; i++) { const a = Math.random() * 6.28, v = 1.6 * k * Math.random(); G.view().dust.emit({ x, y, z, vx: Math.cos(a) * v, vz: Math.sin(a) * v, vy: 0.5 * Math.random(), size: 0.35 + 0.5 * k * Math.random(), grow: 0.9, life: 1.6 + 2 * Math.random(), alpha: 0.45, sink: 0.3, drag: 1.8, floor, color: [0.30, 0.25, 0.20] }); } }
   // Земля провалилась или ушла из-под корней: дерево падает
@@ -74,7 +89,7 @@ export function caveWorld(G) {
       const o = { data: data.slice(), N, seed, busy }; return new Promise((ok) => { let w; const here = () => { w?.terminate(); try { ok(hollows(o)); } catch (e) { console.warn('Пещеры не построены', e); ok(null); } }; try { w = new Worker(new URL('./maker.js', import.meta.url), { type: 'module' }); w.onmessage = (e) => { w.terminate(); ok(e.data); }; w.onerror = here; w.postMessage({ caves: o }); } catch { here(); } });
     },
     begin(s, saved) { sim = s; P = null; busy = false; patchT = waterT = strainT = tableT = 0; sinks = new Map(); table = null; S.under = null; S.muff = 0; eye = 1.72; air = AIR; L = s.L; burn = Math.max(0, +saved?.burn || 0); cave = s.cave = new Cave(saved); cave.wetRev = 0; },
-    save() { flush(); return { ...cave.save(), burn }; },
+    save() { flush(true); return { ...cave.save(), burn }; },
     get air() { return air; },
     get under() { return !!under(); },
     get deep() { return under() ? Math.max(0, ground(me.x, me.z) - me.y - 1.7) : 0; },
