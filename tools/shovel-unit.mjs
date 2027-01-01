@@ -72,3 +72,34 @@ console.log('OK: лопата, перенос, высота, трава, сох�
   assert(Math.abs(loose.at(0,0,loose.water)+.15)<.001,'морская вода не возникает выше берега');
   console.log('Песок',start,loose.at(0,0),volume(loose));
 }
+
+import {bins,rocks,soils,spend,layerAt} from '../js/geology.js';
+{
+  const soil=[.6,.1,.1,.2];
+  assert.deepEqual([0,.5,1.25,1.9,2].map(d=>layerAt(0,0,d,2,soil).key),['loam','clay','clay','gravel','lime']);
+  assert.equal(layerAt(0,0,0,1,[0,1,0,0]).key,'sand');
+  assert.equal(layerAt(0,0,3,3,[0,0,0,1]).key,'basalt');
+  const stock={soil:1,stone:3};
+  bins(stock);bins(stock,rocks);
+  assert.equal(stock.loam,1);assert.equal(stock.rock,3);
+  const ground=new Earth([]);
+  for(const m of soils.slice(1))assert(ground.move(0,0,stock,false,0,m));
+  const pit=ground.at(0,0);
+  for(const m of soils.slice(1))assert(ground.move(0,0,stock,true,0,m));
+  assert.equal(ground.at(0,0),0);
+  const data=structuredClone(ground.save()), restored=new Earth(data);
+  for(const m of soils.slice(1).reverse()){
+    assert.equal(restored.cover(0,0),m);
+    assert(restored.move(0,0,stock,false,0,soils[0]));
+    assert.equal(stock[m.key],1);
+  }
+  assert.equal(restored.at(0,0),pit);
+  assert.equal(new Earth(data).cover(0,0).key,'gravel');
+  assert.equal(restored.cover(0,0),null);
+  assert(!restored.move(4,0,stock,false,0,soils[0],()=>.01));
+  assert.equal(stock.soil,4);
+  assert(spend(stock,4));
+  assert.equal(bins(stock).length,0);
+  assert(spend(stock,2,rocks));assert.equal(stock.rock,1);
+  console.log('OK: пласты, насыпь, старый запас, склад, оплата');
+}
