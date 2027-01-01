@@ -48,7 +48,7 @@ vec3 seaAtt(float dep, float wh){ return vec3(smoothstep(2.5,22.,dep),smoothstep
 vec2 seaUV(vec2 p, int k){ return (k==1?mat2(.921,.389,-.389,.921)*p:k==2?mat2(.697,-.717,.717,.697)*p:p)/LS[k]; }
 vec2 unrot(vec2 v, int k){ return k==1?v*mat2(.921,.389,-.389,.921):k==2?v*mat2(.697,-.717,.717,.697):v; }`;
 // Плитки разной крупности: рядом мелкие, вдали крупные, переход между ними плавный и без щелей
-export const GRID_V = (water) => `${PREC}${WINTER_GLSL}
+export const GRID_V = (water) => `${PREC}${WINTER_GLSL}${EARTH_GLSL}
 in vec3 position; in vec4 aN; uniform mat4 viewMatrix,projectionMatrix; uniform sampler2D tH,tHa,s2,s2a; uniform sampler2DArray tDisp; uniform int N; uniform float uGridY,uK,uMix,uFn; uniform vec3 uCam;
 uniform sampler2D tBank,tSilt,tFrost;uniform vec4 uPatch;out vec4 vPack;out vec3 vSilt;out float vDeposit;
 out vec3 vP; out float vD; ${water ? `uniform sampler2D s1a,s1; out vec3 vBedFoam; out vec3 vRipple; uniform float uFlowClock; uniform int uTier;
@@ -74,7 +74,7 @@ vec3 entryWave(sampler2D heights,sampler2D flow,ivec2 cell,vec2 offset,vec4 h){
   float amp=hit*smoothstep(.28,.55,along)*(1.-smoothstep(.79,1.,length(offset)));
   float phase=16.*r-7.4*uFlowClock;
   return vec3(radial/max(r,.02)*sin(phase),cos(phase))*amp;
-} out vec3 vAt; out vec2 vQ; out float vH,vT; uniform float uEbb; ${SEA_WAVES}${TSU}` : TRAIL_GLSL+EARTH_GLSL+'out vec2 vEarth; uniform sampler2D s1a,s1,tRelief,tWash; out vec4 vWash; uniform vec4 uRelief; out vec3 vRel; out float vDrift,vRawDepth; out vec4 vSurface,vFlow; uniform sampler2D tP1; flat out vec4 vPick;'}
+} out vec3 vAt; out vec2 vQ; out float vH,vT; uniform float uEbb; ${SEA_WAVES}${TSU}` : TRAIL_GLSL+'out vec2 vEarth; uniform sampler2D s1a,s1,tRelief,tWash; out vec4 vWash; uniform vec4 uRelief; out vec3 vRel; out float vDrift,vRawDepth; out vec4 vSurface,vFlow; uniform sampler2D tP1; flat out vec4 vPick;'}
 // Покрытие считаем до интерполяции. Глубина реки не должна расширять её на сухой берег.
 // При переливе тонкий слой покрывает ячейку со стороны притока.
 // Равномерное мелководье, сухой грунт и стоячие лужи сохраняют прежнюю кромку.
@@ -132,7 +132,14 @@ void main(){ vec2 g=position.xz, w=aN.xy+g*aN.z; float d=length(vec3(w-uCam.xz,u
   float bankMask=smoothstep(.25,1.5,h.y);
   float shore=mix(1.,smoothstep(.49,.68,h.z),bankMask);
   float edgeDepth=mix(h.x-h.y,mix(min(h.x-h.y,(h.z-.52)*1.6),h.x-h.y,smoothstep(.52,.92,h.z)),bankMask);
+  vec3 cut=spadeAt(w);
    ${water ? `vBedFoam=mix(textureLod(s1a,w/${W}+.5,0.).xzy,textureLod(s1,w/${W}+.5,0.).xzy,uMix);
+  if(cut.y>.001){
+    vBedFoam.x+=cut.x;
+    vBedFoam.z=max(0.,vBedFoam.z+cut.z);
+    edgeDepth=mix(edgeDepth,vBedFoam.z,smoothstep(0.,.22,cut.y));
+    if(vBedFoam.z>.001) h.x=vBedFoam.x+vBedFoam.z;
+  }
   float st=aN.z*(1.+m); vT=0.; vD=edgeDepth; vAt=seaAtt(-h.y,h.x); vQ=w; vec3 D=vec3(0.);
   for(int k=0;k<3;k++){ if(vAt[k]<.001) continue; float l=log2(st*uFn/LS[k])+.3; if(l>6.5) continue; vec3 e=textureLod(tDisp,vec3(seaUV(w,k),float(k)),max(l,0.)).xyz; e.xz=unrot(e.xz,k); D+=e*vAt[k]; }
   // Гасим смещение самой сетки до проекции, включая горизонтальный сдвиг гребней.
@@ -150,9 +157,15 @@ void main(){ vec2 g=position.xz, w=aN.xy+g*aN.z; float d=length(vec3(w-uCam.xz,u
   }` : `vec2 uv=w/${W}+.5;
   vSurface=mix(textureLod(s1a,uv,0.),textureLod(s1,uv,0.),uMix);
   vFlow=mix(textureLod(s2a,uv,0.),textureLod(s2,uv,0.),uMix);
+  if(cut.y>.001){
+    vSurface.y=max(0.,vSurface.y+cut.z);
+    float mask=smoothstep(0.,.22,cut.y);
+    edgeDepth=mix(edgeDepth,vSurface.y,mask);
+    shore=mix(shore,smoothstep(.001,.02,vSurface.y),mask);
+  }
   vRawDepth=vSurface.y;
   vSurface.yz*=shore;
-  vEarth=spadeAt(w); vP=vec3(w.x,h.y+vEarth.x,w.y); vD=edgeDepth;
+  vEarth=cut.xy; vP=vec3(w.x,h.y+vEarth.x,w.y); vD=edgeDepth;
   vWash=textureLod(tWash,uv,0.);
   vDrift=0.;vRel=vec3(0.);vPick=texelFetch(tP1,ivec2(0),0);
   if(uWinter>.5){
@@ -274,8 +287,8 @@ void main(){ float hole=-1.;
   c=mix(c,max(vSilt,vec3(.09,.05,.027))*(.32+.32*di.z+.25*(1.-wet)),sludge*.94);
   n=normalize(mix(n,gn,sludge*.65));
   // Свежий срез: влажная тёмная почва внизу, рыхлая охра на отвале.
-  if(vEarth.y>.002){
-    float bare=smoothstep(.02,.40,vEarth.y+.12*(di.z-.5));
+  if(vEarth.y>.002 || hole>-.32){
+    float bare=max(smoothstep(-.32,-.04,hole),smoothstep(.02,.40,vEarth.y+.12*(di.z-.5)));
     vec3 face=normalize(cross(gx,gy));
     vec4 clod=mt(vP.xz*.56,3.,far,gx.xz*.56,gy.xz*.56);
     float grain=clod.z;
@@ -363,7 +376,7 @@ void main(){ float hole=-1.;
   o=vec4(c,1.); }`;
 
 // Тот же рисунок земли для плиток, под которыми есть пещеры и шахты: где порода вынута, земли нет
-export const LAND_HOLE_F = LAND_F.replace('/*CAVE_HEAD*/', CAVE_GLSL).replace('/*CAVE_CUT*/', 'hole=caveAt(vP-vec3(0.,vDrift+.02,0.)); if(hole>.08) discard;');
+export const LAND_HOLE_F = LAND_F.replace('/*CAVE_HEAD*/', CAVE_GLSL).replace('/*CAVE_CUT*/', 'hole=caveAt(vP-vec3(0.,vDrift+.02,0.)); if(hole>.20) discard;');
 
 /* ---------- вода ---------- */
 export const WATER_F = `${COMMON}${ICE_GLSL}${CUT_GLSL}${SHADOW}${ROOM_GLSL}
