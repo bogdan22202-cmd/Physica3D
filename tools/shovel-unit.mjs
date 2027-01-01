@@ -55,3 +55,20 @@ console.log('OK: лопата, перенос, высота, трава, сох�
   pits.flood(0,0,()=>0,()=>0);
   assert.equal(pits.water.size,0);
 }
+
+{
+  const e=new Earth(), bag={}, flat=()=>0, sand=()=>true;
+  for(let i=0;i<6;i++) e.move(0,0,bag,false);
+  const start=e.at(0,0);
+  assert(!e.settle(.2,0,0,flat,flat,()=>false));
+  assert.equal(e.at(0,0),start);
+  const loose=new Earth(e.save());
+  for(let i=0;i<40;i++)loose.settle(.2,0,0,flat,flat,sand);
+  assert(loose.at(0,0)>start && loose.at(0,0)<0);
+  assert.equal(volume(loose),-6*LOAD);
+  assert.equal(bag.soil,6);
+  assert.equal(loose.settle(.2,0,0,flat,flat,sand),false);
+  loose.flood(0,0,()=>3,()=>.15,()=>0);
+  assert(Math.abs(loose.at(0,0,loose.water)+.15)<.001,'морская вода не возникает выше берега');
+  console.log('Песок',start,loose.at(0,0),volume(loose));
+}
