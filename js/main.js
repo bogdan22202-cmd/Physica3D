@@ -957,7 +957,7 @@ const caves = caveWorld({ originalSoil,materialAt:profileAt, me, orb, S, sound, 
 
 const wild = wildWorld({ me, S, sound, tip, kick, life: () => life, view: () => view, island: () => island, year: () => year, trees: treesNear, base: treeBase, fires: () => fires(), ground: (x, z) => slideGround(x, z) });
 const floats = vesselWorld({ me, S, sound, tip, touch, life: () => life, view: () => view, trees: treesNear, base: treeBase, info: (t) => { S.info = t; infoUI(); }, still: () => { sim.winter.dx = sim.winter.dz = 0; } });
-const volcano = volcanoWorld({ me, orb, S, sound, tip, kick, wild, life: () => life, view: () => view, trees: treesNear, base: treeBase, key: treeKey, save: () => doSave(), snowy: () => winterMode && sim.winter.melt < 0.6, mud: (at, rocks) => startMud(false, at, rocks), ground: (x, z) => slideGround(x, z) });
+const volcano = volcanoWorld({ beforeEruption:()=>{if(!sim.tsu&&!(sim.flood>0)){sim.snapshot();showUndo();}}, me, orb, S, sound, tip, kick, wild, life: () => life, view: () => view, trees: treesNear, base: treeBase, key: treeKey, save: () => doSave(), snowy: () => winterMode && sim.winter.melt < 0.6, mud: (at, rocks) => startMud(false, at, rocks), ground: (x, z) => slideGround(x, z) });
 const landW = { y: (x, z) => slideGround(x, z), wet: (x, z) => { const y = slideGround(x, z); if (y < 0.5) return true; const c = clamp((z / WORLD + 0.5) * N | 0, 0, N - 1) * N + clamp((x / WORLD + 0.5) * N | 0, 0, N - 1); return sim?.pool ? !!sim.pool[c] : island.data[c * 4 + 1] > 0.08; }, steep: (x, z) => Math.hypot(slideGround(x + 4, z) - slideGround(x - 4, z), slideGround(x, z + 4) - slideGround(x, z - 4)) / 8 };
 const town = villageWorld({ me, S, sound, tip, wild, volcano, world: landW, life: () => life, view: () => view, year: () => year, hour: () => hour, air: () => thawMode ? 4 : year.air(seasonLong()), omen: () => omen, mud: () => mud, slide: (c) => startMud(false, c), fires: () => fires(), save: () => { saveLife(); doSave(); }, ground: (x, z) => slideGround(x, z) });
 const herds = herdWorld({ folk: town, me, orb, S, sound, tip, wild, volcano, life: () => life, view: () => view, island: () => island, trees: treesNear, omen: () => omen, mud: () => mud, night: () => hour < 5.5 || hour > 21, ground: (x, z) => slideGround(x, z) });
@@ -1318,8 +1318,8 @@ function tsunami(high) { // волна приходит с той стороны
   if (sim.tsu) return tip('Волна уже идёт. Останови её в меню или дождись конца');
   const side = $('tsuFrom').value, yaw0 = S.walk ? me.yaw : orb.yaw, turn = Math.random() * 6.283, p = side === 'look' ? { x: -Math.sin(yaw0), z: -Math.cos(yaw0) } : side === 'any' ? { x: Math.sin(turn), z: Math.cos(turn) } : S.walk ? me : Math.hypot(orb.x, orb.z) > 150 ? orb : island.start;
   const {x:ox, z:oz, r} = coast(p.x, p.z, WORLD, groundAt);
-  const mega = high > 30; sim.snapshot(); showUndo(); /* разрушения можно отменить */ const waves = +$('tsuN').value; sim.tsunami(-ox, -oz, -r, high, waves); stage = ''; $('tsuLast').hidden = true; surgeUI(); tip(`${waves > 1 ? `Идёт серия из ${waves} волн` : 'Идёт волна'}, заданная высота ${high} м${mega ? '. Беги в горы!' : ''}`);
-  if (S.walk) return; const x = ox * (r - 10), z = oz * (r - 10), yaw = Math.atan2(-ox, -oz); let best = null; // ищем место, откуда берег не загорожен холмами
+  const mega = high > 30; if(!volcano.lava){sim.snapshot(); showUndo();} /* разрушения можно отменить */ const waves = +$('tsuN').value; sim.tsunami(-ox, -oz, -r, high, waves); stage = ''; $('tsuLast').hidden = true; surgeUI(); tip(`${waves > 1 ? `Идёт серия из ${waves} волн` : 'Идёт волна'}, заданная высота ${high} м${mega ? '. Беги в горы!' : ''}`);
+  if (S.walk || volcano.lava) return; const x = ox * (r - 10), z = oz * (r - 10), yaw = Math.atan2(-ox, -oz); let best = null; // ищем место, откуда берег не загорожен холмами
   for (const pitch of [0.2, 0.3, 0.42]) for (const a of [0.45, -0.45, 0.8, -0.8, 0.1, 1.1, -1.1]) { if (best) break; let ok = true; for (let d = 40; d <= 250 && ok; d += 8) ok = groundAt(x + Math.sin(yaw + a) * Math.cos(pitch) * d, z + Math.cos(yaw + a) * Math.cos(pitch) * d) + 9 < Math.sin(pitch) * d + 2; /* камера видит берег */ if (ok) best = [a, pitch]; }
   const [a, pitch] = best || [0.45, 0.6]; fly = { x, z, yaw: yaw + a, pitch, dist: mega ? 420 : 235, t: 0 };
 }
@@ -1348,8 +1348,8 @@ function flight(dt) {
   orb.x += (fly.x - orb.x) * k; orb.z += (fly.z - orb.z) * k; orb.yaw += a * k; orb.pitch += (fly.pitch - orb.pitch) * k; orb.dt += (fly.dist - orb.dt) * k; if (fly.t > 5) fly = null;
 }
 function wakeVolcano() {
-  if (volcano.lava) return tip('Вулкан уже проснулся'); if (sim.tsu || sim.flood > 0) return tip('Подожди, пока уйдёт волна'); sim.snapshot(); showUndo(); const E = volcano.start(true); if (!E) return tip('На этом острове нет подходящей горы');
-  if (!S.walk) { const p = E.path[Math.min(E.path.length - 1, 24)] || E; fly = { x: (E.x + p.x) / 2, z: (E.z + p.z) / 2, yaw: Math.atan2(E.dx, E.dz) + 0.45, pitch: 0.36, dist: 520, t: 0 }; } tip('Земля дрожит: гора просыпается', 5000); return E;
+  if (volcano.lava) return tip('Вулкан уже проснулся'); if (life && (sim.tsu || sim.flood > 0)) return tip('Подожди, пока уйдёт волна'); const E = volcano.start(true); if (!E) return tip('На этом острове нет подходящей горы');
+  if (!S.walk && !sim.tsu && !(sim.flood>0)) { const p = E.path[Math.min(E.path.length - 1, 24)] || E; fly = { x: (E.x + p.x) / 2, z: (E.z + p.z) / 2, yaw: Math.atan2(E.dx, E.dz) + 0.45, pitch: 0.36, dist: 520, t: 0 }; } tip('Земля дрожит: гора просыпается', 5000); return E;
 }
 // Молния в ближайший лес перед камерой: в сухую погоду от неё начнётся пожар
 function boltNear() {
