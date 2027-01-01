@@ -148,3 +148,31 @@ console.log('OK: сухой склон, течение, напор, пересч
   };
   assert(seep(soils[1])>10*seep(soils[2]));
 }
+
+// Корень натёка привязан к реальному своду, а после разрушения опоры исчезает.
+{
+  const {anchor}=await import('../js/cave-view.js');
+  const d=new Cave();d.hall(0,10,0,1.4,3);
+  const floor=anchor(d,0,9.84,0,1),roof=anchor(d,0,13.1,0,-1);
+  assert(floor!=null && roof!=null);
+  assert(Math.abs(d.sd(0,floor,0))<.01 && Math.abs(d.sd(0,roof,0))<.01);
+  d.ball(0,roof,0,2);
+  assert.equal(anchor(d,0,roof,0,-1),null);
+}
+// Контакты пластов меняют высоту независимо и сохраняют порядок.
+{
+  const {layerAt}=await import('../js/geology.js');
+  const boundaries=new Set(),widths=new Set();
+  for(let i=-20;i<=20;i++){
+    let prev=0,clay=0;
+    for(let cm=0;cm<300;cm++){
+      const id=layerAt(i*.17,2,cm*.01,3,[.1,0,0,.2]).id;
+      assert(id>=prev&&id<=3);
+      if(id===2&&prev===0)boundaries.add(cm);
+      if(id===2)clay++;
+      prev=id;
+    }
+    assert(prev===3&&clay>0);widths.add(clay);
+  }
+  assert(widths.size>10&&boundaries.size>10);
+}
