@@ -41,6 +41,14 @@ export class Earth {
     }
     return null;
   }
+  clearWhere(inside) {
+    for(const field of [this.cells,this.water,this.fill]){
+      for(const k of field.keys()){
+        if(inside((Math.floor(k/32768)-16384)*STEP,(k%32768-16384)*STEP)) field.delete(k);
+      }
+    }
+    this.rev++;
+  }
   at(x,z,field=this.cells) {
     const u=x/STEP,v=z/STEP,i=Math.floor(u),j=Math.floor(v),a=u-i,b=v-j;
     const h=(m,n)=>field.get(key(m,n))||0;
@@ -215,6 +223,12 @@ export class Earth {
   }
 }
 export const EARTH_GLSL = `
+vec2 nativeProfile(sampler2D source,vec2 q){
+  ivec2 i=ivec2(floor(q)), hi=textureSize(source,0)-1, lo=ivec2(0);
+  vec2 f=fract(q);
+  return mix(mix(texelFetch(source,clamp(i,lo,hi),0).xw,texelFetch(source,clamp(i+ivec2(1,0),lo,hi),0).xw,f.x),
+             mix(texelFetch(source,clamp(i+ivec2(0,1),lo,hi),0).xw,texelFetch(source,clamp(i+1,lo,hi),0).xw,f.x),f.y);
+}
 uniform sampler2D tEarth;
 uniform vec4 uEarth;
 vec4 fillAt(vec2 p){
