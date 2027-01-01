@@ -4,7 +4,7 @@ import {bins,rocks} from './geology.js';
 import { RADIUS, CAP, WALL } from './earth.js';
 import { airAt, waterAt, degrees } from './climate.js';
 import { Icicles, aimIcicle, hangs } from './icicles.js';
-import {Winter,material,mudUnderfoot,snow as snowBase} from './winter.js';
+import {Winter,snowSupport,material,mudUnderfoot,snow as snowBase} from './winter.js';
 import { Relief } from './relief.js';
 import * as T from '../lib/three.min.js';
 import { generateIsland, WORLD } from './island.js';
@@ -479,7 +479,7 @@ function moveWalk(dt) {
   games.offer({frozen,drift,depth,wood});
   if(dive&&games.swim(dt,{ground,level,water,f,r})){infoUI();view.cam.position.set(me.x,me.y+1.72,me.z);view.cam.rotation.set(me.pitch,me.yaw,0);return;}
   view.iceRoof=0;infoUI();
-  const foot = Math.max(frozen?level-sag:Math.max(floorAt(sim.parts,me,ground), ground + depth - 1.35,ground+drift*.63), stoneFloor(sim.stones,me,ground), floats.under()?.y ?? -1e9); if (B_) S.wetD = 0;
+  const foot = Math.max(frozen?level-sag:Math.max(floorAt(sim.parts,me,ground), ground + depth - 1.35,ground+snowSupport(drift,w.melt,!!sim.carried)), stoneFloor(sim.stones,me,ground), floats.under()?.y ?? -1e9); if (B_) S.wetD = 0;
   if(me.y===0)me.y=foot;
   if(me.y<=foot+.05&&me.vy<=0&&depth<1.1){
     w.travel+=l>.02?Math.hypot(me.x-from.x,me.z-from.z):0;
@@ -493,7 +493,7 @@ function moveWalk(dt) {
         if(sim.footMud.length>24)sim.footMud.shift();
       }
       sound.step(kind,impact ? 1 : running ? .8 : .58);
-      if(kind==='snow'){w.stamp(me.x,me.z,me.yaw,running||impact>0);sim.edited=true;const n=impact?20:running?11:drift>.35?5:0;if(n)view.held.burst(me.x+s*.1,ground+drift*.9,me.z+c*.1,[1.35,1.42,1.5],n,impact?2.4:running?1.9:1.1,.011,ground+drift*.8);}
+      if(kind==='snow'){w.stamp(me.x,me.z,me.yaw,running||impact>0,drift,packed,!!sim.carried);sim.edited=true;const n=impact?20:running?11:drift>.35?5:0;if(n)view.held.burst(me.x+s*.1,ground+drift*.9,me.z+c*.1,[1.35,1.42,1.5],n,impact?2.4:running?1.9:1.1,.011,ground+drift*.8);}
     }
   } // в глубокой воде плывём
   if (me.y <= foot + 0.05) { const up = (foot - me.y) * Math.min(1, dt * 14); me.y += me.y >= ground - 0.05 ? Math.min(up, 5 * dt) : up; /* накрыло водой: всплываем, а не выскакиваем */ if (life && fell > 0 && depth < 1) life.land(fell); me.vy = !life?.dead && (keys.has('Space') || me.jump) ? 5.2*(1-drag*.68) : 0; if (me.vy) me.y += 0.07; me.jump = false; } else me.vy -= 14 * dt;
