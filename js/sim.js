@@ -161,7 +161,10 @@ float face(vec4 a, vec4 b, float q, float crest){
   // ступенькой. На сухой кромке сохраняем часть напора набегающей воды.
   float low=max(0.,min(ha,hb)-max(crest,max(a.x,b.x)));
   float pressure=d-.38*river*(1.-smoothstep(.28,1.4,d))*(d-low);
-  q += dt*G*min(pressure,${DCAP})*(ha-hb)*(1.+uRiverBoost*river);
+  // За стеной свободное падение начинается после гребня. Перепад ниже
+  // него не разгоняет воду на входе. Для открытой грани crest = -10000.
+  float head=max(ha,crest)-max(hb,crest);
+  q += dt*G*min(pressure,${DCAP})*head*(1.+uRiverBoost*river);
   float n = 0.030 + .014*smoothstep(1.,3.,.5*(a.x+b.x)), th=smoothstep(.25,.8,(a.z+b.z)/max(a.y+b.y,.02));
   q /= 1. + dt*G*n*n*(1.+9.*th)*abs(q)/(L*pow(d, 2.3333)+1e-5); if(th>0.) q=sign(q)*max(0.,abs(q)-dt*G*min(d,3.)*L*.045*th); // густая грязь вязкая: на пологом месте встаёт, на склоне ползёт
   // Четыре исходящих грани вместе не могут забрать больше запаса донора.

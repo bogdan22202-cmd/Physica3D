@@ -126,7 +126,33 @@ walls = zero.copy()
 walls[:, 31, 0] = 512 + 20
 walls[:, 31, 2] = 1
 wall = tex(walls)
-for mode in ['pulse', 'outflow', 'gate']:
+# Перелив через гребень 20 м. Пока нижний бьеф ниже гребня,
+# глубина обрыва за ним не должна увеличивать напор на входе.
+gate = 1
+qb = tex(zero)
+def spill(up, down, reverse=False, barrier=wall):
+    a = zero.copy()
+    left, right = (down, up) if reverse else (up, down)
+    a[:, :32, 1], a[:, 32:, 1] = left, right
+    draw('FLUX', [qb], tA=tex(a), tQ=empty, tV=empty, tBarrier=barrier)
+    return float(read(qb)[32, 31, 0])
+
+dry, shallow, drowned = spill(21, 0), spill(21, 19), spill(21, 20.5)
+print('spill dry, shallow, drowned', dry, shallow, drowned)
+assert spill(20, 0) == spill(21, 21) == 0
+assert 0 < drowned < shallow and np.isclose(dry, shallow)
+assert np.isclose(spill(21, 0, True), -dry)
+assert spill(22, 0) > dry
+partial = walls.copy()
+partial[:, 31, 2] = .5
+assert np.isclose(spill(21, 0, barrier=tex(partial)), (dry + spill(21, 0, barrier=empty)) / 2)
+
+# Пролом шириной две ячейки в середине перегородки. До открытия
+# резервуар переливается только верхним слоем воды над гребнем.
+broken = walls.copy()
+broken[31:33, 31] = 0
+gap = tex(broken)
+for mode in ['pulse', 'outflow', 'gate', 'breach']:
     a, b = zero.copy(), zero.copy()
     a[:3,:,0] = a[-3:,:,0] = a[:,:3,0] = a[:,-3:,0] = 50
     if mode == 'pulse':
@@ -139,15 +165,20 @@ for mode in ['pulse', 'outflow', 'gate']:
         b[32,31,0] = b[31,32,1] = -2000
     if mode == 'gate':
         a[3:-3,3:32,1] = 8
+    if mode == 'breach':
+        a[3:-3,3:32,1] = 21
     initial = a[:,:,1].sum(dtype=float)*L**2
     aa, q, v = tex(a), tex(b), tex(zero)
     ab, vb, qb = [tex(zero) for _ in range(3)]
     steps = 1
     if mode == 'gate':
         steps = 27000 if '--long' in sys.argv else 1200
+    if mode == 'breach':
+        steps = 1200
     for i in range(steps):
-        gate = int(mode == 'gate' and i < 900)
-        draw('FLUX', [qb], tA=aa, tQ=q, tV=v, tBarrier=wall)
+        gate = int(mode == 'breach' or (mode == 'gate' and i < 900))
+        barrier = gap if mode == 'breach' and i >= 900 else wall
+        draw('FLUX', [qb], tA=aa, tQ=q, tV=v, tBarrier=barrier)
         draw('WATER', [ab,vb], tA=aa, tQ=qb, tV=v)
         aa, ab, v, vb, q, qb = ab, aa, vb, v, qb, q
         if i in (0,899,900,steps-1) or (i+1)%900 == 0:
@@ -157,6 +188,17 @@ for mode in ['pulse', 'outflow', 'gate']:
             assert abs(volume-initial) < initial*1e-5, (mode,i,initial,volume)
             if mode == 'gate':
                 assert (depth[:,32:].max() > 0) == (not gate), i
+            if mode == 'breach':
+                downstream = depth[:,32:].sum(dtype=float)*L**2
+                if i == 899:
+                    before = downstream
+                    assert 0 < before <= initial / 21
+                if i == 900:
+                    flux = read(q)[:,31,0]
+                    assert min(flux[31:33]) > max(abs(flux[:31]).max(), abs(flux[33:]).max())
+                if i == steps-1:
+                    print('downstream before/after gap', before, downstream)
+                    assert downstream > initial / 21
     print(mode, steps, initial, volume)
 
 # Удар в замкнутом бассейне. Считаем объём на основной сетке,
