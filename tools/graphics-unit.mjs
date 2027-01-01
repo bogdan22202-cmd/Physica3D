@@ -37,3 +37,17 @@ assert.throws(()=>startGraphics(blocked,Renderer),/заблокировал/);
 assert.equal(calls,1);
 assert.equal(lightURL('https://example.org/game/?n=768&g=2&seed=7'),'https://example.org/game/?n=768&g=0&seed=7');
 assert.equal(lightURL('https://example.org/game/'),'https://example.org/game/?g=0');
+import {warmGPU} from '../js/graphics.js';
+{
+  let steps=0,frames=0,live=0,lost=false;
+  const progress=[];
+  const gpu={TIMEOUT_EXPIRED:1,WAIT_FAILED:2,isContextLost:()=>lost,
+    fenceSync(){assert.equal(live++,0);return {};},flush(){},
+    clientWaitSync(){return frames%2?1:3;},deleteSync(){live--;}};
+  const sim={step(){assert.equal(live,0);steps++;}};
+  await warmGPU(gpu,sim,9,4,async()=>{frames++;},k=>progress.push(k));
+  assert.deepEqual(progress,[4/9,8/9,1]);
+  assert.deepEqual([steps,frames,live],[9,6,0]);
+  await assert.rejects(warmGPU(gpu,sim,12,4,async()=>{lost=true;},()=>{}),/Сброс/);
+  assert.deepEqual([steps,live],[13,0]);
+}

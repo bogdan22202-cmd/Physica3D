@@ -11,7 +11,9 @@ export function startGraphics(canvas,Renderer){
       }catch(e){reason=e.message;}
       if(gl)break;
       if(/was blocked/i.test(reason)){
-        throw Error('Браузер заблокировал WebGL для этой страницы после сброса графики. Закрой вкладки игры, полностью выйди из браузера и открой игру снова.');
+        const e=Error('Браузер заблокировал WebGL после сброса графики. Нажми Ctrl+R или кнопку обновления браузера. Если ошибка повторится, полностью перезапусти браузер.');
+        e.blocked=true;
+        throw e;
       }
     }
   }finally{
@@ -31,4 +33,26 @@ export function lightURL(href){
   const url=new URL(href);
   url.searchParams.set('g','0');
   return url.href;
+}
+
+// Не ставим сотни шагов симуляции в очередь, пока GPU занят предыдущими.
+export async function warmGPU(gl,sim,count,batch,frame,progress){
+  for(let i=0;i<count;){
+    const end=Math.min(i+batch,count);
+    if(gl.isContextLost())throw Error('Сброс графики при запуске');
+    for(;i<end;i++)sim.step();
+    const fence=gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE,0);
+    if(!fence)throw Error('Не удалось проверить готовность видеокарты');
+    try{
+      gl.flush();
+      do {
+        await frame();
+        if(gl.isContextLost())throw Error('Сброс графики при запуске');
+        const status=gl.clientWaitSync(fence,0,0);
+        if(status===gl.WAIT_FAILED)throw Error('Ошибка ожидания видеокарты');
+        if(status!==gl.TIMEOUT_EXPIRED)break;
+      }while(true);
+    }finally{gl.deleteSync(fence);}
+    progress(i/count);
+  }
 }
