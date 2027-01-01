@@ -28,7 +28,7 @@ export class Bank {
       this.cells.delete(id);this.cells.set(id,c);
       if(!c.wet&&d>.08)c.age=0;
       c.wet=d>.06;
-      if(known){const q=(raw[4*(count+i)+1]-.55)/.4,g=sat(q);c.age=sat(raw[4*(count+i)]);c.gone=g*g*(3-2*g);} // видеокарта помнит весь остров
+      if(known){const q=(raw[4*(count+i)+1]-.12)/.53,g=sat(q);c.age=sat(raw[4*(count+i)]);c.gone=g*g*(3-2*g);c.film=sat(raw[4*(count+i)+3]);} // видеокарта помнит весь остров
       else if(c.wet)c.age=sat(c.age+dt*Math.max(0,-w.temp)/600);
       if(!c.wet&&w.snowing>0&&c.lost>0)c.lost=Math.max(0,c.lost-dt*w.snowing/700);
       const speed=Math.hypot(vx,vz),base=snow(x,z,b,0);
@@ -42,7 +42,7 @@ export class Bank {
       }else c.level=d;
     }
     while(this.cells.size>8192)this.cells.delete(this.cells.keys().next().value);
-    let candidate=null;
+    let candidate=null,isolated=null;
     for(let i=0;i<count;i++){
       const p=a[i],{x,z,b,d,vx,vz,speed,c,h,base}=p;
       const ns=[i%SIDE?a[i-1]:null,i%SIDE<SIDE-1?a[i+1]:null,a[i-SIDE],a[i+SIDE]].filter(Boolean);
@@ -51,6 +51,9 @@ export class Bank {
         if(n.d<.075)bank=true;
         if(n.d>.065&&(!n.h||n.speed>1.2)&&(!stream||stream.speed<n.speed))stream=n;
       }
+      // Все соседние пробы мокрые, опоры на берег или соседнюю плиту нет.
+      if(h>.025&&!bank&&d>.16&&speed>.22&&ns.length===4&&ns.every(q=>!q.h&&q.d>.12)
+        &&!w.open(x,z)&&(!isolated||speed>isolated.speed))isolated=p;
       if(h&&bank&&speed>1.2&&d>.1&&d<.95){
         // Динамическое давление ρv²/2, прочность при изгибе растёт с квадратом толщины.
         // Напор к берегу и сдвиг между соседними струями нагружают край
@@ -103,6 +106,9 @@ export class Bank {
       this.nextRift=w.clock+2.2+2*w.rand();let best=null;
       for(let k=0;k<40;k++){const p=a[Math.floor(w.rand()*count)];if(p.h>.03&&!w.open(p.x,p.z)&&(!best||p.speed>best.speed))best=p;}
       if(best)w.strike({x:best.x,z:best.z,y:best.b+best.d,h:best.h,vx:best.vx,vz:best.vz,power:2.2+w.rand(),size:1.5+1.8*w.rand(),dir:w.rand()*6.28,deepen:1});
+    }
+    if(isolated&&w.clock>=(this.nextRelease||0)&&w.pieces.length<48&&w.queue.length<3){
+      if(w.detach(isolated))this.nextRelease=w.clock+.55;
     }
     if(candidate&&w.clock>=(this.nextBreak||0)&&w.pieces.length<36&&w.queue.length<3){
       const p=candidate;
