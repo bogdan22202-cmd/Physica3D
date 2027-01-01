@@ -32,3 +32,28 @@ c = new Cave(); c.hall(-1500.3, -9, -900.7, 1.1); assert(new Cave(c.save()).at(-
 const H = (x, z) => { const u = x - 600 * Math.round(x / 600), v = z - 600 * Math.round(z / 600); return 75 * Math.exp(-(u * u + v * v) / 14000) + 4; }, env = { ground: H, soil: () => 0.5, dry: () => true, free: () => true, half: 900 }; c = new Cave(); const n = grow(c, 7, env, 4), t0 = performance.now(), c2 = new Cave(); grow(c2, 7, env, 4); const ms = performance.now() - t0; assert(n >= 2, 'пещер ' + n); assert.deepEqual(c.sites, c2.sites);
 for (const q of c.sites) { let top = 0, all = 0; for (const L of c.cols.values()) for (const s of L) if (Math.hypot(s.x - q.x, s.z - q.z) < 130) { all++; if (s.c > H(s.x, s.z)) { top++; assert(Math.hypot(s.x - q.x, s.z - q.z) < 14, 'дыра в горе вдали от входа'); } } assert(top > 2 && all > 60, `вход ${top}, ход ${all}`); }
 console.log(`OK: пещер ${n}, кусков ${c.chunks.size}, запись ${(c.save().data.length / 1024).toFixed(0)} КБ, рост ${ms.toFixed(0)} мс, обвал ${fell} кусков`);
+// Натуральный свод без подкопа. Быстрое течение или вес над тонкой кровлей делают его уязвимым.
+for (const cause of ['dry', 'wash', 'load', 'supported', 'deep']) {
+  const roomC = room(7, cause === 'supported');
+  roomC.cut.clear();
+  roomC.build(3, 3, 60, () => cause === 'deep' ? 30 : 13);
+  for (const s of roomC.spans) { s.w = 0.6; s.vx = cause === 'wash' ? 3 : 0; }
+  let fall = false;
+  for (let i = 0; i < 20; i++) {
+    const q = roomC.strain(0.5, () => false, () => 0.5, () => ({span: 4, load: ['dry','wash'].includes(cause) ? 0 : 1}));
+    if (q?.fall) { fall = true; break; }
+  }
+  assert.equal(fall, cause === 'wash' || cause === 'load', cause);
+}
+{
+  const d = new Cave(); tunnel(d, 0, 12); d.build(5, 0, 30, x => x < 2 ? 10.4 : 20);
+  const end = d.at(10.5, 11, 0.5);
+  assert(end.vent > 0);
+  for (const s of d.spans) if (s.i === 5) s.w = 3;
+  d.ventilate(); assert.equal(end.vent, 0);
+  d.props.push({kind:'torch',x:10.5,y:11,z:0.5});
+  d.light(); assert.equal(end.glow, 1);
+  end.w = 2; d.light(); assert.equal(end.glow, 0);
+  end.w = 0.004; assert(Math.abs(new Cave(d.save()).volume() - d.volume()) < 1e-5);
+}
+console.log('OK: подмыв, нагрузка, крепь, вентиляция, свет, тонкий слой воды');
