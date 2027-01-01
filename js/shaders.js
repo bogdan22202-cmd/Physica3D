@@ -56,6 +56,7 @@ uniform sampler2D tBank,tSilt,tFrost;uniform vec4 uPatch;out vec4 vPack;out vec3
 out vec3 vP; out float vD; ${water ? `uniform sampler2D s1a,s1; out vec3 vBedFoam; out vec3 vRipple; uniform float uFlowClock; uniform int uTier;
 #define WATER_GRID
 vec3 waveSum;
+vec2 bedSlope;
 // На границе мелкого потока и глубокой воды гребни расходятся по ходу струи.
 vec3 entryWave(sampler2D heights,sampler2D flow,ivec2 cell,vec2 offset,vec4 h){
   if(h.z<=.025 || h.z>=.55 || h.y<1. || uTier==0) return vec3(0.);
@@ -93,13 +94,14 @@ float wetCell(sampler2D heights,sampler2D flow,ivec2 cell,vec2 offset,vec4 h){
   float front=mix(-.66,.66,(h.z-.004)/.051);
   return mix(filled,smoothstep(-.14,.14,front-clamp(along,-.5,.5)),inflow);
 }
-vec4 bl(sampler2D t, sampler2D flow, vec2 q, float weight){
+vec4 bl(sampler2D t, sampler2D flow, vec2 q, float weight,float nearWeight){
   ivec2 i=ivec2(floor(q)),m=ivec2(N-1),o=ivec2(0); vec2 f=fract(q);
   vec4 a=texelFetch(t,clamp(i,o,m),0), b=texelFetch(t,clamp(i+ivec2(1,0),o,m),0);
   vec4 c=texelFetch(t,clamp(i+ivec2(0,1),o,m),0), d=texelFetch(t,clamp(i+1,o,m),0);
 #ifdef WATER_GRID
-  if(weight>0. && all(greaterThanEqual(i,o)) && all(lessThan(i,m))){
-    waveSum+=weight*(entryWave(t,flow,i,f,a)+entryWave(t,flow,i+ivec2(1,0),f-vec2(1,0),b)
+  bedSlope+=weight*vec2(mix(b.y-a.y,d.y-c.y,f.y),mix(c.y-a.y,d.y-b.y,f.x));
+  if(nearWeight>0. && all(greaterThanEqual(i,o)) && all(lessThan(i,m))){
+    waveSum+=nearWeight*(entryWave(t,flow,i,f,a)+entryWave(t,flow,i+ivec2(1,0),f-vec2(1,0),b)
                    +entryWave(t,flow,i+ivec2(0,1),f-vec2(0,1),c)+entryWave(t,flow,i+1,f-1.,d));
   }
 #endif
@@ -122,10 +124,10 @@ vec4 bl(sampler2D t, sampler2D flow, vec2 q, float weight){
 void main(){ vec2 g=position.xz, w=aN.xy+g*aN.z; float d=length(vec3(w-uCam.xz,uGridY)), m=clamp((d/(2.*aN.w*uK)-.85)/.15,0.,1.); g-=fract(g*.5)*2.*m; w=aN.xy+g*aN.z; vec2 q=(w/${W}+.5)*float(N)-.5; vec4 sediment=textureLod(tSilt,w/${W}+.5,0.);vSilt=sediment.rgb;vDeposit=sediment.a;
   float closeUp=1.-smoothstep(65.,140.,d);
 #ifdef WATER_GRID
-  waveSum=vec3(0.);
+  waveSum=vec3(0.);bedSlope=vec2(0.);
 #endif
-  vec4 prev=bl(tHa,s2a,q,(1.-uMix)*closeUp);
-  vec4 h=mix(prev,bl(tH,s2,q,uMix*closeUp),uMix);
+  vec4 prev=bl(tHa,s2a,q,1.-uMix,(1.-uMix)*closeUp);
+  vec4 h=mix(prev,bl(tH,s2,q,uMix,uMix*closeUp),uMix);
 #ifdef WATER_GRID
   vRipple=waveSum;
 #endif
@@ -152,12 +154,17 @@ void main(){ vec2 g=position.xz, w=aN.xy+g*aN.z; float d=length(vec3(w-uCam.xz,u
   float shore=mix(1.,smoothstep(-.02,.07,edgeDepth),bankMask);
   vec3 cut=spadeAt(w);
    ${water ? `vBedFoam=mix(textureLod(s1a,w/${W}+.5,0.).xzy,textureLod(s1,w/${W}+.5,0.).xzy,uMix);
-  // Тонкая струя на обрыве не должна исчезать из-за береговой маски.
-  float cascade=smoothstep(.28,.82,length(textureLod(s0,w/${W}+.5,0.).xy))
-    *smoothstep(.04,.18,vBedFoam.z)*smoothstep(.5,1.5,vBedFoam.x);
-  cascade*=smoothstep(.35,.85,h.z);
+  // На перегибе центральная разность сглаживает резкий уступ.
+  // Считаем местный уклон по тем же четырём узлам, что и высоту дна.
+  float slope=length(bedSlope)*float(N)/${W};
+  float cascade=smoothstep(.17,.58,slope)*smoothstep(.5,1.5,vBedFoam.x)
+    *smoothstep(.009,.055,vBedFoam.z)*smoothstep(.52,.88,h.z);
+  // Разные уровни детализации земли и воды дают разные диагонали.
+  // Компенсируем ошибку только внутри мокрой части русла.
+  // У соседних плиток разный шаг, но общая вершина должна иметь одну высоту.
+  float lift=min(.085,min(vBedFoam.z*.85,.095*slope));
   edgeDepth=mix(edgeDepth,vBedFoam.z,cascade);
-  h.x=mix(h.x,h.y+vBedFoam.z+min(.04,vBedFoam.z*.22),cascade);
+  h.x=mix(h.x,h.y+vBedFoam.z+lift,cascade);
   if(cut.y>.001){
     vBedFoam.x+=cut.x;
     vBedFoam.z=max(0.,vBedFoam.z+cut.z);
@@ -562,11 +569,16 @@ void main(){ if(vD<.004) discard; vec4 room=roomAt(vP.xz); if(room.a>.5&&vP.y>ro
   // Взвесь мелких пузырьков под гребнем видна и между участками пены.
   float aeration=max(breaker*.45,fo*fast*smoothstep(.06,.42,length(sl))*.36);
   c=mix(c,vec3(.38,.64,.66)*Ls,clamp(aeration,0.,.36)*(1.-turb)*smoothstep(.55,2.,vBedFoam.x));
-  // Пена ускоряется вдоль уклона и привязана к высоте падающей струи.
-  float fall=smoothstep(.38,1.06,length(sl))*smoothstep(1.2,4.8,sp)*riverMask*(1.-smoothstep(100.,260.,dist));
+  // Струи идут по спуску. Поперечный уклон стенки не создаёт падения.
+  float drop=max(0.,-dot(a.zw,vel)/max(sp,.05));
+  float fall=smoothstep(.13,.68,drop)*smoothstep(.52,2.6,sp)*riverMask
+    *smoothstep(.008,.06,d)*(1.-smoothstep(95.,205.,dist));
   if(fall>.001){
-    float thread=texture(tNoise,vQ*.22+vec2(.013,.09)*(vP.y+uFlowClock*min(sp,9.))).r;
-    c=mix(c,vec3(.70,.86,.91)*Ls,fall*(.085+.32*smoothstep(.34,.78,thread)));
+    float stream=lic<0. ? .5 : lic;
+    float ribbon=smoothstep(.37,.65,stream);
+    float churn=smoothstep(.04,.55,fo)*smoothstep(.06,.34,d);
+    vec3 spray=mix(vec3(.32,.65,.69),vec3(.88,.96,.98),.35+.65*ribbon);
+    c=mix(c,spray*Ls,fall*(.12+.28*ribbon+.18*churn));
   }
   if(uWinter>.5&&vPack.y>.001)c=mix(snowRunoff(c,vQ-f1,vPack.y,Ls),snowRunoff(c,vQ-f2,vPack.y,Ls),w);
   float slab=0.;
@@ -630,6 +642,7 @@ void main(){ if(vD<.004) discard; vec4 room=roomAt(vP.xz); if(room.a>.5&&vP.y>ro
   }
   if(uFreeze>.5&&slab<.01&&dist<1200.){
     float steep=smoothstep(.42,.80,length(sl))*smoothstep(1.2,2.4,vBedFoam.x)*smoothstep(.03,.16,d)*(1.-vT)*smoothstep(.1,.35,vPack.x);
+    steep*=1.-smoothstep(1.3,3.5,sp); // ледяные столбы остаются у тихих краёв
     if(steep>.01)c=iceFall(c,vP,sl,V,vPack.x,px,li,sp,steep);
   }
   if(uSub.w>0.&&uCam.y<vP.y){ // смотрим из-под воды
