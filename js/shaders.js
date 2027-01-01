@@ -1,3 +1,4 @@
+import {SHORE_GLSL} from './shore.js';
 import {GEO_GLSL} from './geology.js';
 import { EARTH_GLSL } from './earth.js';
 import { SLIDE } from './slide.js';
@@ -49,7 +50,7 @@ vec3 seaAtt(float dep, float wh){ return vec3(smoothstep(2.5,22.,dep),smoothstep
 vec2 seaUV(vec2 p, int k){ return (k==1?mat2(.921,.389,-.389,.921)*p:k==2?mat2(.697,-.717,.717,.697)*p:p)/LS[k]; }
 vec2 unrot(vec2 v, int k){ return k==1?v*mat2(.921,.389,-.389,.921):k==2?v*mat2(.697,-.717,.717,.697):v; }`;
 // Плитки разной крупности: рядом мелкие, вдали крупные, переход между ними плавный и без щелей
-export const GRID_V = (water) => `${PREC}${WINTER_GLSL}${EARTH_GLSL}${water ? CAVE_GLSL : ''}
+export const GRID_V = (water) => `${PREC}${SHORE_GLSL}${WINTER_GLSL}${EARTH_GLSL}${water ? CAVE_GLSL : ''}
 in vec3 position; in vec4 aN; uniform mat4 viewMatrix,projectionMatrix; uniform sampler2D tNative,tH,tHa,s2,s2a,s0; uniform sampler2DArray tDisp; uniform int N; uniform float uGridY,uK,uMix,uFn; uniform vec3 uCam;
 uniform sampler2D tBank,tSilt,tFrost;uniform vec4 uPatch;out vec4 vPack;out vec3 vSilt;out float vDeposit;
 out vec3 vP; out float vD; ${water ? `uniform sampler2D s1a,s1; out vec3 vBedFoam; out vec3 vRipple; uniform float uFlowClock; uniform int uTier;
@@ -107,8 +108,15 @@ vec4 bl(sampler2D t, sampler2D flow, vec2 q, float weight){
                 wetCell(t,flow,clamp(i+ivec2(0,1),o,m),f-vec2(0,1),c),
                 wetCell(t,flow,clamp(i+1,o,m),f-1.,d));
   vec4 h=mix(mix(a,b,f.x),mix(c,d,f.x),f.y);
-  if(uWinter>.5)f=mix(f,smoothstep(0.,1.,f),.58);
-  h.z=mix(mix(wet.x,wet.y,f.x),mix(wet.z,wet.w,f.x),f.y);
+  f=shoreCoords((q+.5)*(${W}/float(N)),f,wet,float(N));
+  // Уровень из мокрых узлов. Сухой склон не тянет за собой зеркало воды.
+  vec4 weights=vec4(1.-f.x,f.x,1.-f.x,f.x)*vec4(1.-f.y,1.-f.y,f.y,f.y)*wet;
+  h.z=dot(weights,vec4(1.));
+  if(h.z>.001 && h.z<.999 && h.y>.25){
+    float plane=dot(weights,vec4(a.x,b.x,c.x,d.x))/h.z;
+    float blend=smoothstep(.12,.55,h.z)*smoothstep(.25,1.5,h.y);
+    h.x+=clamp(plane-h.x,-.24,.24)*blend;
+  }
   return h;
 }
 void main(){ vec2 g=position.xz, w=aN.xy+g*aN.z; float d=length(vec3(w-uCam.xz,uGridY)), m=clamp((d/(2.*aN.w*uK)-.85)/.15,0.,1.); g-=fract(g*.5)*2.*m; w=aN.xy+g*aN.z; vec2 q=(w/${W}+.5)*float(N)-.5; vec4 sediment=textureLod(tSilt,w/${W}+.5,0.);vSilt=sediment.rgb;vDeposit=sediment.a;
@@ -131,8 +139,17 @@ void main(){ vec2 g=position.xz, w=aN.xy+g*aN.z; float d=length(vec3(w-uCam.xz,u
   }
   vPack=vec4((mix(frost.x,1.,inBank)-localBank.b)*uPatch.w,localBank.g,max(frost.y,localBank.r),frost.w);
   float bankMask=smoothstep(.25,1.5,h.y);
-  float shore=mix(1.,smoothstep(.49,.68,h.z),bankMask);
-  float edgeDepth=mix(h.x-h.y,mix(min(h.x-h.y,(h.z-.52)*1.6),h.x-h.y,smoothstep(.52,.92,h.z)),bankMask);
+  // Оба прохода используют одну кромку. В переходной полосе учитываем
+  // рельеф и мелкие неровности берега в мировых координатах.
+  float level=h.x-h.y, coverage=h.z;
+  if(bankMask>0. && h.z>.12 && h.z<.88){
+    float rough=.025*sin(dot(w,vec2(.47,.29)))+.014*sin(dot(w,vec2(-.93,.62)));
+    float band=smoothstep(.12,.44,h.z)*(1.-smoothstep(.56,.88,h.z));
+    coverage+=band*(rough+clamp(level*.16,-.085,.085));
+    level+=band*rough*.84;
+  }
+  float edgeDepth=mix(level,mix(min(level,(coverage-.50)*1.6),level,smoothstep(.50,.90,coverage)),bankMask);
+  float shore=mix(1.,smoothstep(-.02,.07,edgeDepth),bankMask);
   vec3 cut=spadeAt(w);
    ${water ? `vBedFoam=mix(textureLod(s1a,w/${W}+.5,0.).xzy,textureLod(s1,w/${W}+.5,0.).xzy,uMix);
   // Тонкая струя на обрыве не должна исчезать из-за береговой маски.
@@ -187,15 +204,20 @@ void main(){ vec2 g=position.xz, w=aN.xy+g*aN.z; float d=length(vec3(w-uCam.xz,u
   vDrift=0.;vRel=vec3(0.);vPick=texelFetch(tP1,ivec2(0),0);
   if(uWinter>.5){
     float extra=0.;
+    // Интерполированный признак смыва вдоль русла включает саму реку.
+    // Оставляем на суше память о прошедшем потоке, исключая вклад воды.
+    float washed=clamp((frost.y-h.z)/max(.001,1.-h.z),0.,1.);
+    float snowWet=mix(h.z,smoothstep(.30,.53,coverage)*smoothstep(-.42,.01,edgeDepth),bankMask);
+    float snowWater=vRawDepth;
     if(uRelief.w>.5){ // наметённое, выкопанное и принесённое лавиной
       vec2 t=w-uRelief.xy;float edge=min(min(t.x,t.y),uRelief.z-.5-max(t.x,t.y));
       if(edge>0.){
-        float k=smoothstep(0.,6.,edge)*snowDry(h.y,vRawDepth,h.z),u=uRelief.z;t=(t+.25)/u;float e=.5/u;
+        float k=smoothstep(0.,6.,edge)*snowDry(h.y,snowWater,snowWet),u=uRelief.z;t=(t+.25)/u;float e=.5/u;
         extra=textureLod(tRelief,t,0.).r*k;
         vRel=vec3(textureLod(tRelief,t+vec2(e,0.),0.).r-textureLod(tRelief,t-vec2(e,0.),0.).r,textureLod(tRelief,t+vec2(0.,e),0.).r-textureLod(tRelief,t-vec2(0.,e),0.).r,0.)*k;vRel.z=extra;
       }
     }
-    vDrift=max(0.,snowDepth(w,h.y,vRawDepth,h.z)*uPile.x-uPile.y+extra)*(1.-localBank.r)*(1.-smoothstep(.15,.70,vWash.x))*(1.-smoothstep(.12,.65,frost.y));
+    vDrift=max(0.,snowDepth(w,h.y,snowWater,snowWet)*uPile.x-uPile.y+extra)*(1.-localBank.r)*(1.-smoothstep(.15,.70,vWash.x))*(1.-smoothstep(.12,.65,washed));
     vec2 tc=abs(w-uTrailCenter);
     float nearTrail=1.-smoothstep(12.,15.5,max(tc.x,tc.y));
     float dent=nearTrail>0.?trailAt(w)*nearTrail:0.;

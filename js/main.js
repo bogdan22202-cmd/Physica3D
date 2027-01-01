@@ -415,7 +415,9 @@ function moveWalk(dt) {
   const w=sim.winter, deck=floorAt(sim.parts,me,ground),wood=!!floats.under()||deck>ground&&deck>=level;
   const winter=w.active&&sim.ready&&!wood;
   const bank=winter&&!own&&ground>=1.5;
-  const drift=winter&&!shelter(inn)?sim.winter.snowAt(me.x,me.z,ground,water,own?1:a[43]):0;
+  const shoreT=clamp((a[43]-.30)/(.53-.30),0,1);
+  const cover=bank?shoreT*shoreT*(3-2*shoreT):own?1:a[43];
+  const drift=winter&&!shelter(inn)?sim.winter.snowAt(me.x,me.z,ground,water,cover):0;
   const dive=S.dive&&!own&&water>1.2,h=winter&&!dive&&!own&&(!bank||a[43]>.52)&&!((sim.tsu||sim.flood>0)&&a[29]>.15)?sim.winter.iceAt(me.x,me.z,level,water,Math.hypot(vx,vz)):0;
   const impact=me.vy<-3?Math.min(4,-me.vy*.5):0;
   const running=keys.has('ShiftLeft')||!!me.dash;

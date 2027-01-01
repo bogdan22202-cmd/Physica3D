@@ -1,4 +1,4 @@
-"""Проверка FLUX, WATER, BRUSH и WETMAP на Mesa EGL (Linux, Python 3, NumPy, Node).
+"""Проверка FLUX, WATER, BRUSH, WETMAP, PROBE, EROSION и STIR на Mesa EGL (Linux, Python 3, NumPy, Node).
 python3 tools/water-basin.py [--long] — без окна, без загрузки внешних файлов.
 Участок 64×64 с шагом штатной сетки 1024. Дно на нулевой отметке,
 без впитывания, обмена с океаном, дождя, эрозии и родников.
@@ -39,7 +39,7 @@ def shader(typ, src):
         g.glGetShaderInfoLog(s, 4096, None, buf)
         raise Exception(buf.value)
     return s
-vs = shader(35633, 'void main(){gl_Position=vec4(gl_VertexID==1?3.:-1.,gl_VertexID==2?3.:-1.,0.,1.);}')
+vs = shader(35633, 'out vec2 vUv; void main(){vUv=vec2(gl_VertexID==1?2.:0.,gl_VertexID==2?2.:0.);gl_Position=vec4(vUv*2.-1.,0.,1.);}')
 # Получаем собранный GLSL из настоящих материалов Sim без отрисовки сцены.
 sources = json.loads(subprocess.check_output(['node','--input-type=module','-e', """
 import {Sim} from './js/sim.js';
@@ -47,7 +47,7 @@ const renderer = {setRenderTarget(){}, setClearColor(){}, clear(){}, render(){}}
 const data = new Float32Array(64*64*4);
 const sim = new Sim(renderer,64,{data,veg:data,soil:new Uint8Array(4),
     shore:{n:1,data:new Uint16Array(4)},springs:[]});
-console.log(JSON.stringify({WETMAP:sim.m.WETMAP.fragmentShader,BRUSH:sim.m.BRUSH.fragmentShader,FLUX:sim.m.FLUX.fragmentShader,WATER:sim.m.WATER.fragmentShader}));
+console.log(JSON.stringify({PROBE:sim.m.PROBE.fragmentShader,EROSION:sim.m.EROSION.fragmentShader,STIR:sim.m.STIR.fragmentShader,WETMAP:sim.m.WETMAP.fragmentShader,BRUSH:sim.m.BRUSH.fragmentShader,FLUX:sim.m.FLUX.fragmentShader,WATER:sim.m.WATER.fragmentShader}));
 """],cwd=Path(__file__).resolve().parents[1]))
 progs = {}
 for name, src in sources.items():
@@ -215,3 +215,73 @@ bed=read(aa)
 assert bed[:,:,1].max()==0 and bed[:,:,3].min()>=0
 assert bed[:,:,0].min()<0 and bed[:,:,0].max()>21
 assert abs((bed[:,:,0].astype(float)-20).sum()*L**2)<.2
+
+# Сухая и насыщенная водой насыпь. Измеряем грунт по обе стороны
+# ступеньки. Отключены внешние источники и размыв течением.
+def bank_loss(material, wet, thickness=2., steps=1, base=None):
+    earth = zero.copy()
+    earth[:,:32,0] = 4
+    earth[:,:,3] = thickness
+    motion = zero.copy()
+    motion[:,:,3] = wet
+    native = zero.copy()
+    native[:,:,material if base is None else base] = 1
+    cap = zero.copy()
+    if base is not None:
+        cap[:,:,material] = 1
+        cap[:,:32,3] = thickness
+    aa, ab, vel, soil, top, bottom, plants, next_plants = map(tex,
+        [earth,zero,motion,native,cap,zero,zero,zero])
+    original = tex(earth)
+    for i in range(steps):
+        args = dict(tA=aa,tV=vel,tG=plants,tSoil0=soil,tSoil=top,tNative=original)
+        draw('STIR',[bottom],**args)
+        draw('EROSION',[ab,next_plants],**args)
+        aa, ab, plants, next_plants, top, bottom = ab, aa, next_plants, plants, bottom, top
+    result = read(aa)
+    assert np.isfinite(result).all() and result[:,:,3].min()>=0
+    assert abs(result[:,:,0].sum(dtype=float)-earth[:,:,0].sum(dtype=float))<.01
+    loss = 4-result[32,31,0]
+    if steps==1:
+        assert abs(loss-read(top)[32,32,3])<1e-5
+    return loss
+
+clay = bank_loss(0,1)
+sand = bank_loss(1,0)
+wet_sand = bank_loss(1,1)
+print('bank clay, sand, wet sand',clay,sand,wet_sand)
+assert wet_sand>sand>clay>=0
+assert bank_loss(1,1,0)==0
+assert abs(bank_loss(1,1,base=0)-wet_sand)<1e-5
+assert bank_loss(0,1,base=1)==clay
+assert 0<bank_loss(1,1,steps=300)<2
+
+# Мелководная ступенька. Гладкая поверхность не должна давать
+# расход при разной глубине. Волна на сухом дне останавливается у гребня.
+def face_flow(bed, depth):
+    a=zero.copy()
+    a[:,:,0]=3
+    a[:,:,1]=.24
+    a[:,32:,0]=bed
+    a[:,32:,1]=depth
+    draw('FLUX',[qb],tA=tex(a),tQ=empty,tV=empty)
+    return read(qb)[32,31,0]
+
+assert abs(face_flow(3.14,.1))<1e-5
+assert face_flow(3.25,0)==0
+assert 0<face_flow(3.12,0)<face_flow(3,0)
+
+# Канал 43 пробы игрока. При пересечении прямого берега покрытие
+# меняется непрерывно и монотонно от сухой клетки до мокрой.
+strip = zero.copy()
+strip[:,32:,1] = .5
+strip_tex = tex(strip)
+samples = []
+for x in np.linspace(-L/2,L/2,21):
+    program = progs['PROBE']
+    g.glUseProgram(program)
+    g.glUniform4f(g.glGetUniformLocation(program,b'uPts'),F(x*5376/(N*L)),F(0),F(0),F(0))
+    draw('PROBE',[mask],tA=strip_tex)
+    samples.append(float(read(mask)[0,10,3]))
+assert samples[0]==0 and samples[-1]==1 and abs(samples[10]-.5)<.05, samples
+assert min(np.diff(samples))>=0 and max(np.diff(samples))<.12, samples
