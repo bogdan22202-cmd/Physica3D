@@ -10,7 +10,7 @@ export class Bank {
     this.bytes=new Uint8Array(SIDE*SIDE*4);this.wait=0;
     this.outflow=0;this.melt=0;this.eroded=0;this.falls=0;
   }
-  save(){return [...this.cells].filter(([,a])=>a.lost||a.load||a.cut||a.age<.98).map(([k,a])=>[k,{...a}]);}
+  save(){return [...this.cells].filter(([,a])=>a.lost||a.load||a.cut||a.stress>1e-5||a.age<.98).map(([k,a])=>[k,{...a}]);}
   sample(x,z,k){
     const i=Math.floor(x),j=Math.floor(z),u=x-i,v=z-j;
     const at=(a,b)=>this.cells.get(key(a,b))?.[k]??(k==='age'?this.base:0);
