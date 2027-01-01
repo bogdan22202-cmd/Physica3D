@@ -60,9 +60,16 @@ export class Cave {
   near(x, y, z) { let s = this.at(x, y, z); if (s) return s; for (const [a, b] of [[0.6, 0], [-0.6, 0], [0, 0.6], [0, -0.6], [0.6, 0.6], [-0.6, 0.6], [0.6, -0.6], [-0.6, -0.6]]) if ((s = this.at(x + a, y, z + b))) return s; return null; }
   // Рабочая часть: столбики не дальше R от человека и связи между ними. ground(x, z) высота земли сверху
   build(x, z, R, ground) {
+    // Перестройка рабочей области не должна останавливать поток в прежних ходах.
+    const currents = new Map();
+    for (const link of this.links) if (link.q) {
+      let row = currents.get(link.a);
+      if (!row) currents.set(link.a, row = new Map());
+      row.set(link.b, link.q);
+    }
     const S = this.spans = [], Q = this.links = []; this.builtRev = this.rev; this.bx = x; this.bz = z;
     for (const L of this.cols.values()) { const a = L[0]; if (Math.abs(a.x - x) > R || Math.abs(a.z - z) > R) { for (const s of L) s.n = -1; continue; } for (const s of L) { s.n = S.length; s.links = 0; s.h = ground(s.x, s.z); s.open = s.c > s.h - 0.05; s.top = s.open ? Math.max(s.h, s.c) : s.c; S.push(s); } }
-    for (const s of S) for (const [a, b] of [[1, 0], [0, 1]]) for (const t of this.cols.get(ck(s.i + a, s.k + b)) || []) { if (t.n < 0) continue; const lo = Math.max(s.f, t.f), hi = Math.min(s.top, t.top); if (hi - lo > 0.12) { Q.push({ a: s, b: t, lo, hi, q: 0 }); s.links++; t.links++; } }
+    for (const s of S) for (const [a, b] of [[1, 0], [0, 1]]) for (const t of this.cols.get(ck(s.i + a, s.k + b)) || []) { if (t.n < 0) continue; const lo = Math.max(s.f, t.f), hi = Math.min(s.top, t.top); if (hi - lo > 0.12) { Q.push({ a: s, b: t, lo, hi, q: currents.get(s)?.get(t) ?? 0 }); s.links++; t.links++; } }
     this.light(); this.ventilate(); return S.length;
   }
   // Свет неба затекает из проёмов, свет факелов расходится по ходам, а не сквозь породу
@@ -102,14 +109,17 @@ export class Cave {
     const head = (s) => { const r = s.top - s.f, w = s.w; return s.f + (w <= r || s.open ? w : r + (w - r) * 14); };
     for (let step = 0; step < n; step++) {
       for (const s of this.spans) {
-        if (s.out) { const L = s.out.h + s.out.d, l = s.f + s.w; if (s.out.d > 0.03 && l < L) { const v = Math.min(1.7 * Math.min(s.out.d, L - l) ** 1.5 * h, L - l); s.w += v; s.in_ += v; } else if (l > L + 0.02) { const v = (l - L) * Math.min(1, 2 * h); s.w -= v; s.in_ -= v; } }
-        if (s.table > s.f + s.w) s.w += h * (s.soft ? 0.0035 : 0.0004) * Math.min(1, s.table - s.f - s.w); else if (s.w > 0) s.w = Math.max(0, s.w - h * (s.soft ? 0.0004 : 0.00002));
+        if (s.out) { const L = s.out.h + s.out.d, l = s.f + s.w; if (s.out.d > 0.03 && l < L) { const v = Math.min(1.7 * Math.min(s.out.d, L - l) ** 1.5 * h, L - l); s.w += v; s.in_ += v; } else if (l > L + 0.02) { const v = Math.min(s.w, (l - L) * Math.min(1, 2 * h)); s.w -= v; s.in_ -= v; } }
+        // В заполненном ходе учитываем тот же напор, что и при перетоке между этажами.
+        const delta = s.table - head(s);
+        if (delta > 0) s.w += h * (s.soft ? 0.0035 : 0.0004) * Math.min(1, delta);
+        else if (delta < 0 && s.w > 0) s.w = Math.max(0, s.w - h * (s.soft ? 0.0004 : 0.00002) * Math.min(1, -delta));
       }
       for (const l of this.links) { const { a, b } = l; if (a.w <= 0.002 && b.w <= 0.002) { l.q = 0; continue; } const A = head(a), B = head(b), up = A > B ? a : b, H = Math.max(A, B), depth = clamp(Math.min(H, up.f + up.w) - l.lo, 0, l.hi - l.lo); if (depth <= 0) { l.q = 0; continue; }
         const full = !a.open && a.w > a.top - a.f || !b.open && b.w > b.top - b.f; /* в залитом ходе трение сильнее: без него столбы воды качались бы вечно */ l.q = l.q * (1 - (full ? 9 : 0.9) * h) + h * G * depth * (up === a ? 1 : -1) * (H - Math.max(up === a ? B : A, l.lo)); const lim = depth * 7; l.q = clamp(l.q, -lim, lim);
         let v = l.q * h; v = v > 0 ? Math.min(v, a.w * 0.24) : -Math.min(-v, b.w * 0.24); a.w -= v; b.w += v; }
     }
-    for (const s of this.spans) { if (s.in_ && Math.abs(s.in_) > 1e-5) env.give(s.x, s.z, -s.in_); s.vx = s.vz = 0; if (s.w > 0.02) wet++; }
+    for (const s of this.spans) { if (s.in_) env.give(s.x, s.z, -s.in_); s.vx = s.vz = 0; if (s.w > 0.02) wet++; }
     for (const l of this.links) if (l.q) { const v = l.q / Math.max(0.15, Math.min(l.a.w + l.b.w, 2) / 2), f = l.b.i > l.a.i ? 'vx' : 'vz'; l.a[f] += v / 2; l.b[f] += v / 2; }
     return this.wet = wet;
   }
@@ -122,7 +132,12 @@ export class Cave {
   }
   // Нетронутые своды проверяем только при подмыве или новой нагрузке сверху.
   strain(dt, soft, dice = Math.random, geology = null) {
-    this.reach();
+    // Вода и нагрузка меняются каждый шаг, расстояния до опор — только при перестройке.
+    if (this.supportGrid !== this.spans || this.supportRev !== this.propRev) {
+      this.reach();
+      this.supportGrid = this.spans;
+      this.supportRev = this.propRev;
+    }
     let worst = null, warn = null;
     for (const s of this.spans) {
       if (s.open) continue;
