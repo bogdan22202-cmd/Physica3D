@@ -106,3 +106,34 @@ console.log('OK: сухой склон, течение, напор, пересч
   assert(next && next.t<3.4 && next.y<p.y-.18 && next.y>p.y-.9);
   assert(test.sd(p.x+.9,p.y-.1,p.z)<0);
 }
+
+// Трещины сухого свода остаются после сохранения, крепь останавливает разрушение.
+{
+  const d=room(4), soil=()=>true, sand=()=>({sand:true});
+  d.build(2,2,30,()=>12.6);
+  const q=d.strain(.5,soil,()=>.5,sand).warn;
+  assert(q && q.crack>0);
+  const copy=new Cave(d.save()), saved=copy.at(q.x,q.c-.1,q.z);
+  assert(Math.abs(saved.crack-q.crack)<.001);
+  copy.props.push({kind:'post',x:q.x,z:q.z,y0:q.f,y1:q.c});
+  copy.build(2,2,30,()=>12.6);
+  copy.strain(.5,soil,()=>.5,sand);
+  assert(saved.crack<q.crack);
+  let event;
+  for(let n=0;n<30&&!event;n++)event=d.strain(.5,soil,()=>.5,sand)?.fall;
+  assert(event);
+  const f=d.fall(event,event.h);
+  assert(f.v>0 && f.f>event.f);
+}
+// Два и более входа не могут взять больше воды, чем доступно на поверхности.
+{
+  const d=room(4);d.build(2,2,30,()=>11);
+  const source={left:.25};let debit=0;
+  const env={...dry,outside:()=>({h:11,d:1,source}),give:(x,z,v)=>{debit-=v;}};
+  d.water(.025,env);
+  assert(d.volume()>0 && d.volume()<.25);
+  for(let n=0;n<10;n++)d.water(.1,env);
+  assert.equal(source.left,0);
+  assert(Math.abs(debit-.25)<1e-6);
+  assert(d.volume()<=.250001);
+}
