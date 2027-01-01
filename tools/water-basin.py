@@ -363,3 +363,34 @@ for ocean in (1., 0.):
             assert abs(delta) < initial * 1e-5
             assert error < .001
     assert depth[20,32] > .3  # фронт покинул исходный квадрат
+
+# Поток вдоль прямого берега без лобового удара (tDrift = 0).
+# Учитываем и взвесь, и отложившийся за тот же шаг материал.
+def bank_shear(speed, material=1, thickness=2., axis=0, rate=1.):
+    a, velocity, soil = zero.copy(), zero.copy(), zero.copy()
+    a[:,:,0] = 3
+    a[:,:,3] = thickness
+    a[:,:32,0] += 1.25
+    a[:,32:,1] = 1
+    velocity[:,32:,1] = speed
+    if axis:
+        a = a.transpose(1,0,2).copy()
+        velocity = velocity.transpose(1,0,2)[:,:,[1,0,2,3]].copy()
+    soil[:,:,material] = 1
+    source = tex(a)
+    p = progs['EROSION']
+    g.glUseProgram(p)
+    g.glUniform1f(g.glGetUniformLocation(p,b'uEro'),F(rate))
+    draw('EROSION',[ab,vb],tA=source,tNative=source,tV=tex(velocity),
+         tSoil0=tex(soil),tG=empty,tSoil=empty,tDrift=empty,tSediment=empty,tWash=empty)
+    result = read(ab)
+    assert np.isfinite(result).all() and result[:,:,3].min() >= 0
+    delta = (result[:,:,0].astype(float)-a[:,:,0]+result[:,:,2]).sum()
+    assert abs(delta)<.01, delta
+    return 4.25-result[31,31,0]
+
+scour = bank_shear(7)
+print('bank shear',scour)
+assert scour > bank_shear(7,0) > 0
+assert abs(scour-bank_shear(-7,axis=1))<1e-5
+assert bank_shear(1)==bank_shear(7,rate=0)==bank_shear(7,thickness=0)==0
