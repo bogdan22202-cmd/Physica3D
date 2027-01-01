@@ -611,7 +611,10 @@ void main(){ ivec2 c=ivec2(gl_FragCoord.xy); vec4 a=rd(tA,c); float d=a.y; bool 
     if(uDt< -2.5)o.y=max(o.y,smoothstep(.012,.07,d));
     return;
   }
-  if(uDt<0.){ o=vec4(uAge,wet?1.:0.,wet?d:-1.,0.); return; }
+  if(uDt<0.){
+    float age=wet&&iceDepth(wpos(c),a.x+d,d,length(rd(tV,c).xy))<=0.?0.:uAge;
+    o=vec4(age,wet?1.:0.,wet?d:-1.,0.);return;
+  }
   o=texelFetch(tLog,c,0); vec2 p=(vUv-.5)*${W}; float dice=dot_(c,fract(uTime*.0719)*311.7), plate=dot_(c,3.1);
   if(d>.012) o.y=max(o.y,smoothstep(.012,.07,d)); else o.y=max(0.,o.y-.01*step(dice,uDt*100.*max(uSnowing,0.)*rainAt(p)/700.)); // смытый снег возвращает только снегопад
   float n=0., sum=0., near=0., lv=0., film=0.; bool shore=false; // соседи: возраст льда, уровень, вода поверх
@@ -619,11 +622,12 @@ void main(){ ivec2 c=ivec2(gl_FragCoord.xy); vec4 a=rd(tA,c); float d=a.y; bool 
   if(d<.04||(o.z<0.&&d<.12)){ o.x=n>0.?sum/n:1.; o.z=-1.; o.w=0.; return; } // суша: у кромки то же, что у соседней воды
   if(o.z<0.){ o.x=0.; o.z=d; o.w=0.; return; } // вода пришла только что, она открытая
   float sp=length(rd(tV,c).xy), above=n>0.?a.x+d-lv/n:0.;
-  if(a.x+d>.45&&iceDepth(p,a.x+d,d,sp)<=0.) o.x=max(0.,o.x-uDt/6.); // бурное место лёд не держит, и он не вернётся сразу, когда вода успокоится
+  bool torrent=a.x+d>.45&&iceDepth(p,a.x+d,d,sp)<=0.;
+  if(torrent)o.x=max(0.,o.x-uDt/6.); // бурное место лёд не держит, и он не вернётся сразу, когда вода успокоится
   // У берега лёд вмёрз и лопается, стоит воде подняться. Дальше поле всплывает целиком и ломается плита за плитой. Налитая сверху вода давит весом
   float strain=abs(d-o.z), limit=uGive+(shore?.14+.22*plate:.42+.95*plate);
   if(o.x>.05&&(strain>limit||(strain>.05&&above>.16+.16*plate))){ o.x=max(0.,o.x-uDt/2.4); o.w*=.8; }
-  else { float frost=uCold/7., grow=uDt*frost/600.*mix(1.7,.6,smoothstep(.2,2.5,d))*(.6+.8*dot_(c,9.7))*mix(.6,1.35,shore?1.:near); o.x=min(1.,o.x+grow+.3*uDt*frost/90.*o.w);
+  else if(!torrent){ float frost=uCold/7., grow=uDt*frost/600.*mix(1.7,.6,smoothstep(.2,2.5,d))*(.6+.8*dot_(c,9.7))*mix(.6,1.35,shore?1.:near); o.x=min(1.,o.x+grow+.3*uDt*frost/90.*o.w);
     float want=(d-o.z)*uDt/150., q=max(.004,o.z*.003); o.z+=abs(want)>q?want:sign(want)*q*step(dice,abs(want)/q); }
   if(o.x<.06) o.z=d;
   if(o.x>.15){ o.w=mix(o.w,film/max(n,1.),.25); if(above>.03&&d-o.z>.03) o.w=min(1.,o.w+uDt*above*14.); o.w=max(0.,o.w-uDt*(.004+.5*max(0.,.02-o.w)+uCold/7./90.)); } else o.w=0.; }`;
