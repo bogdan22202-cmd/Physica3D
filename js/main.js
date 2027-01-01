@@ -91,13 +91,13 @@ const loadingFrame = async () => {
 };
 
 let N = +(params.get('n') || store.get('n3') || 1024); if (![256, 384, 512, 768, 1024, 1536].includes(N)) N = 1024;
-// Графика: `g4` это выбор человека, игра его не меняет. Если видеокарта не справилась, `gmax` держит предел, но только до следующей версии (BUILD)
-const BUILD = 2;
+// Графика: `g4` это выбор человека, игра его не меняет. Если видеокарта не справилась, `gmax` держит предел, но только до следующей версии (BUILD). Так же живёт и `gpuRecovery`, облегчённый запуск после сброса
+const BUILD = 3;
 if (store.get('g4') === null) { const was = store.get('g2'); if (was !== null) store.set('g4', was === '0' ? 3 : was); } // прежняя версия сама опускала графику до нуля из-за ошибки в шейдере воды
 const choice = +(store.get('g4') ?? (touch ? 1 : 0)), cap = () => { const [b, t] = (store.get('gmax') || '').split(':'); return +b === BUILD ? +t : 3; }, lower = (t) => store.set('gmax', BUILD + ':' + t);
 let tier = params.has('g') ? +params.get('g') : Math.min(choice, cap()); if (![0, 1, 2, 3].includes(tier)) tier = 1;
-let recovery=params.get('safe')==='1'||(!touch && !params.has('g') && store.get('gpuRecovery')==='1');
-if(recovery || (!params.has('g') && store.get('gpuRecovery')==='1'))tier=0;
+let recovery=params.get('safe')==='1'||(!touch && !params.has('g') && store.get('gpuRecovery')===String(BUILD));
+if(recovery || (!params.has('g') && store.get('gpuRecovery')===String(BUILD)))tier=0;
 let gpuStage='запуск графики';
 let hd = tier>0 && store.get("textures") === "1";
 let renderer, view, sim, island, hour = +(params.get('hour') || store.get('hour') || 9.5), clock = !params.has('hour') && store.get('clock') !== '0';
@@ -115,7 +115,7 @@ const keys = new Set(), ndc = new T.Vector2(), O = new T.Vector3(), D = new T.Ve
 
 /* ---------- запуск ---------- */
 function graphicsFailure(message,blocked=false){
-  store.set("gpuRecovery","1");
+  store.set("gpuRecovery",String(BUILD));
   graphicsError=message;
   fail(message);
   $('pick').hidden=true;

@@ -60,3 +60,12 @@ assert.equal(recoveryGrid(256,null,true),256);
 assert.equal(recoveryDpr(2,3840,2160),1/3);
 assert.equal(recoveryDpr(1,1920,1080),2/3);
 assert.equal(recoveryDpr(1,800,600),1);
+// Direct3D не различает ivec2(float,int) и ivec2(int,float): дробный sign() в целом векторе приводи к int.
+import {readdirSync,readFileSync} from 'node:fs';
+const mixed=/\bi(?:vec)[234]\((?:[^;()]*,)?\s*(?:sign|floor|round|ceil|abs)\([^()]*\)\s*[,)]/g;
+assert.match('ivec2(sign(v.x),0)',mixed);
+for(const name of readdirSync(new URL('../js/',import.meta.url)).filter(f=>f.endsWith('.js'))){
+  const code=readFileSync(new URL('../js/'+name,import.meta.url),'utf8');
+  const bad=(code.match(mixed)||[]).filter(t=>t.includes(','));
+  assert.deepEqual(bad,[],'js/'+name+': дробное вместе с целым в ivec');
+}

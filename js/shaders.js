@@ -65,8 +65,8 @@ vec3 entryWave(sampler2D heights,sampler2D flow,ivec2 cell,vec2 offset,vec4 h){
   float along=dot(offset,dir);
   if(along<.28) return vec3(0.);
   ivec2 limit=ivec2(N-1);
-  float dx=texelFetch(heights,clamp(cell+ivec2(sign(dir.x),0),ivec2(0),limit),0).z;
-  float dy=texelFetch(heights,clamp(cell+ivec2(0,sign(dir.y)),ivec2(0),limit),0).z;
+  float dx=texelFetch(heights,clamp(cell+ivec2(int(sign(dir.x)),0),ivec2(0),limit),0).z;
+  float dy=texelFetch(heights,clamp(cell+ivec2(0,int(sign(dir.y))),ivec2(0),limit),0).z;
   vec2 plunge=smoothstep(vec2(.08),vec2(.45),vec2(dx,dy)-h.z);
   float hit=dot(dir*dir,plunge)*smoothstep(.6,2.4,speed);
   hit*=smoothstep(.025,.075,h.z)*(1.-smoothstep(.25,.55,h.z));
@@ -85,7 +85,7 @@ float wetCell(sampler2D heights,sampler2D flow,ivec2 cell,vec2 offset,vec4 h){
   vec2 v=texelFetch(flow,cell,0).xy;
   float speed=length(v);
   if(speed<.08) return filled;
-  ivec2 axis=abs(v.x)>abs(v.y)?ivec2(sign(v.x),0):ivec2(0,sign(v.y));
+  ivec2 axis=abs(v.x)>abs(v.y)?ivec2(int(sign(v.x)),0):ivec2(0,int(sign(v.y))); // int обязателен: ivec2(float,int) Direct3D на Windows не собирает
   vec4 src=texelFetch(heights,clamp(cell-axis,ivec2(0),ivec2(N-1)),0);
   float inflow=smoothstep(.08,.45,speed)*smoothstep(.055,.18,src.z)*smoothstep(.005,.08,src.x-h.y);
   float along=dot(offset,v)/(abs(v.x)+abs(v.y));
