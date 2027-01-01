@@ -251,3 +251,14 @@ body.handBuildMode #woodStock{top:1px;right:1px;min-width:16px;padding:1px 3px;f
 @media(max-width:430px),(max-height:480px){
  #buildRow #handBuild button{max-width:89px;padding-inline:5px;text-wrap:balance;font-size:11.5px}
 }
+
+#earthRow{display:flex;align-items:center;justify-content:space-between;background:#102d39ef;border-radius:14px;padding:4px;width:min(100%,356px);gap:3px}
+#earthRow button{flex:1;min-height:44px;border-radius:11px;font-weight:600;font-size:13px;padding:0 4px}
+#earthRow button[aria-pressed=true]{background:var(--on);color:#23180a}
+#soilCount{font-size:12px;text-align:center;font-variant-numeric:tabular-nums;color:#f8ddac}
+body.shoveling #act{font-size:12px;padding:0}
+@media(pointer:coarse) and (min-height:481px){
+ body.shoveling #act,body.shoveling #take,body.shoveling #stick{bottom:calc(152px + var(--s))}
+ body.shoveling #jump{bottom:calc(246px + var(--s))}
+ body.shoveling #ride{bottom:calc(298px + var(--s))}
+}
