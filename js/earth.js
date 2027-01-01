@@ -55,26 +55,66 @@ export class Earth {
     stock.soil=n-sign; this.rev++;
     return true;
   }
+  // Переносим целые сантиметры между соседними узлами, не меняя запас игрока.
+  // Учитываем только превышение естественного уклона после работы лопатой.
+  settle(dt,x,z,bed,depth,sandy) {
+    if(!this.cells.size || !(dt>0))return false;
+    this.elapsed=(this.elapsed||0)+dt;
+    if(this.elapsed<.12)return false;
+    this.elapsed%=.12;
+    if(this.rest===this.rev && Math.hypot(x-this.rx,z-this.rz)<6)return false;
+    const grid=new Map(), offsets=[-32768,32768,-1,1];
+    const node=(k,u,v)=>{
+      if(grid.has(k))return grid.get(k);
+      const n={base:Math.round(100*bed(u,v)),sand:sandy(u,v),wet:(depth(u,v)||0)+this.at(u,v,this.water)>.03};
+      grid.set(k,n);return n;
+    };
+    let moved=false;
+    for(const k of [...this.cells.keys()]){
+      const u=(Math.floor(k/32768)-16384)*STEP,v=(k%32768-16384)*STEP;
+      if(Math.abs(x-u)>16 || Math.abs(z-v)>16)continue;
+      const a=node(k,u,v);
+      if(!a.sand)continue;
+      for(const off of offsets){
+        const j=k+off;
+        if(off<0 && this.cells.has(j))continue;
+        const b=node(j,u+(Math.abs(off)>1?Math.sign(off)*STEP:0),v+(Math.abs(off)===1?off*STEP:0));
+        if(!b.sand)continue;
+        const ha=this.cells.get(k)||0,hb=this.cells.get(j)||0;
+        const slope=a.base+ha-b.base-hb, sign=Math.sign(slope);
+        // Переносим только насыпанный материал или заполняем выемку.
+        const available=sign>0?Math.max(ha,-hb):Math.max(hb,-ha);
+        if(available<=0)continue;
+        const excess=Math.abs(slope)-Math.max(a.wet||b.wet?12:16,Math.abs(a.base-b.base));
+        const cm=sign*Math.min(2,available,Math.ceil(excess/2));
+        if(excess<=0 || Math.abs(ha-cm)>120 || Math.abs(hb+cm)>120)continue;
+        this.cells.set(k,ha-cm);this.cells.set(j,hb+cm);moved=true;
+      }
+    }
+    if(moved)this.rev++;
+    else {this.rest=this.rev;this.rx=x;this.rz=z;}
+    return moved;
+  }
   // Заполнение по связанным узлам. Отметку воды даёт река или море.
   // Изолированная сухая яма сама водой не заполняется.
-  flood(x,z,bed,depth) {
+  flood(x,z,bed,depth,shore=depth) {
     const field=new Map(), queue=[], water=new Map(), offsets=[-32768,32768,-1,1];
     for(const [k,h] of this.cells){
       const u=(Math.floor(k/32768)-16384)*STEP,v=(k%32768-16384)*STEP;
       if(Math.abs(u-x)>40 || Math.abs(v-z)>40)continue;
       const g=bed(u,v),d=depth(u,v);
       if(g==null || d==null)continue;
-      const floor=g+h*.01;
-      const node={k,floor,d,level:-Infinity};
+      const floor=g+h*.01, local=shore(u,v);
+      const node={k,floor,d,local,level:-Infinity};
       field.set(k,node);
       // Не используем сглаженную глубину сухих клеток как источник.
-      if(d>.03 && g+d>floor) node.level=g+d;
+      if(local>.03 && g+local>floor) node.level=g+local;
       for(const off of offsets){
         if(this.cells.has(k+off))continue;
         const a=u+(Math.abs(off)>1?Math.sign(off)*STEP:0);
         const b=v+(Math.abs(off)===1?off*STEP:0);
-        const wet=depth(a,b);
-        if(d<=.03 && wet>.03) {
+        const wet=shore(a,b);
+        if(local<=.03 && wet>.03) {
           const high=bed(a,b)+wet;
           if(high>floor)node.level=Math.max(node.level,high);
         }
@@ -86,7 +126,7 @@ export class Earth {
       const p=queue[i];
       for(const off of offsets){
         const t=field.get(p.k+off);
-        if(t && t.d<=.03 && p.level>t.floor+.004 && p.level>t.level+.004){
+        if(t && t.local<=.03 && p.level>t.floor+.004 && p.level>t.level+.004){
           t.level=p.level; queue.push(t);
         }
       }
