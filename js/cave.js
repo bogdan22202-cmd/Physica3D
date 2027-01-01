@@ -51,7 +51,7 @@ export class Cave {
       const K = ck(i, k), old = this.cols.get(K), out = [], x = i + 0.5, z = k + 0.5, ys = this.tall.get((x / STEP >> 4) * 4096 + (z / STEP >> 4));
       if (ys) { ys.sort((a, b) => a - b); let was = -1, wasY = 0, f = null; const put = (y, d) => { if (d > 0 && was <= 0) f = y - STEP * d / (d - was); else if (d <= 0 && was > 0 && f !== null) { const c = wasY + STEP * was / (was - d); if (c - f > 0.35) out.push({ i, k, x, z, f, c, w: 0, n: 0, sky: 0, glow: 0, open: false, crack: 0 }); f = null; } was = d; wasY = y; };
         let last = null; for (const cy of ys) { if (last !== null && cy !== last + 1) { put((last + 1) * SPAN, -1); was = -1; } for (let j = 0; j < 16; j++) { const y = (cy * 16 + j) * STEP; put(y, this.sd(x, y, z)); } last = cy; } if (last !== null) put((last + 1) * SPAN, -1); }
-      if (old) for (const o of old) { if (!(o.w > 0) && !o.wet) continue; let best = null, m = 0; for (const s of out) { const v = Math.min(s.c, o.c) - Math.max(s.f, o.f); if (v > m) { m = v; best = s; } } if (best) { best.w += Math.max(0, o.w); best.crack = Math.max(best.crack, o.crack); } }
+      if (old) for (const o of old) { if (!(o.w > 0) && !o.wet && !o.crack) continue; let best = null, m = 0; for (const s of out) { const v = Math.min(s.c, o.c) - Math.max(s.f, o.f); if (v > m) { m = v; best = s; } } if (best) { best.w += Math.max(0, o.w); if(Math.abs(best.c-o.c)<.4) best.crack = Math.max(best.crack, o.crack); } }
       out.length ? this.cols.set(K, out) : this.cols.delete(K);
     }
   }
@@ -109,7 +109,22 @@ export class Cave {
     const head = (s) => { const r = s.top - s.f, w = s.w; return s.f + (w <= r || s.open ? w : r + (w - r) * 14); };
     for (let step = 0; step < n; step++) {
       for (const s of this.spans) {
-        if (s.out) { const L = s.out.h + s.out.d, l = s.f + s.w; if (s.out.d > 0.03 && l < L) { const v = Math.min(1.7 * Math.min(s.out.d, L - l) ** 1.5 * h, L - l); s.w += v; s.in_ += v; } else if (l > L + 0.02) { const v = Math.min(s.w, (l - L) * Math.min(1, 2 * h)); s.w -= v; s.in_ -= v; } }
+        // Поток разгоняется постепенно. Соседние входы делят запас одной ячейки.
+        const outside=s.out, level=s.f+s.w, top=outside ? outside.h+outside.d : -Infinity;
+        if(outside && outside.d>.03 && level<top){
+          const rate=1.7*Math.min(outside.d,top-level)**1.5;
+          s.intake=rate+((s.intake||0)-rate)*Math.exp(-h/.65);
+          const source=outside.source;
+          const v=Math.min(s.intake*h,top-level,source?.left??Infinity);
+          if(source)source.left-=v;
+          s.w+=v; s.in_+=v;
+        }else{
+          s.intake=0;
+          if(outside && level>top+.02){
+            const v=Math.min(s.w,(level-top)*Math.min(1,2*h));
+            s.w-=v; s.in_-=v;
+          }
+        }
         // В заполненном ходе учитываем тот же напор, что и при перетоке между этажами.
         const delta = s.table - head(s);
         if (delta > 0) s.w += h * (s.soft ? 0.0035 : 0.0004) * Math.min(1, delta);
@@ -119,7 +134,7 @@ export class Cave {
         const full = !a.open && a.w > a.top - a.f || !b.open && b.w > b.top - b.f; /* в залитом ходе трение сильнее: без него столбы воды качались бы вечно */ l.q = l.q * (1 - (full ? 9 : 0.9) * h) + h * G * depth * (up === a ? 1 : -1) * (H - Math.max(up === a ? B : A, l.lo)); const lim = depth * 7; l.q = clamp(l.q, -lim, lim);
         let v = l.q * h; v = v > 0 ? Math.min(v, a.w * 0.24) : -Math.min(-v, b.w * 0.24); a.w -= v; b.w += v; }
     }
-    for (const s of this.spans) { if (s.in_) env.give(s.x, s.z, -s.in_); s.vx = s.vz = 0; if (s.w > 0.02) wet++; }
+    for (const s of this.spans) { if (s.in_) env.give(s.x, s.z, -s.in_, s.out?.source); s.vx = s.vz = 0; if (s.w > 0.02) wet++; }
     for (const l of this.links) if (l.q) { const v = l.q / Math.max(0.15, Math.min(l.a.w + l.b.w, 2) / 2), f = l.b.i > l.a.i ? 'vx' : 'vz'; l.a[f] += v / 2; l.b[f] += v / 2; }
     return this.wet = wet;
   }
@@ -150,11 +165,14 @@ export class Cave {
         s.crack = Math.max(0, s.crack - dt);
         continue;
       }
-      const span = earth ? SOFT : rock?.span ?? HARD;
+      // У тонкого слоя меньше несущая способность. Стойка даёт arm=0.
+      const sand = earth && rock?.sand;
+      const cover = earth ? clamp((s.h-s.c)/1.25,.58,1) : 1;
+      const span = earth ? (sand ? 1.15 : SOFT)*cover : rock?.span ?? HARD;
       const lim = span * (s.w > 0.5 && earth ? 0.8 : 1) / (1 + load + wash * (earth ? 0.55 : 0.25));
       const over = s.arm - lim;
       if (over <= 0) { s.crack = Math.max(0, s.crack - dt); continue; }
-      s.crack += dt * (0.6 + 0.8 * dice()) * Math.min(2.5, 0.8 + over);
+      s.crack += dt * (sand ? 1.25 : 1) * (0.6 + 0.8 * dice()) * Math.min(2.5, 0.8 + over);
       if (!warn || s.crack > warn.crack) warn = s;
       if (s.crack > 6 && (!worst || s.arm > worst.arm)) worst = s;
     }
@@ -191,7 +209,12 @@ export class Cave {
   restore(q) { if (!q) return; for (const K of [...this.chunks.keys(), ...q.chunks.keys()]) if (this.chunks.get(K) !== q.chunks.get(K)) { const cy = K % 64, r = K - cy; for (const a of [-65536, 0, 65536]) for (const b of [-64, 0, 64]) for (const c of [-1, 0, 1]) this.dirty.add(r + a + b + cy + c); } Object.assign(this, q); this.own = new Set(); this.rev++; this.propRev++; }
   save() {
     if (this.packed?.chunks !== this.chunks || this.packed.rev !== this.rev) { const K = [...this.chunks.keys()], out = []; for (const k of K) { const c = this.chunks.get(k); for (let i = 0; i < 4096;) { let n = 1; while (n < 255 && i + n < 4096 && c[i + n] === c[i]) n++; out.push(n, c[i]); i += n; } } this.packed = { chunks: this.chunks, rev: this.rev, keys: Float64Array.from(K), data: Uint8Array.from(out) }; } // стены меняются редко, вода всегда
-    const W = []; for (const L of this.cols.values()) for (const s of L) if (s.w > 0) W.push(s.x, s.f, s.z, s.w); return { v: 1, keys: this.packed.keys, data: this.packed.data, water: Float32Array.from(W), cut: Float64Array.from(this.cut), props: this.props.map((p) => ({ ...p })), fangs: this.fangs.map((q) => ({ ...q })), sites: this.sites };
+    const W = [], cracks = [];
+    for (const L of this.cols.values()) for (const s of L) {
+      if (s.w > 0) W.push(s.x,s.f,s.z,s.w);
+      if (s.crack>0) cracks.push(s.x,s.c,s.z,s.crack);
+    }
+    return { v: 1, cracks:Float32Array.from(cracks), keys: this.packed.keys, data: this.packed.data, water: Float32Array.from(W), cut: Float64Array.from(this.cut), props: this.props.map((p) => ({ ...p })), fangs: this.fangs.map((q) => ({ ...q })), sites: this.sites };
   }
   load(s) {
     if (s?.v !== 1 || !s.keys || !s.data) return; let p = 0; for (const k of s.keys) { const c = new Uint8Array(4096); for (let i = 0; i < 4096 && p < s.data.length; p += 2) { c.fill(s.data[p + 1], i, i += s.data[p] || 4096); } this.chunks.set(k, c); const cy = k % 64 - 16, cz = Math.floor(k / 64) % 1024 - 512, cx = Math.floor(k / 65536) - 512, q = cx * 4096 + cz, l = this.tall.get(q); l ? l.push(cy) : this.tall.set(q, [cy]); this.dirty.add(k); }
@@ -202,6 +225,12 @@ export class Cave {
       const floors = this.cols.get(ck(Math.floor(W[i]), Math.floor(W[i + 2])));
       const t = floors?.find(q => Math.abs(q.f - W[i + 1]) < 0.001) ?? this.at(W[i], W[i + 1] + 0.05, W[i + 2]);
       if (t && Number.isFinite(W[i + 3])) t.w += Math.max(0, W[i + 3]);
+    }
+    const cracks=s.cracks||[];
+    for(let i=0;i+3<cracks.length;i+=4){
+      const col=this.cols.get(ck(Math.floor(cracks[i]),Math.floor(cracks[i+2])));
+      const roof=col?.find(q=>Math.abs(q.c-cracks[i+1])<.001);
+      if(roof && Number.isFinite(cracks[i+3]))roof.crack=Math.max(0,cracks[i+3]);
     }
     this.cut = new Set(s.cut || []); this.props = (s.props || []).slice(); this.fangs = (s.fangs || []).slice(); this.sites = s.sites || []; this.rev++; this.propRev++;
   }
