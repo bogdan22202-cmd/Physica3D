@@ -38,10 +38,10 @@ float plates(vec2 p,float age){
 }
 vec3 bankSlush(vec3 water,vec2 p,float d,float bed,float speed,float lit,out float solid){
   solid=0.;
-  if(d>=.14||bed<.4||speed>=3.85)return water;
-  vec4 k=shoreCrust(p,(1.-smoothstep(1.6,3.85,speed))*mix(.74,.40,smoothstep(.0,.13,d)),uAmbT+uSunC*max(.0,uSun.y)*lit);
+  if(d>=.14||bed<.4||speed>=1.65)return water;
+  vec4 k=shoreCrust(p,(1.-smoothstep(.35,1.65,speed))*mix(.74,.40,smoothstep(.0,.13,d)),uAmbT+uSunC*max(.0,uSun.y)*lit);
   // Тонкий припай не держит вес. Защищённую от течения отмель закрывает наст.
-  float rim=(1.-smoothstep(1.8,3.85,speed))*(1.-smoothstep(.08,.135,d));
+  float rim=(1.-smoothstep(.35,1.65,speed))*(1.-smoothstep(.08,.135,d));
   vec3 frost=vec3(.45,.62,.73)*(uAmbT+uSunC*max(.0,uSun.y)*lit);
   k.rgb=mix(frost,k.rgb,k.a);
   solid=max(rim,k.a*(1.-smoothstep(.10,.14,d)));
