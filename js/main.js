@@ -15,7 +15,7 @@ import { loadIsland, hasIsland, saveIsland, loadMade, saveMade, resample, captur
 import { KINDS, advanceHour } from './weather.js';
 import { Year, SEASONS, NAME, LONG } from './season.js';
 import { validHydro, planHydro, liveEdges, wallWidth } from './hydro.js';
-import { MAX_TIMBER, timberRay } from './timber.js';
+import { MAX_TIMBER, fallingTree, timberRay } from './timber.js';
 import { Avalanche, pick as pickSlope } from './avalanche.js';
 import { STRONG, strong, worn, repair } from './dike.js';
 import { Omen, next as nextWave, wave as pickWave, LOW } from './omen.js';
@@ -215,7 +215,15 @@ function tickMeteor(dt){
   if(before<0&&m.time>=0){
     sim.snapshot();showUndo();sim.impact(m);caves.terrainChanged();
     for(const t of treesNear(m.x,m.z,m.radius*m.stretch*1.06)){
-      if(range(m,t.x,t.z)<1.06)sim.felled.add(treeKey(t));
+      const r=range(m,t.x,t.z);
+      if(r>=1.06)continue;
+      sim.felled.add(treeKey(t));
+      if(sim.timber.length>=MAX_TIMBER)continue;
+      const yaw=Math.atan2(t.z-m.z,t.x-m.x);
+      const b=fallingTree(t,treeBase(t),yaw);
+      const impulse=(24-12*r)/Math.sqrt(Math.max(.55,t.s));
+      b.airborne=true;b.omega=1.8;b.vx=Math.cos(yaw)*impulse;b.vz=Math.sin(yaw)*impulse;
+      b.vy=impulse*.72;sim.timber.push(b);
     }
     sim.syncFelled();sim.markManual();
     sound.hit('roar');sound.hit('thud');
