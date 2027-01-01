@@ -433,6 +433,16 @@ vec4 slopeAt(vec2 u, int k, float near){ vec4 a=texture(tSlope,vec3(u,float(k)))
   vec3 b=(textureLod(tSlope,vec3(A.x,A.y,float(k)),0.).xyz*g0.x+textureLod(tSlope,vec3(B.x,A.y,float(k)),0.).xyz*g1.x)*g0.y+(textureLod(tSlope,vec3(A.x,B.y,float(k)),0.).xyz*g0.x+textureLod(tSlope,vec3(B.x,B.y,float(k)),0.).xyz*g1.x)*g1.y; a.xyz=mix(a.xyz,b,near); return a; }
 uniform float uZN; float zlin(float d){ return 80000.*uZN/(40000.+uZN-(d*2.-1.)*(40000.-uZN)); }
 vec2 rp(vec2 p){ return texture(tWaves,p).xy*2.-1.; }
+// Непараллельные слои с плавным искажением разбивают повтор плиток.
+// Явный уровень детализации работает и на границе мутного потока.
+vec2 siltCloud(vec2 p,float lod){
+  vec2 bend=textureLod(tNoise,p*.0017,max(0.,lod-9.20)).rg-.5;
+  vec2 broad=mat2(.8,.6,-.6,.8)*(p+48.*bend);
+  vec2 fine=mat2(.3846,-.9231,.9231,.3846)*(p+13.*bend.yx);
+  float mass=textureLod(tNoise,broad*.0057,max(0.,lod-7.45)).r;
+  float grain=textureLod(tNoise,fine*.0183,max(0.,lod-5.77)).g;
+  return vec2(mix(mass,bend.x+.5,.29),grain);
+}
 void main(){ if(vD<.004) discard; vec4 room=roomAt(vP.xz); if(room.a>.5&&vP.y>room.r-.03&&vP.y<room.g+.3) discard; /* в доме своя вода */ float dist=length(vP-uCam); vec3 V=(uCam-vP)/dist; vec2 uv=vQ/${W}+.5, q=vQ;
   float inl=smoothstep(.6,1.,vP.y)*(1.-smoothstep(0.,.1,vAt.z))*smoothstep(3.,1.8,vD), fade=1.-inl*smoothstep(.72,.95,dist/uFin); if(fade<.01) discard;
   vec4 a=mix(texture(s0a,uv),texture(s0,uv),uMix), g=mix(texture(s2a,uv),texture(s2,uv),uMix); float d=vD, fo=vBedFoam.y, se=g.w, li=texture(tLight,uv).x; vec2 vel=g.xy, sl=clamp(a.zw,-1.3,1.3)*smoothstep(0.,.12,d); if(li>.01) li*=mix(1.,treeShadow(vP,vec3(0.,1.,0.),3.),.85);
@@ -466,7 +476,20 @@ void main(){ if(vD<.004) discard; vec4 room=roomAt(vP.xz); if(room.a>.5&&vP.y>ro
   vec2 suv=gl_FragCoord.xy*uRes.zw; float zv=-(viewMatrix*vec4(vP,1.)).z, dz=zlin(texture(tDepth,suv).r)-zv; vec2 off=(viewMatrix*vec4(n.x,0.,n.z,0.)).xy*clamp(min(d,dz),0.,2.5)*.32/max(zv,1.); off.x*=uRes.y/uRes.x;
   vec2 ru=clamp(suv+off,uRes.zw,1.-uRes.zw); float zr=zlin(texture(tDepth,ru).r); if(zr<zv){ ru=suv; zr=zv+max(dz,0.); }
   // муть лежит струями и клубами и плывёт с настоящей скоростью воды
-  float clot=.5; if(se>.0015){ float m1=fract(uFlowClock/7.), m2=fract(uFlowClock/7.+.5); vec2 e1=q-vel*(m1-.5)*7., e2=q-vel*(m2-.5)*7.; vec2 dl=vel/max(sp,.05)*smoothstep(.1,1.5,sp)*26.; float k=0.; for(int j=-1;j<=1;j++){ vec2 e=dl*float(j); k+=mix(texture(tNoise,(e1+e)*.0075).r*.55+texture(tNoise,(e1+e*.45)*.027).g*.45,texture(tNoise,(e2+e)*.0075+.31).r*.55+texture(tNoise,(e2+e*.45)*.027+.31).g*.45,abs(m1*2.-1.)); } k=.5+(k/3.-.5)*1.25; clot=k; se*=mix(1.,.35+1.4*smoothstep(.28,.72,k),smoothstep(.0015,.006,se)); }
+  // Два масштаба взвеси. Координаты привязаны к миру, скорость
+  // смещает только локальную пробу, без поворота всей карты вокруг нуля.
+  vec2 sediment=vec2(.5);
+  if(se>.0015){
+    float phase=fract(uFlowClock/5.), blend=abs(2.*phase-1.);
+    blend=blend*blend*(3.-2.*blend);
+    vec2 drift=vel*min(1.,5./max(sp,.01))*5.;
+    vec2 a1=q-drift*(phase-.5), a2=q-drift*(fract(phase+.5)-.5);
+    float lod=log2(max(.01,px)*256.);
+    sediment=mix(siltCloud(a1,lod),siltCloud(a2,lod),blend);
+    float variation=mix(sediment.x,sediment.y,.32);
+    se*=1.+.72*(variation-.5)*smoothstep(.0015,.006,se);
+  }
+  float clot=sediment.x;
   float path=max(zr-zv,0.)*dist/zv, turb=mud(se)*.97, dpt=min(d,path); vec3 bot=texture(tScene,ru).rgb;
   vec3 ab=mix(vec3(.30,.062,.046),vec3(.9,1.15,1.7),turb*turb+turb*.4)+vec3(.42,.13,.17)*inl; float lp=min(path+dpt*.7,400.);
   vec3 tr=exp(-ab*lp); vec3 Ls=uSunC*max(uSun.y,.02)*(.25+.75*li)+uAmbT*.9;
@@ -492,15 +515,7 @@ void main(){ if(vD<.004) discard; vec4 room=roomAt(vP.xz); if(room.a>.5&&vP.y>ro
   vec3 H_=normalize(V+uSun); float nh=max(dot(n,H_),1e-3), t2=(1.-nh*nh)/(nh*nh), D=exp(-t2/al2)/(3.14159*al2*nh*nh*nh*nh); float spec=D*(.02+.98*pow(1.-clamp(dot(H_,V),0.,1.),5.))/(4.*max(nv,.12)); vec3 sunS=uSunC*min(spec*1.7,mix(16.,1.1,unresolved))*mix(1.,.35,riv)*li*(1.-uRainy)*smoothstep(.02,.25,d);
   // пена кружевом
   float cover=max(fo*.98,smoothstep(.30,.02,d)*smoothstep(1.6,.6,vP.y)*.62); cover=max(cover,smoothstep(.10,.95,ff)*mix(.8,.28,smoothstep(120.,900.,dist))); float thick=smoothstep(.20,.55,se); F*=1.-.7*thick; vec3 c=body*(1.-F)+rc*F+sunS*(1.-.8*thick);
-  if(thick>.02){
-    // Разная скорость по ширине потока вытягивает борозды и разрывает фронт.
-    vec2 dir=vel/max(.1,sp),side=vec2(-dir.y,dir.x);
-    vec2 lanes=vec2(dot(q,side)*.069,dot(q,dir)*.016);
-    float ridge=mix(texture(tNoise,lanes-vec2(0.,p1*.08)).g,
-                    texture(tNoise,lanes-vec2(0.,p2*.08)).g,w);
-    clot=mix(clot,ridge,.47*smoothstep(.3,2.,sp));
-  }
-  if(thick>0.){ vec3 gn=normalize(n+vec3(clot-.5,0.,texture(tNoise,(q-f1)*.05).r-.5)*1.1); c=mix(c,vSilt*mix(.42,1.05,smoothstep(.25,.75,clot))*(uSunC*max(dot(gn,uSun),0.)*(.2+.8*li)+uAmbT*.9)*.8+rc*F*.6,thick*.92*smoothstep(0.,.1,d)); } // грунта больше, чем воды: густая комковатая грязь без прозрачности и бликов
+  if(thick>0.){ vec3 gn=normalize(n+vec3(clot-.5,0.,sediment.y-.5)*.84); c=mix(c,vSilt*mix(.42,1.05,smoothstep(.25,.75,clot))*(uSunC*max(dot(gn,uSun),0.)*(.2+.8*li)+uAmbT*.9)*.8+rc*F*.6,thick*.92*smoothstep(0.,.1,d)); } // грунта больше, чем воды: густая комковатая грязь без прозрачности и бликов
   float rim=contact*clamp(vRipple.z,0.,1.);
   c*=1.-.32*contact*clamp(-vRipple.z,0.,1.);
   c=mix(c,vec3(.62,.86,.91)*Ls,.48*rim);
