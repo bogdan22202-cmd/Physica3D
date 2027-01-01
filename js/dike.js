@@ -14,9 +14,20 @@ export function middle(s, i) { const t = (i + 0.5) / pieces(s), l = len(s) || 1;
 const hash = (x, z) => { const v = Math.sin(x * 12.9 + z * 78.2) * 43758.5; return v - Math.floor(v); };
 // Напор на участок: a и b это вода по обе стороны { g земля, d глубина, vx, vz }
 export function load(s, a, b) {
-  const wet = (q) => q.d > 0.05, top = (q) => wet(q) ? q.g + q.d : q.g; if (!wet(a) && !wet(b)) return 0;
-  const hi = Math.min(Math.max(top(a), top(b)), s.crest), lo = Math.min(Math.min(top(a), top(b)), hi), v2 = Math.max(wet(a) ? a.vx ** 2 + a.vz ** 2 : 0, wet(b) ? b.vx ** 2 + b.vz ** 2 : 0), foot = Math.min(a.g, b.g), k = Math.min(1, Math.max(0, hi - foot) / Math.max(1, s.crest - foot));
-  return hi - lo + 0.14 * v2 * k;
+  // На стену давит только поток, направленный к ней. Пробы a и b
+  // берутся по разные стороны вдоль -n и +n в Sim.sampleTimber.
+  const {nx, nz} = middle(s, 0);
+  const push = (q, side) => {
+    if (q.d <= .05) return 0;
+    const height = s.crest - q.g;
+    if (height <= 0) return 0;
+    const speed = Math.max(0, side * (nx * q.vx + nz * q.vz));
+    return .14 * speed ** 2 * Math.min(1, q.d / Math.max(1, height));
+  };
+  // Грунт с высокой стороны поддерживает заглублённую часть стены.
+  const foot = Math.max(a.g, b.g);
+  const head = q => q.d > .05 ? Math.max(0, Math.min(q.g + q.d, s.crest) - foot) : 0;
+  return Math.abs(head(a) + push(a, 1) - (head(b) + push(b, -1)));
 }
 // Износ участка за dt секунд. true: участок рухнул
 export function strainPiece(s, i, a, b, dt) {
