@@ -368,7 +368,7 @@ void main(){ vec4 s=texture(tSoil,vUv); o=s; ivec2 c=ivec2(vUv*float(N)); vec4 a
   float T=max(0.,s.a-out_-dt*.06*smoothstep(1.,4.,length(v.xy))*smoothstep(.05,.4,a.y)); o=vec4(m>1e-4?(s.rgb*T+t)/(T+m):s.rgb,min(T+m,60.)); }`;
 // Луч из камеры в рельеф, результат остаётся на видеокарте
 const PICK = `${EARTH_GLSL} out vec4 o; uniform vec3 uO,uD; uniform float uSurf;
-float H(vec2 p){ vec4 a=bl(tA,(p/${W}+.5)*float(N)-.5); return a.x+a.y*uSurf+spadeAt(p).x; }
+float H(vec2 p){ vec4 a=bl(tA,(p/${W}+.5)*float(N)-.5); vec3 cut=spadeAt(p); return a.x+cut.x+max(0.,a.y+cut.z)*uSurf; }
 void main(){ float t=.3,pt=0.; o=vec4(0); for(int i=0;i<480;i++){ vec3 p=uO+uD*t; float g=p.y-H(p.xz);
     if(g<0.){ float a=pt,b=t; for(int k=0;k<10;k++){ float m=.5*(a+b); vec3 q=uO+uD*m; if(q.y<H(q.xz)) b=m; else a=m; } vec3 q=uO+uD*b; if(max(abs(q.x),abs(q.z))<${HW}) o=vec4(q,1.); return; }
     pt=t; t+=max(.3+t*.0012,g*.45); if(t>8000.) return; } }`;
@@ -417,7 +417,7 @@ void main(){ int i=int(gl_FragCoord.x); vec2 p=i<2?uPts.xy:i==2?uPts.zw:uPt2; if
     vec2 qHit=(texelFetch(tP1,ivec2(0),0).xz/${W}+.5)*float(N)-.5;
     // Свободный канал 43: доля мокрых соседей под ногами, до интерполяции глубины.
     vec2 foot=(uPts.xy/${W}+.5)*float(N)-.5,f=fract(foot);
-    o=vec4(bl(tA,qHit).y,bl(tV,qHit).xy,coverage(foot));
+    o=vec4(max(0.,bl(tA,qHit).y+spadeAt(texelFetch(tP1,ivec2(0),0).xz).z),bl(tV,qHit).xy,coverage(foot));
     return;
   }
   if(i>=8){
@@ -430,7 +430,7 @@ void main(){ int i=int(gl_FragCoord.x); vec2 p=i<2?uPts.xy:i==2?uPts.zw:uPt2; if
   if(i==1){ o=bl(tV,q); return; } if(i==6){ if(uHandTree.z>.5){ivec2 tc=ivec2((uHandTree.xy/${W}+.5)*float(N));o=vec4(uHandTree.xy,rd(tA,tc).x,rd(tG,tc).z);return;} o=vec4(ground(texelFetch(tP1,ivec2(0),0).xz/${W}+.5).rgb,rd(tA,ivec2((texelFetch(tP1,ivec2(0),0).xz/${W}+.5)*float(N))).w); return; }
   if(i==7){ o=vec4(0); for(int j=0;j<90;j++){ float a=float(j)*2.4, r=4.+float(j)*2.2; float w=rd(tG,ivec2(((uPt2+r*vec2(cos(a),sin(a)))/${W}+.5)*float(N))).w; o.x+=step(.2,w)/(1.+r*.02); } o.y=texture(tWash,uPts.xy/${W}+.5).x; return; } // оползень рядом
   if(i==5){ o=vec4(0); for(int j=0;j<24;j++){ float a=float(j)*2.4, r=3.+float(j)*2.2; ivec2 z=ivec2(((uPt2+r*vec2(cos(a),sin(a)))/${W}+.5)*float(N)); vec4 A=rd(tA,z), V=rd(tV,z); float w=1./(1.+r*.08); if(A.x>.3) o.x+=w*min(A.y,1.)*min(length(V.xy),6.)*(1.+V.z); else o.y+=w*(.35+V.z+min(length(V.xy),2.)*.4); } o.z=rd(tG,ivec2((uPts.xy/${W}+.5)*float(N))).z; o.w=texture(tWind,uPts.zw/${W}+.5).z; return; }
-  o=bl(tA,q); o.x+=spadeAt(p).x; }`;
+  o=bl(tA,q); vec3 cut=spadeAt(p); o.x+=cut.x; o.y=max(0.,o.y+cut.z); }`;
 // Во время работы кистью обновляем только место под ней (uNear > 0): остальная вода продолжает двигаться плавно
 // Цвет взвеси: плывёт вместе с водой, а размытый грунт подмешивает свой. tDebris: земля до размыва, по ней видно, сколько смыло
 const SILT = `${TSU} uniform float uFl; layout(location=0) out vec4 o; layout(location=1) out vec4 oD; uniform sampler2D tLog,tDebris,tDrift; // oD: куда по инерции несёт муть в открытом море
