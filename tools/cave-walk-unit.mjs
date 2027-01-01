@@ -8,6 +8,7 @@ const dir = () => { const p = Math.cos(me.pitch); return { x: -Math.sin(me.yaw) 
 const act = (kind = 'pick', part = 'post') => { const a = c.aim(eye(), dir(), kind, part, true); if (a?.T) c.strike(a.T, eye(), dir()); return a; }, tick = async (n) => { for (let i = 0; i < n; i++) { if (!c.walk(1 / 30)) me.y = Math.max(me.y, 30); c.step(1 / 30); if (i % 10 === 0) await 0; } };
 await tick(12); me.pitch = -1.45; for (let i = 0; i < 6; i++) { assert.equal(act().say, 'Копать шахту вниз'); await tick(30); } assert(S.under && me.y < 25, `шахта: ${me.y}`); const bottom = me.y;
 me.pitch = -0.05; for (let i = 0; i < 8; i++) { act(); me.my = -1; await tick(25); me.my = 0; } assert(me.z < -7, `ход вбок: ${me.z}`); assert(Math.abs(me.y - bottom) < 0.6, 'пол хода ровный'); assert(S.muff > 0.5, 'в ходе тихо'); assert(sim.stock.stone > 0, 'камень добыт');
+const beforeDig = c.cave.rev; S.hand="dig"; assert(!act("dig")?.T); assert.equal(c.cave.rev,beforeDig); S.hand="pick";
 const t = c.temp(-20); assert(t.t > 4, `под землёй не мороз: ${t.t}`);
 me.pitch = -0.9; const post = act('wall', 'post'); assert.equal(c.cave.props.length, 1, post.say); const s = c.cave.props[0]; assert(s.y1 - s.y0 > 1.6 && s.y1 - s.y0 < 2.8);
 const kept = c.save(); assert(kept.keys.length && kept.props.length === 1);
