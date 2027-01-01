@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {buildMaterials,LAYER} from '../js/textures.js';
 import {View} from '../js/render.js';
 const runs=[];
-const P={r:{setRenderTarget(){}},mat:(source,uniforms)=>({uniforms,dispose(){}}),
+const P={r:{setRenderTarget(){}},compile(){},mat:(source,uniforms)=>({uniforms,dispose(){}}),
   run(m,t,i){if(i!==undefined)runs.push([i,m.uniforms.uS.value,t.texture.mipmapsAutoUpdate]);}};
 const mats=buildMaterials(P,512);
 assert.equal(runs.length,11);
