@@ -148,7 +148,16 @@ async function newIsland(seed, saved) {
   sim.init.forEach((t) => t.dispose()); /* начальные карты больше не нужны: 48 МБ видеопамяти телефону */ sim.erosion = ero; sim.DT = Sim.gameplayStep(sim.L); // более частые шаги после генерации острова
   sim.chill(winterMode, 1, saved?.frost); /* когда вода уже успокоилась */ sim.riverBoost = 0.69; // только после прогрева, одинаково для всех скоростей
   caves.begin(sim, await hollow); sim.show(); sim.show(); sim.changed = !!saved && saved.changed !== false; sim.edited = !saved; sim.readWet(); $('msg').textContent = 'Навожу красоту'; await nextFrame(); await nextFrame();
-  me.x = island.start.x; me.z = island.start.z; me.look = Math.atan2(-me.x, -me.z); me.yaw = 0; if (life?.pos) { me.x = life.pos.x; me.z = life.pos.z; me.look = life.pos.yaw; } sim.stale(); fly = null; tick(0.016); renderer.getContext().finish(); await nextFrame(); last = saveT = performance.now(); S.ready = true; showUndo(); hydroUI(); if (life) { setWalk(true); caves.wake(life.pos); } handUI(); lifeUI(); $('load').classList.add('off'); doSave();
+  me.x = island.start.x; me.z = island.start.z; me.look = Math.atan2(-me.x, -me.z); me.yaw = 0; if (life?.pos) { me.x = life.pos.x; me.z = life.pos.z; me.look = life.pos.yaw; } sim.stale(); fly = null;
+  // Первый видимый кадр выживания уже должен быть с уровня глаз.
+  if (life) {
+    setWalk(true, false);
+    caves.wake(life.pos);
+    await sim.readProbe(me.x, me.z, me.x, me.z, me.x, me.z);
+    view.cam.position.set(me.x, (me.y || slideGround(me.x, me.z)) + 1.72, me.z);
+    view.cam.rotation.set(me.pitch, me.yaw, 0);
+  }
+  tick(0.016); renderer.getContext().finish(); await nextFrame(); last = saveT = performance.now(); S.ready = true; showUndo(); hydroUI(); if (life) walkHint(); handUI(); lifeUI(); $('load').classList.add('off'); doSave();
 }
 
 /* ---------- кадр ---------- */
@@ -1016,11 +1025,14 @@ function power() { if (S.tool !== 3) return 5 * 6 ** (POW[S.tool] / 50 - 1); con
 function powUI() { if (!POW[S.tool] && POW[S.tool] !== 0) return; $('pow').value = POW[S.tool]; const wet = S.tool > 2; $('powN').textContent = wet ? 'Вода' : 'Скорость'; const q = flowQ(S.tool), n = q < 20 ? Math.round(q) : q < 200 ? Math.round(q / 5) * 5 : Math.round(q / 50) * 50; $('powV').textContent = wet ? `${n.toLocaleString('ru')} м³/с` : `×${(6 ** (POW[S.tool] / 50 - 1)).toFixed(1).replace('.', ',')}`; }
 $('pow').addEventListener('input', (e) => { POW[S.tool] = +e.target.value; powUI(); store.set('pow' + S.tool, POW[S.tool]); });
 function setSize(v) { S.size = clamp(v, 2.5, 26); $('size').value = S.size; }
-function setWalk(on) {
+function walkHint() {
+  tip(touch ? 'Слева — движение, справа — обзор. Для бега тяни за край круга.' : 'WASD — идти, 1–6 — инструменты, левая кнопка — удар, E — взять или положить');
+}
+function setWalk(on, hint = true) {
   sim.winter.reset(); $('winterInfo').hidden=true;
   if(on){me.vy=0;sound.start();}
   if (!on) { S.under = null; S.muff = 0; } if (!on && sim?.lifted) putStone(); stopHand();if (!on && sim?.carried) putLog(); pack(false); games.leave(); S.walk = on; use(false); if(on)editor(false); $('walk').textContent = on ? 'Сверху' : 'Пешком'; $('walk').classList.toggle('on', on); $('cross').hidden = !on; $('stick').hidden = !(on && touch); $('act').hidden = !(on && touch && S.tool > 0 && S.tool < 8); $('jump').hidden = !(on && touch); if (!on) $('ride').hidden = true;
-  if (on) { me.y = 0; sim.stale(); me.yaw = orb.yaw; if (me.look !== undefined) { me.yaw = me.look; me.pitch = -0.12; me.look = undefined; } else { me.x = orb.x; me.z = orb.z; } if (S.size > 8) setSize(4); tip(touch ? 'Левый палец идёт, потяни дальше круга, чтобы бежать. Правый смотрит. Каждое нажатие большой кнопки это один удар' : 'WASD идти, 1–6 инструменты, левая кнопка ударить, E взять или положить'); }
+  if (on) { me.y = 0; sim.stale(); me.yaw = orb.yaw; if (me.look !== undefined) { me.yaw = me.look; me.pitch = -0.12; me.look = undefined; } else { me.x = orb.x; me.z = orb.z; } if (S.size > 8) setSize(4); if (hint) walkHint(); }
   else { document.exitPointerLock?.(); orb.x = me.x; orb.z = me.z; orb.yaw = me.yaw; orb.dt = Math.min(orb.dt, 90); orb.dist = 20; orb.lift = 0; orb.pitch = 0.5; }
   handUI();
 }
