@@ -95,3 +95,14 @@ console.log('OK: подмыв, нагрузка, крепь, вентиляци�
   d.build(3, 3, 60, flat); check(); assert.equal(calls, 3);
 }
 console.log('OK: сухой склон, течение, напор, пересчёт опор');
+
+// Удар под углом, при котором раньше до второго скола нельзя было дотянуться.
+{
+  const test = new Cave(), eye = {x:0,y:21.72,z:0};
+  const d = {x:0,y:-Math.sin(.94),z:-Math.cos(.94)};
+  const p = test.ray(eye,d,3.4,flat);
+  bite(test,eye,d,20,p,false,false,true);
+  const next = test.ray(eye,d,3.4,flat);
+  assert(next && next.t<3.4 && next.y<p.y-.18 && next.y>p.y-.9);
+  assert(test.sd(p.x+.9,p.y-.1,p.z)<0);
+}
