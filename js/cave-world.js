@@ -13,7 +13,9 @@ export function caveWorld(G) {
   // Карта вокруг человека: земля, вода, почва. Видеокарта отвечает с задержкой, поэтому вне её берём запись острова
   const inside = (x, z) => { if (!P) return null; const u = (x + WORLD / 2) / L - 0.5 - P.i, v = (z + WORLD / 2) / L - 0.5 - P.j, i = Math.floor(u), j = Math.floor(v); return i >= 0 && j >= 0 && i < P.n - 1 && j < P.n - 1 ? { k: j * P.n + i, f: u - i, t: v - j } : null; };
   const read = (x, z, c) => { const q = inside(x, z); if (!q) return null; const A = P.A, n = P.n * 4, k = q.k * 4 + c; return (A[k] * (1 - q.f) + A[k + 4] * q.f) * (1 - q.t) + (A[k + n] * (1 - q.f) + A[k + n + 4] * q.f) * q.t; };
-  const ground = (x, z) => read(x, z, 0) ?? G.ground(x, z);
+  const bed = (x,z) => read(x,z,0) ?? G.ground(x,z);
+  const depthAt = (x,z) => read(x,z,1);
+  const ground = (x, z) => bed(x,z) + (sim?.earth?.at(x,z) || 0);
   const cell = (x, z) => P ? (clamp(Math.floor((z + WORLD / 2) / L) - P.j, 0, P.n - 1) * P.n + clamp(Math.floor((x + WORLD / 2) / L) - P.i, 0, P.n - 1)) : -1;
   const loose = (x, z) => P ? P.A[cell(x, z) * 4 + 3] : 2; // толщина рыхлого слоя
   const soft = (s) => (s.h ?? ground(s.x, s.z)) - s.c < Math.max(0.1, loose(s.x, s.z));
@@ -40,7 +42,9 @@ export function caveWorld(G) {
   }
   // Грунтовые воды: у рек и моря стоят вровень с ними, в стороне глубже
   function tables() { const n = P.n, A = P.A, T = table?.length === n * n ? table : table = new Float32Array(n * n), d = 0.22 * L; for (let k = 0; k < n * n; k++) T[k] = Math.max(-0.4, A[k * 4 + 1] > 0.08 ? A[k * 4] + A[k * 4 + 1] : A[k * 4] - 26); for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) { const k = j * n + i; if (i) T[k] = Math.max(T[k], T[k - 1] - d); if (j) T[k] = Math.max(T[k], T[k - n] - d); } for (let j = n - 1; j >= 0; j--) for (let i = n - 1; i >= 0; i--) { const k = j * n + i; if (i < n - 1) T[k] = Math.max(T[k], T[k + 1] - d); if (j < n - 1) T[k] = Math.max(T[k], T[k + n] - d); } }
-  const env = { outside: (x, z) => { const k = cell(x, z); return k < 0 ? null : { h: P.A[k * 4], d: P.A[k * 4 + 1] }; }, table: (x, z) => { const k = cell(x, z); return k < 0 || !table || table.length !== P.n * P.n ? -99 : Math.min(table[k], P.A[k * 4] + P.A[k * 4 + 1]); }, soft,
+  const env = { outside: (x, z) => { const k = cell(x, z); if(k<0)return null;
+      const h=ground(x,z), d=Math.max(0,(depthAt(x,z)??0)+(sim.earth?.at(x,z,sim.earth.water)||0));
+      return {h,d}; }, table: (x, z) => { const k = cell(x, z); return k < 0 || !table || table.length !== P.n * P.n ? -99 : Math.min(table[k], P.A[k * 4] + P.A[k * 4 + 1]); }, soft,
     give: (x, z, v) => { const k = cell(x, z); if (k < 0) return; const m = v / (L * L); P.A[k * 4 + 1] = Math.max(0, P.A[k * 4 + 1] + m); const q = (P.j + Math.floor(k / P.n)) * sim.N + P.i + k % P.n; sinks.set(q, (sinks.get(q) || 0) + m); } };
   function flush(all = false) { if (!sinks.size) return; const out = []; for (const [q, m] of sinks) if (all || Math.abs(m) > 2e-4) { out.push([q % sim.N, Math.floor(q / sim.N), m]); sinks.delete(q); } if (out.length) sim.sink(out); }
   const near = (x, z, r = 30) => clamp(1 - hyp(x - me.x, z - me.z) / r, 0, 1);
@@ -141,9 +145,14 @@ export function caveWorld(G) {
       const at = S.under || !cave.empty ? cave.ray(o, d, ARM + 4, ground) : cave.ray(o, d, ARM, ground), hit = at && at.t < ARM ? at : null, pr = api.prop(o, d, hit ? hit.t + 0.25 : 2.8);
       const deed = !pr || kind !== 'hands' && kind !== 'wall' ? null : { door: true, label: 'Снять', say: `снять: ${PARTS[pr.kind].name.toLowerCase()}`, act: () => { G.once(); cave.props.splice(cave.props.indexOf(pr), 1); cave.propRev++; if (G.life()) sim.wood += PARTS[pr.kind].wood; sound.hit('push'); G.changed(); G.ui(); } };
       const s = S.under && !deed ? cave.near(me.x, me.y + 0.4, me.z) : null, wetp = hit && cave.near(hit.x - d.x * 0.1, hit.y + 0.3, hit.z - d.z * 0.1), drink = G.life() && S.under && d.y < -0.2 && (wetp?.w > 0.12 || s?.w > 0.12) ? { label: 'Пить', say: 'попить', act: () => { G.life().drink(false); sound.hit('gulp'); sound.hit('gulp', 0.8, 0.22); } } : null, D_ = deed || drink, tail = (t) => D_ ? t ? touch ? t : `${t}. E: ${D_.say}` : touch ? D_.say : `E: ${D_.say}` : t;
-      if (kind === 'pick' || S.under && kind === 'dig') {
+      if (kind === 'dig' && (S.under || at && cave.sd(at.x,at.y,at.z)>-.35)) {
+        // Лопата меняет только открытый верхний слой, в том числе у входа.
+        if (hit && hit.y >= ground(hit.x,hit.z)-.1 && d.y<-.05 && cave.sd(hit.x,hit.y-.1,hit.z)<0) return null;
+        return { T:null, say:tail('Для проходки нужна кирка'), deed:D_ };
+      }
+      if (kind === 'pick') {
         if (!hit) return { T: null, say: tail(at ? 'Подойди ближе к стене' : ''), deed: D_ }; const over = ground(hit.x, hit.z) - hit.y, hard = over > loose(hit.x, hit.z) + 0.15; if (hit.y < -24 || Math.max(Math.abs(hit.x), Math.abs(hit.z)) > WORLD * 0.46) return { T: null, say: 'Глубже порода не поддаётся', deed: D_ };
-        if (kind === 'dig' && hard) return { T: null, say: 'Здесь камень, нужна кирка', deed: D_ }; if (!S.under && G.wet(hit)) return { T: null, say: 'Под водой не подолбишь: начни с берега', deed: D_ };
+        if (!S.under && G.wet(hit)) return { T: null, say: 'Под водой не подолбишь: начни с берега', deed: D_ };
         const rock = layer(hit.x, hit.y, hit.z, over);
         return { T: { kind: 'mine', p: hit, hard, rock, need: hard ? rock.hits : 1, n: G.count('порода'), id: 'порода' }, say: tail(Math.abs(d.y) > 0.82 ? d.y < 0 ? 'Копать шахту вниз' : 'Рубить вверх' : hard ? rock.name + ' · ударов ' + rock.hits : 'Копать ход'), deed: D_ };
       }
@@ -160,13 +169,22 @@ export function caveWorld(G) {
     },
     strike(T, o, d) { // true: удар наш
       const h = G.view().held; if (T?.kind === 'prop') { G.once(); cave.props.push(T.prop); cave.propRev++; if (G.life()) sim.wood -= PARTS[T.prop.kind].wood; sound.hit('build'); sound.hit(T.prop.kind === 'torch' ? 'crackle' : 'build', 0.8, 0.15); G.changed(); G.ui(); return true; }
-      if (T?.kind !== 'mine') return false; const p = T.p, n = T.n + 1; sound.hit(T.hard ? 'stone' : 'dig'); if (T.hard) sound.hit('crack', 0.25, 0.03); kick(T.hard ? 0.011 : 0.005); navigator.vibrate?.(16); h.burst(p.x - d.x * 0.15, p.y - d.y * 0.15, p.z - d.z * 0.15, T.hard ? ROCK : DIRT, 12, 2.3, 0.035, me.y); G.wear(); G.mark(T.id, n >= T.need ? 0 : n); if (n < T.need) return true;
+      if (T?.kind !== 'mine') return false; if (S.hand === 'dig') return true; const p = T.p, n = T.n + 1; sound.hit(T.hard ? 'stone' : 'dig'); if (T.hard) sound.hit('crack', 0.25, 0.03); kick(T.hard ? 0.011 : 0.005); navigator.vibrate?.(16); h.burst(p.x - d.x * 0.15, p.y - d.y * 0.15, p.z - d.z * 0.15, T.hard ? ROCK : DIRT, 12, 2.3, 0.035, me.y); G.wear(); G.mark(T.id, n >= T.need ? 0 : n); if (n < T.need) return true;
       G.once(); const v = bite(cave, o, d, me.y, p, T.hard, !G.life()); dust(p.x, p.y, p.z, 3, me.y, 0.6); if (T.hard && v > 0.05) { const was = sim.stock.stone || 0; api.lode = (api.lode || 0) + v; if (api.lode > 1.1 && was < 60) { api.lode = 0; sim.stock.stone = was + 1; if (G.life() && Math.random() < T.rock.flint) sim.stock.flint++; G.stock(); } } trees(p.x, p.z, 1.6); G.changed(); return true;
     },
 
     /* ---------- каждый кадр ---------- */
     step(dt) { // dt: секунды игры
-      if (!cave) return; const p = who(); if (!p || cave.empty && !(S.walk && S.hand === 'pick')) return; refresh(dt || 0.016); if (cave.empty || !inside(p.x, p.z)) return;
+      if (!cave) return; const p = who(); const earth=sim.earth;
+      if (!p || cave.empty && !earth?.cells.size && !(S.walk && S.hand === 'pick')) return;
+      refresh(dt || 0.016);
+      if(!inside(p.x,p.z))return;
+      if(earth?.cells.size && (earth.lastPatch!==P || earth.rev!==earth.checked)){
+        earth.flood(p.x,p.z,bed,depthAt);
+        if(earth.rev!==earth.checked) oldT=5;
+        earth.checked=earth.rev; earth.lastPatch=P;
+      }
+      if(cave.empty)return;
       oldT += dt; if (cave.rev !== cave.builtRev || hyp(cave.bx - p.x, cave.bz - p.z) > 12 || oldT > 4 && cave.spans.length) { oldT = 0; cave.build(p.x, p.z, R, ground); } else if (cave.propRev !== api.prop_) { cave.light(); cave.lit = (cave.lit || 0) + 1; } api.prop_ = cave.propRev; if (!cave.spans.length || !(dt > 0)) return;
       if ((tableT -= dt) <= 0) { tableT = 1.5; tables(); } if ((waterT += dt) >= 0.1) { cave.water(Math.min(waterT, 0.4), env); waterT = 0; cave.wetRev++; } if ((strainT += dt) >= 0.5) {
         cave.ventilate();
