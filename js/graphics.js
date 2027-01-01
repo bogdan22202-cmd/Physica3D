@@ -19,6 +19,12 @@ export function startGraphics(canvas,Renderer){
   }finally{
     canvas.removeEventListener('webglcontextcreationerror',failed);
   }
+  // После нескольких падений Chrome выключает WebGL во всех вкладках до полного перезапуска: обновление страницы не помогает.
+  if(!gl&&/= Disabled|BindToCurrentSequence/i.test(reason)){
+    const e=Error('Браузер выключил 3D-графику во всех вкладках, обычно после прежних сбоев. Его нужно полностью перезапустить: вставь chrome://restart в адресную строку и нажми Enter. Вкладки откроются снова. Если не поможет, включи в настройках браузера аппаратное ускорение.');
+    e.restart=true;
+    throw e;
+  }
   if(!gl)throw Error('Не удалось запустить WebGL 2. Закрой другие 3D-вкладки и перезапусти браузер. В Chrome проверь chrome://gpu.'+(reason?' '+reason.slice(0,300):''));
   if(gl.isContextLost())throw Error('При запуске потеряна связь с видеокартой. Перезапусти браузер.');
   if(!gl.getExtension('EXT_color_buffer_float'))throw Error('WebGL 2 запущен, но для физики воды недоступно расширение EXT_color_buffer_float.');

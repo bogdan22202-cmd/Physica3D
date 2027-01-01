@@ -69,3 +69,7 @@ for(const name of readdirSync(new URL('../js/',import.meta.url)).filter(f=>f.end
   const bad=(code.match(mixed)||[]).filter(t=>t.includes(','));
   assert.deepEqual(bad,[],'js/'+name+': дробное вместе с целым в ivec');
 }
+// Выключенный браузером WebGL: нужен перезапуск браузера, а не облегчённый режим.
+const disabled=new EventTarget();
+disabled.getContext=()=>{disabled.dispatchEvent(Object.assign(new Event('webglcontextcreationerror'),{statusMessage:'Could not create a WebGL context, GL_VENDOR = Disabled, GL_RENDERER = Disabled, ErrorMessage = BindToCurrentSequence failed: .'}));return null;};
+assert.throws(()=>startGraphics(disabled,Renderer),e=>e.restart&&!e.blocked&&/chrome:\/\/restart/.test(e.message));

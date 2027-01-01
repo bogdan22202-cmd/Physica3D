@@ -92,7 +92,7 @@ const loadingFrame = async () => {
 
 let N = +(params.get('n') || store.get('n3') || 1024); if (![256, 384, 512, 768, 1024, 1536].includes(N)) N = 1024;
 // Графика: `g4` это выбор человека, игра его не меняет. Если видеокарта не справилась, `gmax` держит предел, но только до следующей версии (BUILD). Так же живёт и `gpuRecovery`, облегчённый запуск после сброса
-const BUILD = 3;
+const BUILD = 4;
 if (store.get('g4') === null) { const was = store.get('g2'); if (was !== null) store.set('g4', was === '0' ? 3 : was); } // прежняя версия сама опускала графику до нуля из-за ошибки в шейдере воды
 const choice = +(store.get('g4') ?? (touch ? 1 : 0)), cap = () => { const [b, t] = (store.get('gmax') || '').split(':'); return +b === BUILD ? +t : 3; }, lower = (t) => store.set('gmax', BUILD + ':' + t);
 let tier = params.has('g') ? +params.get('g') : Math.min(choice, cap()); if (![0, 1, 2, 3].includes(tier)) tier = 1;
@@ -114,26 +114,31 @@ const me = { x: 0, y: 0, z: 0, vy: 0, yaw: 0, pitch: -0.12, mx: 0, my: 0, bob: 0
 const keys = new Set(), ndc = new T.Vector2(), O = new T.Vector3(), D = new T.Vector3();
 
 /* ---------- запуск ---------- */
-function graphicsFailure(message,blocked=false){
-  store.set("gpuRecovery",String(BUILD));
+function graphicsFailure(message,kind=''){
   graphicsError=message;
   fail(message);
   $('pick').hidden=true;
-  if(blocked)return;
-  const retry=document.createElement('button');
-  retry.textContent='Снизить нагрузку и перезапустить';
-  retry.style.cssText='padding:12px 16px;background:#236078;border-radius:10px';
-  retry.onclick=()=>location.replace(lightURL(location.href));
-  $('msg').after(retry);
+  if(kind==='blocked')return;
+  const button=document.createElement('button');
+  button.style.cssText='padding:12px 16px;background:#236078;border-radius:10px';
+  if(kind==='restart'){ // страница не может сама открыть chrome://, поэтому даём адрес
+    button.textContent='Скопировать chrome://restart';
+    button.onclick=()=>navigator.clipboard.writeText('chrome://restart').then(()=>{button.textContent='Скопировано, вставь в адресную строку';},()=>{button.textContent='Введи вручную: chrome://restart';});
+  }else{
+    button.textContent='Снизить нагрузку и перезапустить';
+    button.onclick=()=>location.replace(lightURL(location.href));
+  }
+  $('msg').after(button);
 }
 function boot() {
   try { renderer=startGraphics(canvas,T.WebGLRenderer); }
-  catch(e){ console.error(e,e.cause); graphicsFailure(e.message,e.blocked); return false; }
+  catch(e){ console.error(e,e.cause); graphicsFailure(e.message,e.blocked?'blocked':e.restart?'restart':''); return false; }
   renderer.autoClear = false; renderer.outputColorSpace = T.LinearSRGBColorSpace; renderer.toneMapping = T.NoToneMapping;
   // Не перезапускаем тяжёлую сцену автоматически после сброса драйвера.
   canvas.addEventListener('webglcontextlost', (e) => {
     e.preventDefault();
     S.ready=false;
+    store.set('gpuRecovery',String(BUILD)); // облегчаем следующий запуск, только если сцена правда упала
     graphicsFailure(`Сброс графики · ${gpuStage} · сетка ${N} · кадр ${canvas.width}×${canvas.height}. Несохранённые изменения могут потеряться.`);
   },{once:true});
   // если видеокарта не осилила шейдеры, один раз опускаемся на уровень ниже
