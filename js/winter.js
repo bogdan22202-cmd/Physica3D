@@ -70,7 +70,9 @@ float iceDepth(vec2 p,float y,float d,float speed){
   return h<.025?0.:h;
 }
 float layerIce(vec2 p,float y,float d,float speed,float cold){
-  float h=iceDepth(p,y,d,speed)*cold;
+  // Короткий приток не разрушает зрелый лёд. Устойчивый поток снижает возраст в FROST.
+  float shelter=.72*smoothstep(.32,.85,d)*smoothstep(.25,.90,cold);
+  float h=iceDepth(p,y,d,speed*(1.-shelter))*cold;
   return h<.025?0.:min(d,h);
 }
 // Ненесущий припай на мелководье. Та же поверхность и те же координаты
@@ -159,7 +161,9 @@ export class Winter {
   iceAt(x,z,y,d,speed){
     const film=smooth(.01,.14,this.bank.sample(x,z,'film'));
     speed-=film*Math.max(0,speed-1.2);
-    const q=this.holes.length?this.holeAt(x,z):null,h=ice(x,z,y,d,speed)*this.cold*this.bank.sample(x,z,'age')*(q&&q.young>=CRUST?q.young:1);
+    const age=this.cold*this.bank.sample(x,z,'age');
+    const shelter=.72*smooth(.32,.85,d)*smooth(.25,.90,age);
+    const q=this.holes.length?this.holeAt(x,z):null,h=ice(x,z,y,d,speed*(1-shelter))*age*(q&&q.young>=CRUST?q.young:1);
     return h<.025?0:Math.min(d,h);
   }
   // pile: сколько намело метелью поверх обычного снега, 0..1. Тот же множитель стоит в GRID_V.
