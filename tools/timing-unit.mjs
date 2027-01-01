@@ -71,6 +71,7 @@ Object.assign(river, {
   u: Object.fromEntries('dt uTime uWave uRain uEro uFl uTs uOcean uRiverBoost'.split(' ').map(k => [k, {}])),
   used: () => [], other: () => ({}), run(pass) { assert.equal(pass, 'FLUX'); }
 });
+river.u.uBlast = { value: { x:0, y:0, z:0, w:0 } };
 function checkDrive(expected) {
   river.task(0);
   assert.equal(river.u.uRiverBoost.value, expected);

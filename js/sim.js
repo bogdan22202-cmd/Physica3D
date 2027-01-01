@@ -183,7 +183,11 @@ void main(){ ivec2 c=ivec2(gl_FragCoord.xy), X=ivec2(1,0), Y=ivec2(0,1); vec4 a=
     vec2 pulse=exp(-x*x)*axis*(1.-smoothstep(1.,4.,uBlast.w));
     vec2 donor=mix(vec2(e.y,s.y),vec2(a.y),step(vec2(0.),axis));
     vec2 drive=pulse*donor*L*min(.235*L/dt,25.);
-    o=mix(o,drive,clamp(abs(pulse)*2.8,0.,1.));
+    // Позади фронта не тормозим уже идущую наружу волну.
+    vec2 outward=sign(axis);
+    o+=outward*max(vec2(0.),(drive-o)*outward)*clamp(abs(pulse)*2.8,0.,1.);
+    if(c.x==N-1)o.x=0.;
+    if(c.y==N-1)o.y=0.;
   }
   if(uBarriers>0){vec4 wall=texelFetch(tBarrier,c,0); if(wall.x>0. && c.x<N-1) o.x=mix(o.x,face(a,e,q.x,wall.x-512.),wall.z); if(wall.y>0. && c.y<N-1) o.y=mix(o.y,face(a,s,q.y,wall.y-512.),wall.w); /* zw: какую долю грани закрывает стена */}
   // Тонкая кромка густого селя цепляется за неровности дна.
@@ -376,19 +380,39 @@ void main(){
   oA=a;oG=g;
 }`;
 const BRUSH = `uniform vec4 uImpact; layout(location=0) out vec4 oA; layout(location=1) out vec4 oG; uniform sampler2D tP0,tP1; uniform float uR,uAmt,uStone,uReach; uniform vec3 uO; uniform int uTool;
+// Высота вынутой породы, вытесненной воды и унесённой взвеси.
+// Одна и та же функция для расхода и прихода на общей сетке.
+vec3 ejectAt(ivec2 cell,vec4 a){
+  vec2 d=(wpos(cell)-uImpact.xy)/uR,axis=uImpact.zw;
+  float r=length(vec2(dot(d,axis)/uStone,dot(d,vec2(-axis.y,axis.x))));
+  float q=r*(1.+.048*sin(d.x*13.+d.y*4.)+.034*sin(d.y*17.-d.x*7.));
+  float cut=min(max(0.,a.x+26.),uAmt*pow(max(0.,1.-q*q),1.5));
+  float share=.86*(1.-smoothstep(.20,1.04,q))*min(1.,uAmt/max(a.y,.001));
+  return vec3(cut,a.y*share,a.z*share);
+}
 void main(){ ivec2 c=ivec2(gl_FragCoord.xy); vec4 a=rd(tA,c), g=rd(tG,c); vec2 p=wpos(c); vec4 P0=texelFetch(tP0,ivec2(0),0), P1=texelFetch(tP1,ivec2(0),0);
   oA=a; oG=g;
   if(uTool==9){
-    vec2 d=(p-uImpact.xy)/uR, axis=uImpact.zw;
-    float forward=dot(d,axis)/uStone;
-    float r=length(vec2(forward,dot(d,vec2(-axis.y,axis.x))));
-    if(r>1.65)return;
-    float q=r*(1.+.048*sin(d.x*13.+d.y*4.)+.034*sin(d.y*17.-d.x*7.));
-    float cut=min(max(0.,a.x+26.),uAmt*pow(max(0.,1.-q*q),1.5));
-    float edge=(q-1.045)*6.;
-    float rim=uAmt*.21*exp(-edge*edge)*(1.+.32*forward);
-    oA.x+=rim-cut; oA.w=max(0.,a.w-cut)+rim;
-    oG.w=max(oG.w,.44*smoothstep(.72,.98,q)*(1.-smoothstep(1.05,1.26,q)));
+    vec2 d=(p-uImpact.xy)/uR,axis=uImpact.zw;
+    if(length(d)>2.6*uStone)return;
+    float q=length(vec2(dot(d,axis)/uStone,dot(d,vec2(-axis.y,axis.x))));
+    vec3 take=ejectAt(c,a),put=vec3(0.);
+    float sent=0.;
+    // Целочисленные смещения обратимы. Если приёмник за краем
+    // мира, его доля остаётся на месте. Только один проход при ударе.
+    for(int i=0;i<16;i++){
+      float ang=6.2831853*float(i)/16.;
+      vec2 dir=vec2(cos(ang),sin(ang));
+      ivec2 delta=ivec2(round((dir+axis*dot(dir,axis)*(uStone-1.))*1.08*uR/L));
+      float weight=(1.+.28*dot(dir,axis))/16.;
+      ivec2 src=c-delta,dst=c+delta;
+      if(all(greaterThanEqual(dst,ivec2(0)))&&all(lessThan(dst,ivec2(N))))sent+=weight;
+      if(all(greaterThanEqual(src,ivec2(0)))&&all(lessThan(src,ivec2(N))))
+        put+=weight*ejectAt(src,rd(tA,src));
+    }
+    oA.xyz+=put-sent*take;
+    oA.w=max(0.,a.w-sent*take.x)+put.x;
+    oG.w=max(oG.w,.44*smoothstep(.1,2.,put.x));
     oG.x*=smoothstep(.96,1.35,q); oG.y=max(g.y,1.-smoothstep(.99,1.35,q));
     return;
   }
@@ -499,7 +523,11 @@ void main(){ ivec2 c=ivec2(gl_FragCoord.xy), X=ivec2(1,0), Y=ivec2(0,1); if(skip
 const COPY = `layout(location=0) out vec4 oA; layout(location=1) out vec4 oG; void main(){ ivec2 c=ivec2(gl_FragCoord.xy); oA=rd(tA,c); oG=rd(tG,c); }`;
 const SRC = `out vec4 o; uniform vec4 uSpr[${MAX_SPRINGS}]; void main(){ vec2 p=(vUv-.5)*${W}; o=vec4(0); for(int i=0;i<${MAX_SPRINGS};i++){ vec4 S=uSpr[i]; if(S.w<=0.) continue; float R=abs(S.z), r=length(p-S.xy)/R, w=max(0.,1.-r*r); o.x+=S.w*w*2./(3.14159*R*R); if(S.z>0.) o.y=max(o.y,w); } }`;
 // Где на карте есть вода: пустые плитки не рисуем
-const WETMAP = `out vec4 o; void main(){ ivec2 c=ivec2(gl_FragCoord.xy)*16; float w=0.; for(int j=0;j<12;j++) for(int i=0;i<12;i++) w=max(w,rd(tA,c-3+ivec2(i,j)*2+(j&1)).y); /* с запасом в 3 клетки: плитка воды готова раньше, чем до неё дотечёт */ o=vec4(w>.012?1.:0.); }`;
+const WETMAP = `out vec4 o; void main(){ ivec2 c=ivec2(gl_FragCoord.xy)*16; float w=0.; // Шаг в две клетки пропускал узкие ручьи. Прерываем поиск на первой воде.
+  for(int j=-3;j<19 && w<=.012;j++) for(int i=-3;i<19;i++){
+    w=max(w,rd(tA,c+ivec2(i,j)).y);
+    if(w>.012)break;
+  } /* с запасом в 3 клетки: плитка воды готова раньше, чем до неё дотечёт */ o=vec4(w>.012?1.:0.); }`;
 // Смытые деревья: каждое бревно помнит место и поворот. Пока дерево стоит, w = 0; упало: плывёт по течению, на мели лежит, в море постепенно тонет
 export const LOGS = 56; // 56 на 56
 // o = место, поворот, жизнь; oB = высота, скорость по высоте, скорость по земле. Скорость набирается постепенно, поэтому стволы не дёргаются
@@ -953,6 +981,13 @@ export class Sim {
       this.freezeLand(-4,0);
     }
     this.Gp=this.G;this.phase=Math.min(this.phase,3);
+    this.stir=Math.max(this.stir||0,30);
+    // Видимость новых затопленных плиток до следующего чтения с GPU.
+    const tile=16*this.L;
+    for(let i=0;i<this.wetMap.length;i++){
+      const x=(i%this.wetN+.5)*tile-WORLD/2,z=(Math.floor(i/this.wetN)+.5)*tile-WORLD/2;
+      if(Math.hypot(x-m.x,z-m.z)<m.radius*3.6+tile)this.wetMap[i]=1;
+    }
     this.earth.clearWhere((x,z)=>range(m,x,z)<1.2);
     this.stale();this.show();this.show();this.lightDirty=2;this.changed=this.edited=true;
   }

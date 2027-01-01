@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {trajectory,position,range} from '../js/meteor.js';
+import {trajectory,position,range,shockRadius} from '../js/meteor.js';
 import {Earth} from '../js/earth.js';
 for(const cell of [2.625,5.25,21]){
   for(const a of [0,.25,.7,.999]){
@@ -18,3 +18,6 @@ for(const map of [earth.cells,earth.water,earth.fill]){
 }
 earth.clearWhere((x,z)=>Math.hypot(x,z)<5);
 for(const map of [earth.cells,earth.water,earth.fill])assert.deepEqual([...map.keys()],[16384*32768+16384-40]);
+assert.equal(shockRadius(-.01),0);
+assert(shockRadius(.9)>shockRadius(.2));
+assert.equal(shockRadius(1.8),shockRadius(30));

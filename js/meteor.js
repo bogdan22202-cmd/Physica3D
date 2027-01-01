@@ -12,6 +12,8 @@ export function position(m,t){
   const d=Math.max(0,-t)*m.radius*5;
   return [m.x-m.dx*d*Math.cos(m.angle),m.y+d*Math.sin(m.angle),m.z-m.dz*d*Math.cos(m.angle)];
 }
+// Преграды за границей кратера получают один импульс при проходе фронта.
+export function shockRadius(t){return t<0?0:.46+2.1*Math.min(t,1.8);}
 export function range(m,x,z){
   const a=x-m.x,b=z-m.z;
   return Math.hypot((a*m.dx+b*m.dz)/m.stretch,b*m.dx-a*m.dz)/m.radius;
@@ -19,7 +21,7 @@ export function range(m,x,z){
 
 // Один пакет треугольников для раскалённого ядра, хвоста и выброса породы.
 export function meteorView(view){
-  const count=118,g=new T.BufferGeometry(),pos=new T.BufferAttribute(new Float32Array(count*18),3);
+  const count=214,g=new T.BufferGeometry(),pos=new T.BufferAttribute(new Float32Array(count*18),3);
   const data=new T.BufferAttribute(new Float32Array(count*24),4);
   g.setAttribute('position',pos);g.setAttribute('color',data);
   const mat=new T.RawShaderMaterial({glslVersion:T.GLSL3,transparent:true,depthWrite:false,
@@ -49,6 +51,15 @@ export function meteorView(view){
       }
       dot(...position(m,t),R*.128,28*k,16*k,6*k);
     }else{
+      // Расходящийся фронт взрыва. После прохода не подпитывает волну.
+      if(t<1.8){
+        const radius=R*shockRadius(t),fade=k*(1-t/1.8)**2;
+        for(let i=0;i<96;i++){
+          const a=i*Math.PI/48,r=radius*(1+.012*Math.sin(a*7));
+          dot(m.x+Math.cos(a)*r,m.y+R*(.17+.12*t),m.z+Math.sin(a)*r,
+              R*.115+r*.035,fade*1.92,fade*1.78,fade*1.54);
+        }
+      }
       const flash=Math.exp(-t*5)*k;
       if(t<.85)dot(m.x,m.y+R*.14,m.z,R*(.38+t*2.6),22*flash,8*flash,2*flash);
       for(let i=0;i<110;i++){

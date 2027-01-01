@@ -1,4 +1,4 @@
-"""Проверка FLUX и WATER на Mesa EGL (Linux, Python 3, NumPy, Node).
+"""Проверка FLUX, WATER, BRUSH и WETMAP на Mesa EGL (Linux, Python 3, NumPy, Node).
 python3 tools/water-basin.py [--long] — без окна, без загрузки внешних файлов.
 Участок 64×64 с шагом штатной сетки 1024. Дно на нулевой отметке,
 без впитывания, обмена с океаном, дождя, эрозии и родников.
@@ -47,10 +47,12 @@ const renderer = {setRenderTarget(){}, setClearColor(){}, clear(){}, render(){}}
 const data = new Float32Array(64*64*4);
 const sim = new Sim(renderer,64,{data,veg:data,soil:new Uint8Array(4),
     shore:{n:1,data:new Uint16Array(4)},springs:[]});
-console.log(JSON.stringify({FLUX:sim.m.FLUX.fragmentShader,WATER:sim.m.WATER.fragmentShader}));
+console.log(JSON.stringify({WETMAP:sim.m.WETMAP.fragmentShader,BRUSH:sim.m.BRUSH.fragmentShader,FLUX:sim.m.FLUX.fragmentShader,WATER:sim.m.WATER.fragmentShader}));
 """],cwd=Path(__file__).resolve().parents[1]))
 progs = {}
 for name, src in sources.items():
+    # Центр малого стенда совпадает с центром мира, далеко от океанской границы.
+    src=src.replace(")*L - 2688.0;", ")*L - 168.0;")
     p = g.glCreateProgram()
     g.glAttachShader(p, vs)
     g.glAttachShader(p, shader(35632, src))
@@ -83,7 +85,7 @@ def tex(a):
 
 
 
-def draw(name, outs, **inputs):
+def draw(name, outs, blast=None, **inputs):
     p = progs[name]
     g.glUseProgram(p)
     loc = lambda s: g.glGetUniformLocation(p, s.encode())
@@ -91,6 +93,13 @@ def draw(name, outs, **inputs):
     g.glUniform1i(loc('uBarriers'), gate)
     for s, v in [('L', L), ('dt', 1 / 15), ('uOcean', 1)]:
         g.glUniform1f(loc(s), F(v))
+    if blast is not None:
+        x,z,r,age=blast
+        g.glUniform4f(loc('uBlast'),F(x),F(z),F(r),F(age))
+        g.glUniform4f(loc('uImpact'),F(x),F(z),F(.6),F(.8))
+        g.glUniform1i(loc('uTool'),9)
+        for key,val in [('dt',.04*L),('uStone',1.18),('uR',r),('uAmt',26)]:
+            g.glUniform1f(loc(key),F(val))
     for i, t in enumerate([empty, *inputs.values()]):
         g.glActiveTexture(33984 + i)
         g.glBindTexture(T, t)
@@ -149,3 +158,60 @@ for mode in ['pulse', 'outflow', 'gate']:
             if mode == 'gate':
                 assert (depth[:,32:].max() > 0) == (not gate), i
     print(mode, steps, initial, volume)
+
+# Удар в замкнутом бассейне. Считаем объём на основной сетке,
+# до эрозии и без внешнего обмена. Отдельно проверяем угол карты.
+gate = 0
+for center in (32, 3):
+    a = zero.copy()
+    a[:,:,0], a[:,:,1], a[:,:,3] = -18, 18, 2
+    origin = center*L - 168
+    hit = (origin, origin, 60, 0)
+    aa,ab,v,vb,q,qb,veg = [tex(zero) for _ in range(7)]
+    draw('BRUSH',[aa,veg],hit,tA=tex(a))
+    b = read(aa)
+    change = b[:,:,0].astype(float)-a[:,:,0]
+    removed = -np.minimum(change,0).sum()*L**2
+    deposited = np.maximum(change,0).sum()*L**2
+    water = a[:,:,1].sum(dtype=float)
+    print('impact', center, 'cut/rim m3',removed,deposited,'water delta m3',(b[:,:,1].sum(dtype=float)-water)*L**2)
+    assert removed>1000 and abs(removed-deposited)<removed*1e-5
+    assert abs(b[:,:,1].sum(dtype=float)-water)<water*1e-6
+    assert b[:,:,1].min()>=0 and b[:,:,1].max()>18
+    if center!=32: continue
+    y,x=np.indices((N,N))
+    ring=(np.hypot(x+.5-center,y+.5-center)*L>100)
+    crest=0
+    for step in range(600):
+        blast=(*hit[:3],(step+1)*.04*L) if (step+1)*.04*L<=28 else None
+        draw('FLUX',[qb],blast,tA=aa,tQ=q,tV=v)
+        draw('WATER',[ab,vb],blast,tA=aa,tQ=qb,tV=v)
+        aa,ab,v,vb,q,qb=ab,aa,vb,v,qb,q
+        if step<40 or step%30==0 or step==599:
+            b=read(aa)
+            depth=b[:,:,1]
+            assert np.isfinite(b).all() and depth.min()>=0
+            assert abs(depth.sum(dtype=float)-water)<water*1e-5
+            if step<40: crest=max(crest,(b[:,:,0]+depth)[ring].max())
+    print('impact crest beyond 100 m',crest,'final peak', (b[:,:,0]+depth).max())
+    assert crest>5
+
+
+# Ручей шириной в одну клетку между точками старой разреженной выборки.
+channel=zero.copy()
+channel[22,20:28,1]=.2
+mask=tex(zero)
+draw('WETMAP',[mask],tA=tex(channel))
+assert read(mask)[1,1,0]==1
+draw('WETMAP',[mask],tA=empty)
+assert read(mask)[1,1,0]==0
+
+# Сухой склон: никаких искусственных источников воды или породы.
+dry=zero.copy()
+dry[:,:,0]=20
+dry[:,:,3]=2
+draw('BRUSH',[aa,veg],(0,0,60,0),tA=tex(dry))
+bed=read(aa)
+assert bed[:,:,1].max()==0 and bed[:,:,3].min()>=0
+assert bed[:,:,0].min()<0 and bed[:,:,0].max()>21
+assert abs((bed[:,:,0].astype(float)-20).sum()*L**2)<.2

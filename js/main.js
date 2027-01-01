@@ -1,4 +1,4 @@
-import {trajectory,meteorView,range} from './meteor.js';
+import {trajectory,meteorView,range,shockRadius} from './meteor.js';
 import {startGraphics,lightURL,warmGPU,recoveryGrid,recoveryDpr} from './graphics.js';
 import {bins,rocks} from './geology.js';
 import { RADIUS, CAP, WALL } from './earth.js';
@@ -214,7 +214,10 @@ function tickMeteor(dt){
   m.time+=dt;
   if(before<0&&m.time>=0){
     sim.snapshot();showUndo();sim.impact(m);caves.terrainChanged();
-    for(const t of treesNear(m.x,m.z,m.radius*m.stretch*1.06)){
+    if(winterMode && sim.winter.melt<.6)startSlide(false,m);
+    m.front=treesNear(m.x,m.z,m.radius*2.5).sort((a,b)=>
+      Math.hypot(b.x-m.x,b.z-m.z)-Math.hypot(a.x-m.x,a.z-m.z));
+    for(const t of m.front){
       const r=range(m,t.x,t.z);
       if(r>=1.06)continue;
       sim.felled.add(treeKey(t));
@@ -227,6 +230,22 @@ function tickMeteor(dt){
     }
     sim.syncFelled();sim.markManual();
     sound.hit('roar');sound.hit('thud');
+  }
+  if(m.front?.length){
+    const radius=shockRadius(m.time)*m.radius;
+    let changed=false;
+    while(m.front.length){
+      const t=m.front.at(-1),dist=Math.hypot(t.x-m.x,t.z-m.z);
+      if(dist>radius)break;
+      m.front.pop();
+      if(sim.felled.has(treeKey(t)) || sim.timber.length>=MAX_TIMBER)continue;
+      const force=(1-dist/(2.5*m.radius))/Math.sqrt(Math.max(.55,t.s));
+      if(force<.25)continue;
+      const yaw=Math.atan2(t.z-m.z,t.x-m.x),b=fallingTree(t,treeBase(t),yaw);
+      b.omega=.5+force*2;
+      sim.timber.push(b);sim.felled.add(treeKey(t));changed=true;
+    }
+    if(changed){sim.syncFelled();sim.markManual();}
   }
   if(m.time>2.2)meteor=null;
   showMeteor(meteor);
@@ -583,8 +602,15 @@ function mudWorld(dt) {
   if (S.walk && dt > 0 && d < 180 && v > 0.1) { const q = (1 - d / 180) ** 2 * 0.0015 * v, t = performance.now() / 1000; c && (view.cam.rotation.x += Math.sin(t * 30) * q, view.cam.rotation.y += Math.sin(t * 25 + 2) * q * 0.7); }
   if (mud.t > LIVE) { sim.slideScar=null;sim.jam=[];sim.setBars();mud = null; doSave(); }
 }
-function startSlide(asked) {
-  if (slide || !winterMode || sim.tsu || sim.flood > 0) return false; const P = S.walk ? me : { x: orb.x, z: orb.z }, way = pickSlope(slideGround, P, Math.random, 60, asked ? S.walk ? 520 : 900 : 380); if (!way) return false;
+function startSlide(asked,impact=null) {
+  if (slide || !winterMode || sim.tsu || sim.flood > 0) return false; const P = S.walk ? me : { x: orb.x, z: orb.z }, way = impact
+    ? pickSlope(slideGround,impact,Math.random,impact.radius*1.65,impact.radius*6)
+    : pickSlope(slideGround,P,Math.random,60,asked ? S.walk ? 520 : 900 : 380);
+  if (!way) return false;
+  if(impact){
+    const p=way.path[0];
+    if(!(sim.winter.snowAt(p.x,p.z,p.y,0)>.32))return false;
+  }
   slide = new Avalanche(slideGround, way.path[0]); slide.felled = 0; slideWarn = false; sim.edited = true; const near = clamp(1.15 - Math.hypot(way.path[0].x - P.x, way.path[0].z - P.z) / 700, 0.25, 1); sound.hit('crack', near); sound.hit('roar', near, 0.25);
   if (asked && !S.walk) { const m = way.path[way.path.length >> 1]; orb.x = m.x; orb.z = m.z; orb.dist = clamp(orb.dist, 150, 330); } tip(asked ? S.walk ? 'Лавина сошла: ищи белое облако на склоне' : 'Лавина сошла' : 'Грохот на склоне: сошла лавина!'); return true;
 }
