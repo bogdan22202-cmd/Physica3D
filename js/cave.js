@@ -209,14 +209,23 @@ export class Cave {
 const Mesh_ = new Uint8Array(18 ** 3), Vert_ = new Int32Array(17 ** 3), E_ = new Float32Array(8), EDGES = [[0, 1], [2, 3], [4, 5], [6, 7], [0, 2], [1, 3], [4, 6], [5, 7], [0, 4], [1, 5], [2, 6], [3, 7]];
 
 // Кирка: какой кусок вырубит удар. o глаза, feet высота ног, p куда попали. Ход держит пол вровень с ногами, вверх и вниз идёт пандусом
-export function bite(cave, o, d, feet, p, hard, strong) {
+export function bite(cave, o, d, feet, p, hard, strong, surface=false) {
   // Грани скола ориентированы по направлению удара. Неровности привязаны
   // к породе, поэтому повторный удар не меняет уже открывшиеся стенки.
-  const shaft = Math.abs(d.y) > .82, flat = hyp(d.x,d.z);
+  const shaft = Math.abs(d.y) > .82 || d.y<-.65 && p.y<feet-.25, flat = hyp(d.x,d.z);
   const dx = flat > .01 ? d.x/flat : 1, dz = flat > .01 ? d.z/flat : 0;
   const tilt = d.y/Math.max(.01,flat);
   const slope = Math.abs(tilt)<.35 ? 0 : clamp(tilt*.75,-.6,.6);
   const reach = strong ? 1.12 : hard ? .91 : .99;
+  // Начинаем с неглубокой зарубки, чтобы первый удар не уводил забой за пределы руки.
+  if(surface && d.y<-.35){
+    return cave.shape(p.x-1,p.y-1,p.z-1,p.x+1,p.y+1,p.z+1,(x,y,z)=>{
+      const u=(x-p.x)*dx+(z-p.z)*dz, v=(z-p.z)*dx-(x-p.x)*dz;
+      const h=y-p.y, chip=.14*noise(x*2.4,y*2,z*2.4);
+      const edge=Math.min(.59-Math.abs(v+.19*u),.74-Math.abs(u),.78-.65*Math.abs(u)-.74*Math.abs(v));
+      return Math.min(edge+.26*Math.min(0,h),h+.58-.24*u,.82-h)+chip;
+    });
+  }
   const base = shaft ? p.y+d.y*.25 : feet+slope*hyp(p.x-o.x,p.z-o.z);
   return cave.shape(p.x-1.8,base-1.7,p.z-1.8,p.x+1.8,base+3.2,p.z+1.8,(x,y,z)=>{
     const a=x-p.x,b=z-p.z;
