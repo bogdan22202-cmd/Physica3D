@@ -5,6 +5,7 @@ const key = (x,z) => (x+16384)*32768+z+16384;
 export class Earth {
   constructor(data = []) {
     this.cells = new Map();
+    this.water = new Map();
     this.rev = 0;
     for (let i=0; i+1<data.length; i+=2) this.cells.set(data[i],data[i+1]);
   }
@@ -13,21 +14,27 @@ export class Earth {
     for (const [k,h] of this.cells) out.push(k,h);
     return out;
   }
-  at(x,z) {
+  at(x,z,field=this.cells) {
     const u=x/STEP,v=z/STEP,i=Math.floor(u),j=Math.floor(v),a=u-i,b=v-j;
-    const h=(m,n)=>this.cells.get(key(m,n))||0;
+    const h=(m,n)=>field.get(key(m,n))||0;
     return .01*((1-b)*((1-a)*h(i,j)+a*h(i+1,j))+b*((1-a)*h(i,j+1)+a*h(i+1,j+1)));
   }
   // Одна порция распределяется по узлам чаши. Остаток сантиметров
   // распределяем по наибольшим дробным частям, не теряя объём при переносе.
-  move(x,z,stock,pour) {
+  move(x,z,stock,pour,yaw=0) {
+    const cs=Math.cos(yaw),sn=Math.sin(yaw);
     const n = stock.soil || 0;
     if (pour ? n < 1 : n >= CAP) return false;
     const nodes = [], sign = pour ? 1 : -1;
     let sum = 0;
     for (let i=Math.ceil((x-RADIUS)/STEP); i<=(x+RADIUS)/STEP; i++)
       for (let j=Math.ceil((z-RADIUS)/STEP); j<=(z+RADIUS)/STEP; j++) {
-        const f = 1-((x-i*STEP)**2+(z-j*STEP)**2)/(RADIUS*RADIUS);
+        const dx=x-i*STEP,dz=z-j*STEP;
+        const along=(dx*sn+dz*cs)/RADIUS, across=(dx*cs-dz*sn)/RADIUS;
+        const chip=Math.sin(i*21.39+j*43.71)*.085;
+        // Кромка лезвия оставляет продолговатый срез по направлению взгляда.
+        const f =
+          1-Math.max(along*along,1.6*across*across,.46*(Math.abs(along)+1.2*Math.abs(across))**2)+chip;
         if(f<=0) continue;
         const k=key(i,j), weight=f*f;
         nodes.push({k,weight,h:this.cells.get(k)||0});
@@ -48,6 +55,50 @@ export class Earth {
     stock.soil=n-sign; this.rev++;
     return true;
   }
+  // Заполнение по связанным узлам. Отметку воды даёт река или море.
+  // Изолированная сухая яма сама водой не заполняется.
+  flood(x,z,bed,depth) {
+    const field=new Map(), queue=[], water=new Map(), offsets=[-32768,32768,-1,1];
+    for(const [k,h] of this.cells){
+      const u=(Math.floor(k/32768)-16384)*STEP,v=(k%32768-16384)*STEP;
+      if(Math.abs(u-x)>40 || Math.abs(v-z)>40)continue;
+      const g=bed(u,v),d=depth(u,v);
+      if(g==null || d==null)continue;
+      const floor=g+h*.01;
+      const node={k,floor,d,level:-Infinity};
+      field.set(k,node);
+      // Не используем сглаженную глубину сухих клеток как источник.
+      if(d>.03 && g+d>floor) node.level=g+d;
+      for(const off of offsets){
+        if(this.cells.has(k+off))continue;
+        const a=u+(Math.abs(off)>1?Math.sign(off)*STEP:0);
+        const b=v+(Math.abs(off)===1?off*STEP:0);
+        const wet=depth(a,b);
+        if(d<=.03 && wet>.03) {
+          const high=bed(a,b)+wet;
+          if(high>floor)node.level=Math.max(node.level,high);
+        }
+      }
+      if(Number.isFinite(node.level))queue.push(node);
+    }
+    queue.sort((a,b)=>b.level-a.level);
+    for(let i=0;i<queue.length;i++){
+      const p=queue[i];
+      for(const off of offsets){
+        const t=field.get(p.k+off);
+        if(t && t.d<=.03 && p.level>t.floor+.004 && p.level>t.level+.004){
+          t.level=p.level; queue.push(t);
+        }
+      }
+    }
+    for(const p of field.values()){
+      const delta=Math.round(100*(Math.max(0,p.level-p.floor)-p.d));
+      if(delta)water.set(p.k,Math.max(-255,Math.min(255,delta)));
+    }
+    if(this.water.size!==water.size || [...water].some(([k,v])=>this.water.get(k)!==v)){
+      this.water=water;this.sent=-1;
+    }
+  }
   // Один канал для высоты, второй оставляет след даже после обратной засыпки.
   upload(tex,area,x,z) {
     const i=Math.round(x/STEP), j=Math.round(z/STEP);
@@ -60,6 +111,8 @@ export class Earth {
       if(u<0||v<0||u>=SIDE||v>=SIDE)continue;
       const q=4*(v*SIDE+u);
       a[q]=h+128; a[q+1]=255;
+      const w=this.water.get(k)||0;
+      a[q+2]=Math.max(0,w); a[q+3]=Math.max(0,-w);
     }
     area.set(x0*STEP,z0*STEP,SIDE*STEP,this.cells.size?1:0);
     tex.needsUpdate=true;
@@ -68,11 +121,11 @@ export class Earth {
 export const EARTH_GLSL = `
 uniform sampler2D tEarth;
 uniform vec4 uEarth;
-vec2 spadeAt(vec2 p){
-  if(uEarth.w<.5)return vec2(0.);
+vec3 spadeAt(vec2 p){
+  if(uEarth.w<.5)return vec3(0.);
   vec2 t=(p-uEarth.xy+.125)/uEarth.z;
   float edge=max(abs(t.x-.5),abs(t.y-.5));
-  if(edge>=.5)return vec2(0.);
-  vec2 m=textureLod(tEarth,t,0.).rg;
-  return vec2((255.*m.r-128.*m.g)*.01,m.g)*(1.-smoothstep(.42,.5,edge));
+  if(edge>=.5)return vec3(0.);
+  vec4 m=textureLod(tEarth,t,0.);
+  return vec3((255.*m.r-128.*m.g)*.01,m.g,2.55*(m.b-m.a))*(1.-smoothstep(.42,.5,edge));
 }`;
