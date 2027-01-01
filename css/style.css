@@ -262,3 +262,5 @@ body.shoveling #act{font-size:12px;padding:0}
  body.shoveling #jump{bottom:calc(246px + var(--s))}
  body.shoveling #ride{bottom:calc(298px + var(--s))}
 }
+#aimMode:not([hidden]){position:fixed;z-index:12;top:calc(env(safe-area-inset-top,0px) + 76px);left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:12px;background:#10272de8;color:white;border-radius:16px;padding:6px 6px 6px 14px;width:max-content;max-width:94vw;font-size:15px}
+#cancelAim{color:#ffc46a;padding:10px}
