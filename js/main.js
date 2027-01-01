@@ -721,7 +721,7 @@ const games = snowGames({ me, S, sound, tip, kick, touch, keys, LIM, shedTree, t
   rideUI: (t) => { const b = $('ride'); b.hidden = !t || !S.walk; b.textContent = touch ? t : `${t} · G`; },
   block: (from, ground) => { const T = treesNear(me.x, me.z, 1.2), x = me.x, z = me.z; blockTrees(ground); const hit = x !== me.x || z !== me.z ? T[0] : null; blockRocks(); blockWalls(from); collideParts(sim.parts, from, me); blockStones(sim.stones, me); return { tree: hit }; } });
 
-const caves = caveWorld({ me, orb, S, sound, tip, kick, keys, life: () => life, view: () => view, trees: treesNear, base: treeBase, once: () => once(), ui: () => { packUI(); handUI(); }, stock: () => packUI(), ground: (x, z) => slideGround(x, z), changed: () => { sim.edited = true; sim.markManual(); }, count: (id) => hits.get(id) || 0, mark: (id, n) => { n ? hits.set(id, n) : hits.delete(id); }, wear: () => { if (life) useTool(S.hand); },
+const caves = caveWorld({ materialAt, me, orb, S, sound, tip, kick, keys, life: () => life, view: () => view, trees: treesNear, base: treeBase, once: () => once(), ui: () => { packUI(); handUI(); }, stock: () => packUI(), ground: (x, z) => slideGround(x, z), changed: () => { sim.edited = true; sim.markManual(); }, count: (id) => hits.get(id) || 0, mark: (id, n) => { n ? hits.set(id, n) : hits.delete(id); }, wear: () => { if (life) useTool(S.hand); },
   wet: (p) => { const v = sim.vals; return v[19] > .5 && Math.hypot(v[16] - p.x, v[18] - p.z) < 3 && v[40] > .35; }, held: () => sim.carried || sim.lifted, drop: (say) => { if (sim.carried) putLog(); if (sim.lifted) putStone(); if (say) tip('С грузом в шахту не пролезть: он остался наверху'); }, info: () => infoUI(), enter: (on) => { if (on) { games.leave(); $('ride').hidden = true; view.iceRoof = 0; sim.winter.reset(); } else sim.stale(); S.partGuide = null; handUI(); } });
 
 const wild = wildWorld({ me, S, sound, tip, kick, life: () => life, view: () => view, island: () => island, year: () => year, trees: treesNear, base: treeBase, fires: () => fires(), ground: (x, z) => slideGround(x, z) });
@@ -765,7 +765,7 @@ let lifeT = 0;
 function saveLife() { if (life && sim && !guest()) sim.edited = true; }
 function lifeRecord() {
   if (!life) return rested; // креатив: жизнь ждёт возвращения
-  life.hour = hour; if (S.walk && !life.dead) life.pos = { x: me.x, z: me.z, yaw: me.yaw, ...(caves.under && { y: me.y }) };
+  life.hour = hour; if (S.walk && !life.dead) life.pos = { x: me.x, z: me.z, yaw: me.yaw, ...(caves.under && { y: me.y, caveAir: caves.air }) };
   life.village = town.V ? town.save() : life.village;
   return JSON.parse(JSON.stringify(life.save()));
 }
@@ -810,7 +810,7 @@ function placeTemp() {
   const air = thawMode ? 4 : year.air(seasonLong()), rain = view.weather.at(x, z), home = S.walk ? shelter(S.room) : 0, base = { air, hour, y, winter: winterMode, rain, sea, hollow: sum - Math.max(0, g), shade: Math.min(1, treesNear(x, z, 9).length / 5) };
   const level = g + d, sub = S.walk && d > 0.5 && !S.wasIce ? Math.max(0, level - (me.y + 1.5)) : 0, swim = S.walk && (S.dive || (me.depth || 0) > 1.1);
   if (swim) return { t: waterAt({ air, depth: sub, sea: level < SALT, ice: winterMode && level >= SALT }), text: sub > 0.4 ? `вода, глубина ${Math.round(sub)} м` : 'вода', local: base };
-  if (caves.under) { const q = caves.temp(airAt(base)), wet = (me.depth || 0) > 1.1; S.cave_ = { t: caves.temp(0).t / Math.max(1e-3, q.k), k: q.k }; return { t: wet ? Math.min(q.t, 8) : q.t, text: wet ? 'вода под землёй' : q.d < 1 ? 'у входа' : `под землёй, ${Math.round(q.d)} м`, local: base }; }
+  if (caves.under) { const q = caves.temp(airAt(base)), wet = (me.depth || 0) > 1.1; S.cave_ = { t: q.local, k: q.k }; return { t: wet ? Math.min(q.t, 8) : q.t, text: wet ? 'вода под землёй' : q.d < 1 ? 'у входа' : `под землёй, ${Math.round(q.d)} м`, local: base }; }
   let t = airAt(base); if (home) t += (winterMode ? 9 : 2) * home; let fire = Infinity; for (const p of fires()) if (p.fuel > 0) { const q = Math.hypot(p.x - x, p.z - z); fire = Math.min(fire, q); if (home && sim.room(p.x, p.z, p.y) === S.room) t = Math.max(t, 12 + 12 * home); } if (S.walk) fire = Math.min(fire, wild.dist(x, z), volcano.dist(x, z)); if (fire < 10) t = Math.max(t, Math.min(38, t + 40 / (1 + (fire / 3.5) ** 2)));
   return { t, text: home ? 'в доме' : fire < 6 ? 'у огня' : level < 2 && d > 1 ? 'над морем' : `высота ${Math.round(y)} м`, local: base };
 }
@@ -818,7 +818,7 @@ function thermoUI(dt) {
   if ((thermoT -= dt) > 0 || !sim?.ready) return; thermoT = 0.5; const q = placeTemp(), e = $('thermo'); S.temp = S.temp === undefined || Math.abs(q.t - S.temp) > 20 ? q.t : S.temp + (q.t - S.temp) * 0.35; const t = S.temp, say = degrees(t); S.place_ = q.local;
   e.hidden = false; e.querySelector('b').textContent = say; e.querySelector('span').textContent = q.text; e.style.setProperty('--m', (11 - 11 * clamp((t + 25) / 60, 0.06, 1)).toFixed(1)); e.style.setProperty('--t', t < 0 ? '#7fc4f5' : t < 12 ? '#9fdcc0' : t < 24 ? '#f2b45a' : '#f0705c'); e.setAttribute('aria-label', `Температура здесь ${say}, ${q.text}`);
 }
-$('thermo').addEventListener('click', () => { if (!sim?.ready) return; if (caves.under) return tip('Под землёй круглый год одна температура: зимой теплее, чем снаружи, летом прохладнее', 5000); const v = sim.vals, d = S.walk ? v[1] : v[13], g = S.walk ? v[0] : v[12], a = S.place_?.air ?? 10, sea = g + d < SALT, ice = winterMode && !sea; tip(d > 1.5 ? `Вода здесь: сверху ${degrees(waterAt({ air: a, sea, ice }))}, на дне (${Math.round(d)} м) ${degrees(waterAt({ air: a, sea, ice, depth: d }))}` : 'Выше в горах холоднее, у моря ночью теплее, в низинах ночью собирается холод', 5000); });
+$('thermo').addEventListener('click', () => { if (!sim?.ready) return; if (caves.under) return tip(('Глубина: ' + Math.round(caves.deep) + ' м · ' + (caves.temp(0).vent > 0 ? 'Есть приток воздуха' : 'Нет притока воздуха вблизи') + ' · Вода охлаждает, факелы греют'), 5000); const v = sim.vals, d = S.walk ? v[1] : v[13], g = S.walk ? v[0] : v[12], a = S.place_?.air ?? 10, sea = g + d < SALT, ice = winterMode && !sea; tip(d > 1.5 ? `Вода здесь: сверху ${degrees(waterAt({ air: a, sea, ice }))}, на дне (${Math.round(d)} м) ${degrees(waterAt({ air: a, sea, ice, depth: d }))}` : 'Выше в горах холоднее, у моря ночью теплее, в низинах ночью собирается холод', 5000); });
 function lifeUI() {
   $('vitals').hidden = !life; if (!life) return; for (const k of ['hp', 'food', 'water', 'warm']) { const e = $('v-' + k), x = Math.ceil(life[k]); e.style.setProperty('--v', x + '%'); e.classList.toggle('low', x < 30); e.setAttribute('aria-valuenow', x); }
   const m = Math.floor(hour * 60), feel = life.warm < 30 ? 'мёрзнешь' : life.t < 0 ? 'холодно' : life.t < 9 ? 'зябко' : life.t < 26 ? 'тепло' : 'жарко'; $('v-info').textContent = `День ${life.day}, ${NAME[year.name].toLowerCase()}, ${m / 60 | 0}:${String(m % 60).padStart(2, '0')} · ${feel}`; $('v-trend').textContent = life.trend < -1 && life.warm < 99.9 ? '▼' : life.trend > 1 && life.warm < 99.9 ? '▲' : '';
