@@ -42,3 +42,16 @@ assert(!Sim.prototype.pay.call(sim,wall));assert.equal(sim.stock.soil,WALL-1);
 sim.stock.soil++;assert(Sim.prototype.pay.call(sim,wall));
 assert.equal(sim.stock.soil,0);assert.equal(partBack(wall),0);
 console.log('OK: лопата, перенос, высота, трава, сохранение, земляная стена');
+
+{
+  const pits=new Earth(), bag={};
+  for(const x of [0,4]) for(let n=0;n<3;n++) assert(pits.move(x,0,bag,false));
+  const water=x=>pits.at(x,0,pits.water);
+  pits.flood(0,0,()=>0,x=>x<=-.5?.28:0);
+  assert(Math.abs(pits.at(0,0)+water(0)-.28)<.006,'по канаве приходит вода');
+  assert.equal(water(4),0,'отдельная яма сухая');
+  pits.flood(0,0,()=>0,()=>.5);
+  assert.equal(water(4),-pits.at(4,0),'под водой меняется глубина');
+  pits.flood(0,0,()=>0,()=>0);
+  assert.equal(pits.water.size,0);
+}
