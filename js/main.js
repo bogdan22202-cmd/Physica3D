@@ -1,3 +1,4 @@
+import {trajectory,meteorView,range} from './meteor.js';
 import {startGraphics,lightURL,warmGPU,recoveryGrid,recoveryDpr} from './graphics.js';
 import {bins,rocks} from './geology.js';
 import { RADIUS, CAP, WALL } from './earth.js';
@@ -164,7 +165,73 @@ async function flow(progress) {
   if (!got) return; const R = got.data, D = island.data, top = (i, j) => { const k = (clamp(j, 0, M - 1) * M + clamp(i, 0, M - 1)) * 4; return R[k + 1] > 0.02 ? R[k] + R[k + 1] : -1e9; };
   for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) { const k = (j * N + i) * 4; if (D[k] < -0.5) continue; const a = i >> 1, b = j >> 1, u = i & 1 ? 1 : -1, v = j & 1 ? 1 : -1; let s = 0, w = 0; for (const [x, y, q] of [[a, b, 9], [a + u, b, 3], [a, b + v, 3], [a + u, b + v, 1]]) { const t = top(x, y); if (t > -1e8) { s += t * q; w += q; } } D[k + 1] = Math.max(D[k + 1], w > 5 ? Math.min(s / w - D[k], 6) : 0); }
 }
+let targeting=null, meteor=null, showMeteor=null;
+function cancelTarget(){
+  targeting=null;
+  $('aimMode').hidden=true;
+}
+function stopImpact(){
+  cancelTarget();meteor=null;showMeteor?.(null);
+}
+function chooseTarget(kind){
+  if(!S.ready||life)return;
+  if(targeting?.kind===kind)return cancelTarget();
+  if(kind==='meteor'&&meteor)return tip('Дождись конца удара');
+  resetInput();
+  if(S.walk)setWalk(false,false);
+  editor(false);fly=null;sound.start();$('menu').hidden=true;
+  targeting={kind};
+  $('aimText').textContent=kind==='meteor'?'Нажми на место удара':'Нажми, где появиться';
+  $('aimMode').hidden=false;
+}
+async function targetPoint(px,py){
+  const req=targeting,world=sim;
+  if(!req||req.busy)return;
+  req.busy=true;
+  try{
+    S.px=px;S.py=py;aim();
+    world.pick(O,D,true);
+    const buf=new Float32Array(4);
+    await world.r.readRenderTargetPixelsAsync(world.p[1],0,0,1,1,buf);
+    if(req!==targeting||world!==sim)return;
+    const [x,y,z,hit]=buf;
+    if(hit<.5||Math.max(Math.abs(x),Math.abs(z))>LIM)return tip('Выбери точку ближе к острову');
+    cancelTarget();
+    if(req.kind==='spawn'){
+      me.x=x;me.z=z;me.look=orb.yaw;setWalk(true,false);me.y=y+.05;me.pitch=-.22;
+    }else{
+      meteor=trajectory(x,y,z,world.L);
+      showMeteor ||= meteorView(view);
+      tip('Метеорит · '+Math.round(meteor.angle*180/Math.PI)+'°');
+    }
+  }catch(e){console.error(e);tip('Не удалось выбрать точку');}
+  finally{req.busy=false;}
+}
+function tickMeteor(dt){
+  const m=meteor;
+  if(!m)return;
+  const before=m.time;
+  m.time+=dt;
+  if(before<0&&m.time>=0){
+    sim.snapshot();showUndo();sim.impact(m);caves.terrainChanged();
+    for(const t of treesNear(m.x,m.z,m.radius*m.stretch*1.06)){
+      if(range(m,t.x,t.z)<1.06)sim.felled.add(treeKey(t));
+    }
+    sim.syncFelled();sim.markManual();
+    sound.hit('roar');sound.hit('thud');
+  }
+  if(m.time>2.2)meteor=null;
+  showMeteor(meteor);
+}
+function originalSoil(x,z){
+  const a=(x/WORLD+.5)*N-.5,b=(z/WORLD+.5)*N-.5,i=Math.floor(a),j=Math.floor(b);
+  const data=sim.u.tNative.value.image.data;
+  const at=(dx,dz,k)=>data[4*(clamp(j+dz,0,N-1)*N+clamp(i+dx,0,N-1))+k];
+  const row=(dz,k)=>at(0,dz,k)*(1-a+i)+at(1,dz,k)*(a-i);
+  return [0,3].map(k=>row(0,k)*(1-b+j)+row(1,k)*(b-j));
+}
 async function newIsland(seed, saved) {
+  stopImpact();
   stopHand(); S.seed = seed; life = null; if (pace.log) pace.log = new Speed(oldSpeed()); S.hydroFirst=null; S.hydroTap=null; S.hydroAim=null; S.hydroPreview=null; S.hydroPreviewKey=null;
   S.ready = false; $('load').classList.remove('off'); const bar = $('bar').firstElementChild;
   $('msg').textContent = 'Поднимаю остров со дна'; bar.style.width = '5%'; await loadingFrame(); await loadingFrame();
@@ -252,6 +319,7 @@ function tick(dt, elapsed=dt) {
   games.walk(S.wetY || 0, S.walk ? S.wetD || 0 : 0); aim(); sim.pick(O, D, S.tool === 3 || (handActive() && S.hand === 'rod') || (life && handActive() && S.hand === 'hands' && !sim.lifted) || (handActive()&&S.hand==='wall'&&S.buildKind==='deck')||(winterMode&&handActive()&&S.hand!=='dig'&&!sim.carried&&!sim.lifted));
   manualTick(dt);
   if (S.down && S.tool >= 1 && S.tool <= 3) { sim.brush(S.tool, S.size, dt * power(), S.fresh, S.tool === 2 ? MATS[S.mat] : null); S.fresh = false; if (S.tap && (S.tapT -= dt) <= 0) use(false); }
+  tickMeteor(dt);
   const physicsDt = sim.advance(elapsed * S.speed);
   surge();sim.winter.washed=sim.vals[29];
   if(sim.tsu||sim.flood>0){
@@ -848,7 +916,7 @@ const games = snowGames({ me, S, sound, tip, kick, touch, keys, LIM, shedTree, t
   rideUI: (t) => { const b = $('ride'); b.hidden = !t || !S.walk; b.textContent = touch ? t : `${t} · G`; },
   block: (from, ground) => { const T = treesNear(me.x, me.z, 1.2), x = me.x, z = me.z; blockTrees(ground); const hit = x !== me.x || z !== me.z ? T[0] : null; blockRocks(); blockWalls(from); collideParts(sim.parts, from, me); blockStones(sim.stones, me); return { tree: hit }; } });
 
-const caves = caveWorld({ materialAt:profileAt, me, orb, S, sound, tip, kick, keys, life: () => life, view: () => view, trees: treesNear, base: treeBase, once: () => once(), ui: () => { packUI(); handUI(); }, stock: () => packUI(), ground: (x, z) => slideGround(x, z), changed: () => { sim.edited = true; sim.markManual(); }, count: (id) => hits.get(id) || 0, mark: (id, n) => { n ? hits.set(id, n) : hits.delete(id); }, wear: () => { if (life) useTool(S.hand); },
+const caves = caveWorld({ originalSoil,materialAt:profileAt, me, orb, S, sound, tip, kick, keys, life: () => life, view: () => view, trees: treesNear, base: treeBase, once: () => once(), ui: () => { packUI(); handUI(); }, stock: () => packUI(), ground: (x, z) => slideGround(x, z), changed: () => { sim.edited = true; sim.markManual(); }, count: (id) => hits.get(id) || 0, mark: (id, n) => { n ? hits.set(id, n) : hits.delete(id); }, wear: () => { if (life) useTool(S.hand); },
   wet: (p) => { const v = sim.vals; return v[19] > .5 && Math.hypot(v[16] - p.x, v[18] - p.z) < 3 && v[40] > .35; }, held: () => sim.carried || sim.lifted, drop: (say) => { if (sim.carried) putLog(); if (sim.lifted) putStone(); if (say) tip('С грузом в шахту не пролезть: он остался наверху'); }, info: () => infoUI(), enter: (on) => { if (on) { games.leave(); $('ride').hidden = true; view.iceRoof = 0; sim.winter.reset(); } else sim.stale(); S.partGuide = null; handUI(); } });
 
 const wild = wildWorld({ me, S, sound, tip, kick, life: () => life, view: () => view, island: () => island, year: () => year, trees: treesNear, base: treeBase, fires: () => fires(), ground: (x, z) => slideGround(x, z) });
@@ -879,7 +947,7 @@ function setMode(to) {
   const from = LONG[mode], place = slot(); rested = lifeRecord(); S.alarm = ''; if (life) omen = null;
   store.set('hour', hour.toFixed(2)); if (rested) rested.hour = hour;
   home = place; if (!guest()) store.set('world', place);
-  mode = to; store.set('mode', to); year.t *= LONG[to] / from;
+  stopImpact();mode = to; store.set('mode', to); year.t *= LONG[to] / from;
   if (seasonPick !== 'auto' && seasonPick !== year.name) { seasonPick = 'auto'; store.set('season2', 'auto'); }
   const walked = S.walk; enterMode(S.seed, rested, true); seasonUI(); hydroUI(); showUndo();
   if (life) { life.hour = hour; if (!walked) { const p = life.pos || island.start; me.x = p.x; me.z = p.z; me.look = life.pos ? p.yaw : Math.atan2(-me.x, -me.z); setWalk(true); } }
@@ -1045,6 +1113,9 @@ canvas.addEventListener('pointermove', (e) => {
 });
 const up = (e) => {
   const p = ptr.get(e.pointerId); if (!p) return; ptr.delete(e.pointerId);
+  if(targeting&&!S.walk&&p.b===0&&!p.multi&&!ptr.size&&p.moved<12&&Math.hypot(e.clientX-p.x0,e.clientY-p.y0)<12&&e.type==='pointerup'){
+    targetPoint(e.clientX,e.clientY);return;
+  }
   if (p.hydro && e.type==='pointerup' && !ptr.size && p.moved<16 && !p.multi) { S.px=e.clientX;S.py=e.clientY;use(true); }
   if (p.joy) { joy = null; me.mx = me.my = 0; me.dash = false; $('stick').classList.remove('dash'); $('stick').firstElementChild.style.transform = ''; const s = $('stick').style; s.left = s.top = s.bottom = ''; }
   if (p.wait) { clearTimeout(p.wait); p.wait = 0; if (!ptr.size && e.type === 'pointerup') { use(true); S.tap = S.down; S.tapT = S.tool === 3 ? 0.5 : 0; /* одно касание льёт полсекунды */ return; /* короткое касание: ровно один мазок */ } }
@@ -1054,6 +1125,7 @@ const up = (e) => {
 canvas.addEventListener('pointerup', up); canvas.addEventListener('pointercancel', up);
 canvas.addEventListener('wheel', (e) => { e.preventDefault(); if (S.walk) { setSize(S.size - Math.sign(e.deltaY)); return; } orb.dt = clamp(orb.dt * Math.exp(e.deltaY * 0.0011), 12, FAR); }, { passive: false });
 function resetInput(){
+  cancelTarget();
   me.dash=false; $('stick').classList.remove('dash');
   keys.clear();
   for(const p of ptr.values())if(p.wait)clearTimeout(p.wait);
@@ -1092,7 +1164,7 @@ const HINT = ['', 'Веди по земле, чтобы выкопать рус�
 let tipT; function tip(t, ms = 3600) { if (!t) return; $('tip').textContent = t; $('tip').classList.add('show'); clearTimeout(tipT); tipT = setTimeout(() => $('tip').classList.remove('show'), ms); }
 function editor(on) { if (life) on = false; stopHand(); $('dock').classList.toggle('open', on); $('dock').inert = !on; $('edit').classList.toggle('on', on); $('edit').setAttribute('aria-expanded', on); if (!on) setTool(0);handUI(); }
 $('edit').addEventListener('click', () => {editor(!$('dock').classList.contains('open'));$('edit').blur();});
-function setTool(t) { if (t && life) return; if (t === S.tool) t = 0; /* повторное нажатие снимает выбор */ S.tool = t; S.down = false; cancelHydro(); setHydroRange(); hydroUI(); document.querySelectorAll('#tools button').forEach((b) => { b.classList.toggle('on', +b.dataset.t === t); b.setAttribute('aria-pressed', +b.dataset.t === t); }); $('sizeBox').hidden = t < 1 || t > 3; $('mats').hidden = t !== 2; $('powBox').hidden = t < 1 || t > 4; powUI(); $('act').textContent = NAMES[t]; $('act').hidden = !(S.walk && touch && t > 0 && t < 8); tip(HINT[t] + (touch && t && !S.walk && !store.get('two') ? '. Двумя пальцами крутишь камеру' : '')); if (touch && t) store.set('two', 1); handUI(); }
+function setTool(t) { cancelTarget(); if (t && life) return; if (t === S.tool) t = 0; /* повторное нажатие снимает выбор */ S.tool = t; S.down = false; cancelHydro(); setHydroRange(); hydroUI(); document.querySelectorAll('#tools button').forEach((b) => { b.classList.toggle('on', +b.dataset.t === t); b.setAttribute('aria-pressed', +b.dataset.t === t); }); $('sizeBox').hidden = t < 1 || t > 3; $('mats').hidden = t !== 2; $('powBox').hidden = t < 1 || t > 4; powUI(); $('act').textContent = NAMES[t]; $('act').hidden = !(S.walk && touch && t > 0 && t < 8); tip(HINT[t] + (touch && t && !S.walk && !store.get('two') ? '. Двумя пальцами крутишь камеру' : '')); if (touch && t) store.set('two', 1); handUI(); }
 // Строительство по двум точкам. Кнопка «Управление» действует на выбранный объект.
 let hydroHeight=5, hydroRate=30,hydroLength=0;
 function cancelHydro(){ S.hydroFirst=null;S.hydroTap=null;S.hydroAim=null;S.hydroPreview=null;S.hydroPreviewKey=null; if($('hydroCancel')) $('hydroCancel').hidden=true; }
@@ -1150,6 +1222,7 @@ function walkHint() {
   tip(touch ? 'Слева — движение, справа — обзор. Для бега тяни за край круга.' : 'WASD — идти, 1–6 — инструменты, левая кнопка — удар, E — взять или положить');
 }
 function setWalk(on, hint = true) {
+  cancelTarget();
   sim.winter.reset(); $('winterInfo').hidden=true;
   if(on){me.vy=0;sound.start();}
   if (!on) { S.under = null; S.muff = 0; } if (!on && sim?.lifted) putStone(); stopHand();if (!on && sim?.carried) putLog(); pack(false); games.leave(); S.walk = on; use(false); if(on)editor(false); $('walk').textContent = on ? 'Сверху' : 'Пешком'; $('walk').classList.toggle('on', on); $('cross').hidden = !on; $('stick').hidden = !(on && touch); $('act').hidden = !(on && touch && S.tool > 0 && S.tool < 8); $('jump').hidden = !(on && touch); if (!on) $('ride').hidden = true;
@@ -1180,7 +1253,10 @@ function speedReport() {
 }
 $('speedCopy').addEventListener('click', async () => { const t = speedReport(); try { await navigator.clipboard.writeText(t); tip('Скопировано. Вставь в чат с Claude'); } catch { $('speedText').value = t; $('speedText').hidden = false; $('speedText').focus(); $('speedText').select(); } $('speedCopy').blur(); });
 function fpsUI() { if (!$("menu").hidden) segUI(); const L = pace.log.lines; $('speedLog').textContent = L.join('\n'); $('speedLog').hidden = $('speedCopy').hidden = !L.length; const p = pace; $('fps').textContent = p.fps ? `Нарисовано ${p.fps} кадров за секунду (экран ${Math.round(1000 / p.vs)} Гц)\nСамый долгий кадр ${p.gap} мс, чёткость ${Math.round(scale * 100)}%` : ''; const w = view.weather, v = Math.round(w.vec.z * 7); const near = w.tell(view.cam.position.x, view.cam.position.z); $('windV').textContent = `${NAME[year.name]}${pinned() ? '' : ', сезоны идут сами'}. ${KINDS[w.kind].name}. Ветер ${w.side}, ${v} м/с${near ? '. ' + near : ''}`; }
-$('walk').addEventListener('click', () => { if (S.ready && !life) setWalk(!S.walk); $('walk').blur(); });
+$('meteorB').addEventListener('click',()=>chooseTarget('meteor'));
+$('cancelAim').addEventListener('click',cancelTarget);
+addEventListener('keydown',e=>{if(e.code==='Escape')cancelTarget();});
+$('walk').addEventListener('click', () => { if (S.ready && !life) S.walk?setWalk(false):chooseTarget('spawn'); $('walk').blur(); });
 $('speed').addEventListener('click', () => { S.speed = { 1: 3, 3: 8, 8: 0, 0: 1 }[S.speed]; $('speed').textContent = S.speed ? `Время ×${S.speed}` : 'Пауза'; $('speed').classList.toggle('on', S.speed !== 1); });
 $('slide').addEventListener('click', () => { $('menu').hidden = true; if (slide) tip('Одна лавина уже идёт'); else if (!startSlide(true)) tip('Здесь нет крутых заснеженных склонов, подойди к горе'); });
 $('rockfallB').addEventListener('click',()=>{
@@ -1248,7 +1324,7 @@ let sure = -1e9;
 $('fresh').addEventListener('click', () => {
   if (performance.now() - sure > 4000) { sure = performance.now(); $('fresh').textContent = 'Этот остров пропадёт. Нажми ещё раз'; setTimeout(() => { $('fresh').textContent = 'Новый остров'; }, 4000); return; }
   sure = -1e9; $('fresh').textContent = 'Новый остров'; $('menu').hidden = true; if (S.walk) setWalk(false); store.set('life', ''); newIsland((Math.random() * 1e9) | 0).catch((e) => { console.error(e); fail('Не получилось создать остров: ' + e.message); }); });
-$('undo').addEventListener('click', () => { if (S.ready && sim.restore()) { S.down = false; stopHand(); handUI();cancelHydro(); hydroUI(); if (stage !== null) stage = null; mud = null; wild.clear(); volcano.clear(); $('tsuLast').hidden = true; surgeUI(); tip('Вернул как было'); showUndo(); if (S.under) { S.under = {}; } } });
+$('undo').addEventListener('click', () => { if (S.ready && sim.restore()) { stopImpact(); S.down = false; stopHand(); handUI();cancelHydro(); hydroUI(); if (stage !== null) stage = null; mud = null; wild.clear(); volcano.clear(); $('tsuLast').hidden = true; surgeUI(); tip('Вернул как было'); showUndo(); if (S.under) { S.under = {}; } } });
 function showUndo() { $('undo').disabled = !sim.undo.length; }
 const sndUI = () => { $('snd').textContent = sound.on ? 'Выключить звук' : 'Включить звук'; };
 $('snd').addEventListener('click', () => { sound.toggle(); store.set('snd', sound.on ? 1 : 0); sndUI(); }); sndUI();
@@ -1355,7 +1431,7 @@ const helpUI = () => { $('help').textContent = mode === 'survival' ? 'Ешь к�
 setTool(0);
 
 if (boot()) {
-  window.game = { caves, town, herds, floats, wild, volcano, wakeVolcano, slideGround, boltNear, get year() { return year; }, changeSeason, dryStart, games, startSlide, slideNow: () => slide, startMud, mudNow: () => mud, shedTree, press, strike, angler, plan, getWalls, pack, get life() { return life; }, startOmen, get omen() { return omen; }, take,  setMode, live, S, doSave, orb, me, tick, setWalk, setTool, selectHand, get sim() { return sim; }, get view() { return view; }, get island() { return island; }, aim };
+  window.game = { tickMeteor, get meteor(){return meteor;}, caves, town, herds, floats, wild, volcano, wakeVolcano, slideGround, boltNear, get year() { return year; }, changeSeason, dryStart, games, startSlide, slideNow: () => slide, startMud, mudNow: () => mud, shedTree, press, strike, angler, plan, getWalls, pack, get life() { return life; }, startOmen, get omen() { return omen; }, take,  setMode, live, S, doSave, orb, me, tick, setWalk, setTool, selectHand, get sim() { return sim; }, get view() { return view; }, get island() { return island; }, aim };
   const start = async () => {
     if (!mode) { mode = await pickMode(); store.set('mode', mode); } modeUI();
     // Браузер не даёт хранилище (инкогнито, запрет сайта): играем без записи, а не отказываем в запуске
