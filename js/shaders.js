@@ -48,7 +48,7 @@ vec3 seaAtt(float dep, float wh){ return vec3(smoothstep(2.5,22.,dep),smoothstep
 vec2 seaUV(vec2 p, int k){ return (k==1?mat2(.921,.389,-.389,.921)*p:k==2?mat2(.697,-.717,.717,.697)*p:p)/LS[k]; }
 vec2 unrot(vec2 v, int k){ return k==1?v*mat2(.921,.389,-.389,.921):k==2?v*mat2(.697,-.717,.717,.697):v; }`;
 // Плитки разной крупности: рядом мелкие, вдали крупные, переход между ними плавный и без щелей
-export const GRID_V = (water) => `${PREC}${WINTER_GLSL}${EARTH_GLSL}
+export const GRID_V = (water) => `${PREC}${WINTER_GLSL}${EARTH_GLSL}${water ? CAVE_GLSL : ''}
 in vec3 position; in vec4 aN; uniform mat4 viewMatrix,projectionMatrix; uniform sampler2D tH,tHa,s2,s2a; uniform sampler2DArray tDisp; uniform int N; uniform float uGridY,uK,uMix,uFn; uniform vec3 uCam;
 uniform sampler2D tBank,tSilt,tFrost;uniform vec4 uPatch;out vec4 vPack;out vec3 vSilt;out float vDeposit;
 out vec3 vP; out float vD; ${water ? `uniform sampler2D s1a,s1; out vec3 vBedFoam; out vec3 vRipple; uniform float uFlowClock; uniform int uTier;
@@ -139,6 +139,13 @@ void main(){ vec2 g=position.xz, w=aN.xy+g*aN.z; float d=length(vec3(w-uCam.xz,u
     vBedFoam.z=max(0.,vBedFoam.z+cut.z);
     edgeDepth=mix(edgeDepth,vBedFoam.z,smoothstep(0.,.22,cut.y));
     if(vBedFoam.z>.001) h.x=vBedFoam.x+vBedFoam.z;
+  }
+  // На затопленном входе сглаженная линия берега не должна вырезать воду.
+  if(uCaveA.w>.5 && d<20. && vBedFoam.z>.03){
+    float mouth=caveAt(vec3(w.x,vBedFoam.x-.04,w.y));
+    float cover=smoothstep(-.48,.02,mouth)*(1.-smoothstep(15.,20.,d));
+    edgeDepth=mix(edgeDepth,vBedFoam.z,cover);
+    h.x=mix(h.x,vBedFoam.x+vBedFoam.z,cover);
   }
   float st=aN.z*(1.+m); vT=0.; vD=edgeDepth; vAt=seaAtt(-h.y,h.x); vQ=w; vec3 D=vec3(0.);
   for(int k=0;k<3;k++){ if(vAt[k]<.001) continue; float l=log2(st*uFn/LS[k])+.3; if(l>6.5) continue; vec3 e=textureLod(tDisp,vec3(seaUV(w,k),float(k)),max(l,0.)).xyz; e.xz=unrot(e.xz,k); D+=e*vAt[k]; }
@@ -376,7 +383,7 @@ void main(){ float hole=-1.;
   o=vec4(c,1.); }`;
 
 // Тот же рисунок земли для плиток, под которыми есть пещеры и шахты: где порода вынута, земли нет
-export const LAND_HOLE_F = LAND_F.replace('/*CAVE_HEAD*/', CAVE_GLSL).replace('/*CAVE_CUT*/', 'hole=caveAt(vP-vec3(0.,vDrift+.02,0.)); if(hole>.20) discard;');
+export const LAND_HOLE_F = LAND_F.replace('/*CAVE_HEAD*/', CAVE_GLSL).replace('/*CAVE_CUT*/', 'hole=caveAt(vP-vec3(0.,vDrift+.02,0.)); if(hole>.13) discard;');
 
 /* ---------- вода ---------- */
 export const WATER_F = `${COMMON}${ICE_GLSL}${CUT_GLSL}${SHADOW}${ROOM_GLSL}
