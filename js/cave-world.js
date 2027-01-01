@@ -31,7 +31,10 @@ export function caveWorld(G) {
   const ground = (x, z) => bed(x,z) + (sim?.earth?.at(x,z) || 0);
   const cell = (x, z) => P ? (clamp(Math.floor((z + WORLD / 2) / L) - P.j, 0, P.n - 1) * P.n + clamp(Math.floor((x + WORLD / 2) / L) - P.i, 0, P.n - 1)) : -1;
   const loose=(x,z)=>Math.max(0,read(x,z,3)??2);
-  const nativeSoil=(x,z,offset)=>layerAt(x,z,Math.max(0,-offset),loose(x,z),G.materialAt?.(x,z));
+  const nativeSoil=(x,z,offset)=>{
+    const h=loose(x,z), original=G.originalSoil?.(x,z)??[bed(x,z),h];
+    return layerAt(x,z,Math.max(0,Math.max(0,original[1]-h,original[0]-bed(x,z))-offset),Math.max(h,original[1]),G.materialAt?.(x,z));
+  };
   function layer(x,y,z){
     const fill=sim.earth?.cover(x,z,Math.max(0,ground(x,z)-y));
     return fill||nativeSoil(x,z,y-bed(x,z));
@@ -110,6 +113,7 @@ export function caveWorld(G) {
   }
   function drops(dt) { if (!under() || (dripT -= dt) > 0) return; dripT = 1.2 + 4 * Math.random(); const L_ = cave.fangs.filter((q) => !q.up && hyp(q.x - me.x, q.z - me.z) < 12); if (!L_.length) return; const q = L_[Math.random() * L_.length | 0], s = cave.near(q.x, q.y - 0.6, q.z); if (!s) return; G.view().held.burst(q.x, q.y - q.l, q.z, WATER, 1, 0.02, 0.014, cave.level(s)); sound.hit('drip', 0.7 * near(q.x, q.z, 14), 0.5); }
   const api = {
+    terrainChanged(){patchT=0;oldT=5;},
     surface, loose, nativeSoil,
     get cave() { return cave; }, get patch() { return P; }, ground,
     // Пещеры ищем, пока идёт загрузка. Старые острова без записи о пещерах получают их тоже
