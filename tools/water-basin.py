@@ -286,6 +286,18 @@ for x in np.linspace(-L/2,L/2,21):
 assert samples[0]==0 and samples[-1]==1 and abs(samples[10]-.5)<.05, samples
 assert min(np.diff(samples))>=0 and max(np.diff(samples))<.12, samples
 
+# Вдоль прямой кромки следим за сдвигом покрытия в середине ячейки.
+# Допуск масштабируется так же, как амплитуда в shoreCoords.
+edge = []
+for z in np.linspace(-12*L, 12*L, 97):
+    g.glUseProgram(program)
+    g.glUniform4f(g.glGetUniformLocation(program,b'uPts'),F(0),F(z*5376/(N*L)),F(0),F(0))
+    draw('PROBE',[mask],tA=strip_tex)
+    edge.append(float(read(mask)[0,10,3]))
+offset = max(abs(np.asarray(edge)-.5))
+print('shore offset in coverage',offset)
+assert offset < .04*min(1,N/480), offset
+
 # У симметричного разлива не должно быть предпочтительной стороны.
 # Проверяем обе оси, в том числе с торможением на фронте затопления.
 gate = 0
