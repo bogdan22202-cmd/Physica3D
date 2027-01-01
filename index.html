@@ -124,6 +124,7 @@
       <button id="boltB"><svg viewBox="0 0 24 24"><path d="M13 2 5 14h6l-1 8 8-12h-6z"/></svg>Молния</button>
       <button id="caveB"><svg viewBox="0 0 24 24"><path d="M2 20 8 7l4-3 5 4 5 12M8 20v-4a4 4 0 0 1 8 0v4"/></svg>К пещере</button>
     </div>
+    <button id="meteorB" class="wide">Вызвать метеорит</button>
     <h3>Размыв земли <b id="eroV"></b></h3>
     <input id="ero" type="range" min="0" max="3" step="1" aria-label="Размыв земли">
   </section>
@@ -182,6 +183,7 @@
     </div>
   </div>
 </div>
+<div id="aimMode" hidden><span id="aimText" role="status"></span><button id="cancelAim">Отмена</button></div>
 <div id="tip" role="status"></div>
 <div id="load"><div><h1>Physica 3D</h1><p id="msg">Поднимаю остров со дна</p><div id="bar"><i></i></div><div id="pick" hidden><button data-mode="creative"><b>Креатив</b>Инструменты, погода и цунами в твоих руках</button><button data-mode="survival"><b>Выживание</b>Еда, вода, тепло и только то, что добудешь сам</button></div></div></div>
 <script type="module" src="js/main.js"></script>
