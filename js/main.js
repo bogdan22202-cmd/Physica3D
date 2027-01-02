@@ -295,7 +295,7 @@ async function newIsland(seed, saved) {
   $('msg').textContent = saved ? 'Возвращаю твой остров' : 'Пускаю реки к морю';
   gpuStage='расчёт воды';
   const total = saved ? 24 : +(params.get('warm') || (recovery && N===512 ? 20 : N >= 512 ? 140 : 700)), ero = sim.erosion; sim.erosion = 0.15;
-  await warmGPU(renderer.getContext(),sim,total,recovery?1:4,loadingFrame,k=>{bar.style.width=60+40*k+'%';});
+  if(!sim.resumedFlow)await warmGPU(renderer.getContext(),sim,total,recovery?1:4,loadingFrame,k=>{bar.style.width=60+40*k+'%';});
   gpuStage='чтение рельефа';
   if (!saved) { const d = await sim.save(); if (d) { sim.ground = island.data = d.data; view.setIsland(sim, island); } } surgeUI(); /* камни и деревья встают на землю, которая уже улеглась */
   if (cache && !made) { const { ver: _, soil, data, veg, trees, bushes, rocks, springs, start, shore } = island; saveMade(key, { ver, soil, data: data.slice(), veg, trees: trees.map(({ h, d, ...t }) => t), bushes, rocks, springs, start, shore }, slot()).catch(() => {}); }

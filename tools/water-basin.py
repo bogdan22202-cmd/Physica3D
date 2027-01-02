@@ -47,7 +47,7 @@ const renderer = {setRenderTarget(){}, setClearColor(){}, clear(){}, render(){}}
 const data = new Float32Array(64*64*4);
 const sim = new Sim(renderer,64,{data,veg:data,soil:new Uint8Array(4),
     shore:{n:1,data:new Uint16Array(4)},springs:[]});
-console.log(JSON.stringify({WIND:sim.m.WIND.fragmentShader,FROST:sim.m.FROST.fragmentShader,LAUNCH:sim.m.LAUNCH.fragmentShader,LANDFILL:sim.m.LANDFILL.fragmentShader,LANDBED:sim.m.LANDBED.fragmentShader,CAST:sim.m.CAST.fragmentShader,ATLAS:sim.m.ATLAS.fragmentShader,PROBE:sim.m.PROBE.fragmentShader,EROSION:sim.m.EROSION.fragmentShader,STIR:sim.m.STIR.fragmentShader,WETMAP:sim.m.WETMAP.fragmentShader,BRUSH:sim.m.BRUSH.fragmentShader,FLUX:sim.m.FLUX.fragmentShader,WATER:sim.m.WATER.fragmentShader}));
+console.log(JSON.stringify({FLOW_LOAD:sim.m.FLOW_LOAD.fragmentShader,FLOW_STATE:sim.m.FLOW_STATE.fragmentShader,WIND:sim.m.WIND.fragmentShader,FROST:sim.m.FROST.fragmentShader,LAUNCH:sim.m.LAUNCH.fragmentShader,LANDFILL:sim.m.LANDFILL.fragmentShader,LANDBED:sim.m.LANDBED.fragmentShader,CAST:sim.m.CAST.fragmentShader,ATLAS:sim.m.ATLAS.fragmentShader,PROBE:sim.m.PROBE.fragmentShader,EROSION:sim.m.EROSION.fragmentShader,STIR:sim.m.STIR.fragmentShader,WETMAP:sim.m.WETMAP.fragmentShader,BRUSH:sim.m.BRUSH.fragmentShader,FLUX:sim.m.FLUX.fragmentShader,WATER:sim.m.WATER.fragmentShader}));
 """],cwd=Path(__file__).resolve().parents[1]))
 progs = {}
 for name, src in sources.items():
@@ -562,3 +562,36 @@ draw('WATER',[ab,vb],(40,0,60,.5),ocean=0,tA=base,tNative=base,tV=empty,tQ=qb,tS
 depth=read(ab)[:,:,1]
 assert depth.min()>=0 and abs(depth.sum(dtype=float)-40*N*N)<.02
 print('OK: two simultaneous sources, order, depth, volume')
+
+# Сдвиг над мокрым песком. Меняем только насыщение, материал или
+# ориентацию. Проверяем две стороны граней и баланс в замкнутой области.
+def loose_bank(wet,material=1,active=True,turn=False):
+    bed,soil,flow,cover=[zero.copy() for _ in range(4)]
+    bed[:,:,0]=10+np.minimum(np.abs(np.arange(N)-32),5)*1.6
+    bed[:,:,3]=5
+    if turn:
+        bed=bed.transpose(1,0,2).copy()
+    soil[:,:,material]=1
+    flow[:,:,3]=wet
+    cover[:,:,3]=float(active)
+    src=tex(bed)
+    draw('EROSION',[ab,vb],tA=src,tNative=src,tV=tex(flow),tG=tex(cover),
+         tSoil0=tex(soil),tSoil=empty,tDrift=empty,tSediment=empty,tWash=empty)
+    land=read(ab)
+    assert np.isfinite(land).all() and land[:,:,3].min()>=0
+    assert abs((land[:,:,0].astype(float)-bed[:,:,0]).sum())<.005
+    return land[32,32,0]-10
+wet_slide=loose_bank(1)
+assert wet_slide>loose_bank(0)>0
+assert loose_bank(1,0)==loose_bank(1,active=False)==0
+assert abs(wet_slide-loose_bank(1,turn=True))<1e-5
+print('OK: wet/dry sand, clay, no shock, rotated bank',wet_slide,loose_bank(0))
+q,v,slip=[zero.copy() for _ in range(3)]
+q[:,:,:2]=[12,-7]
+v[:,:,3]=.75
+slip[:,:,3]=.375
+draw('FLOW_STATE',[ab],tQ=tex(q),tV=tex(v),tG=tex(slip))
+assert np.allclose(read(ab),[12,-7,.75,.375])
+print('OK: checkpoint flow, moisture and slip')
+draw('FLOW_LOAD',[aa,vb],tA=base,tLog=ab)
+assert np.allclose(read(vb),[0,0,0,.75])

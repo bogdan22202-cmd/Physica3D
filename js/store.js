@@ -88,5 +88,5 @@ export function resample(d, N) {
       for(let c=0;c<4;c++)mud[(j*N+i)*4+c]=source[k+c];
     }
   }
-  const soil = d.soil && d.layer ? W === WORLD ? d.soil : Uint8Array.from(stretch(d.soil, 4, 1024, 1024, W, [0, 0, 0, 0])) : null; /* насыпанный грунт */ return { ...d, frost: frostGrid(d.frost,M,N,W), mud, soil, N, world: WORLD, moved: !same, data: conserveGrid(d.data, M, N, W), veg };
+  const soil = d.soil && d.layer ? W === WORLD ? d.soil : Uint8Array.from(stretch(d.soil, 4, 1024, 1024, W, [0, 0, 0, 0])) : null; /* насыпанный грунт */ return { ...d, flow:same?d.flow:undefined, frost: frostGrid(d.frost,M,N,W), mud, soil, N, world: WORLD, moved: !same, data: conserveGrid(d.data, M, N, W), veg };
 }
