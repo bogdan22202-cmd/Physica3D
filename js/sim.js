@@ -364,7 +364,10 @@ float slump(vec4 a,vec4 b,float dist,vec4 va,vec4 vb,vec3 ka,vec3 kb,float slip,
   float excess=max(0.,abs(dh)-dist*limitSlope*friction);
   // Даже при одновременной отдаче восьми соседям останется минимум 12%.
   float loose=max(0.,dh>0.?a.w:b.w);
-  return sign(dh)*min(excess*min(dt*2.2,mix(.10,.115,slip)),loose*.11);
+  // Опорный интервал 2/15 с. Для больших шагов сохраняем предел на грань.
+  // При дроблении шага уменьшаем и подвижность, и предел отдачи.
+  float fraction=clamp(dt*7.5,0.,1.);
+  return sign(dh)*fraction*min(excess*mix(.10,.115,slip),loose*.11);
 }
 `;
 // В правой половине карты вместо второй копии высоты храним
@@ -434,7 +437,9 @@ void main(){ ivec2 c=ivec2(gl_FragCoord.xy); vec4 a=rd(tA,c), g=rd(tG,c); if(a.x
     if(wave.z<=0.||wave.w>=2.+dt)break;
     float dist=length(wpos(c)-wave.xy)/wave.z;
     float arrival=max(0.,(dist-.46)/2.1);
-    if(arrival<=wave.w&&arrival>wave.w-dt){
+    // При первом расчёте возраст может быть ровно dt. Тогда
+    // эпицентр (arrival = 0) тоже принадлежит этому интервалу.
+    if(arrival<=wave.w&&(arrival>wave.w-dt||(arrival==0.&&wave.w<=dt))){
       float jolt=(1.-smoothstep(.7,3.,dist))*smoothstep(.55,1.,steep);
       // Водонасыщенный песок временно теряет опору даже при слабом толчке.
       float sand=ground(at(c)).g;
