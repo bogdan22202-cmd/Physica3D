@@ -46,12 +46,15 @@ function cloud(sim,f){
   return mesh;
 }
 export function drawEjecta(view,sim){
-  const f=sim.ejecta;
-  if(view.flight!==f){
-    const old=view.flightMesh;
-    if(old){view.scene.remove(old);old.geometry.dispose();old.material.dispose();}
-    view.flight=f;
-    view.flightMesh=f?view.add(view.scene,cloud(sim,f),3):null;
+  const meshes=view.flightMeshes ||= new Map();
+  for(const [f,mesh] of meshes)if(!sim.flights.includes(f)){
+    view.scene.remove(mesh);
+    mesh.geometry.dispose();
+    mesh.material.dispose();
+    meshes.delete(f);
   }
-  if(f)view.flightMesh.material.uniforms.age.value=sim.time-f.start;
+  for(const f of sim.flights){
+    if(!meshes.has(f))meshes.set(f,view.add(view.scene,cloud(sim,f),3));
+    meshes.get(f).material.uniforms.age.value=sim.time-f.start;
+  }
 }

@@ -53,3 +53,26 @@ export function settle(f,age){
     data[k+2]+=p.amount*p.stone;data[k+3]+=p.amount;
   }
 }
+
+// В снимок попадают только ещё не зачисленные порции. Координаты
+// привязаны к исходной сетке, поэтому сохраняем и её разрешение.
+export function saveFlights(sim){
+  return (sim.flights||[]).map(f=>({
+    x:f.x,z:f.z,size:f.size,N:sim.N,age:sim.time-f.start,
+    next:f.next,packets:f.packets.slice(f.index)
+  }));
+}
+export function regridFlight(f,N){
+  if(f.N===N)return f;
+  const scale=N/f.N;
+  const x=Math.floor(f.x*scale),z=Math.floor(f.z*scale);
+  const size=Math.min(N,Math.ceil(f.size*scale)+1);
+  const ox=Math.min(x,N-size),oz=Math.min(z,N-size);
+  const packets=f.packets.map(p=>{
+    const dx=Math.floor((f.x+p.dest%f.size+.5)*scale)-ox;
+    const dz=Math.floor((f.z+Math.floor(p.dest/f.size)+.5)*scale)-oz;
+    return {...p,x:(f.x+p.x+.5)*scale-.5-ox,z:(f.z+p.z+.5)*scale-.5-oz,
+      dest:dz*size+dx,amount:p.amount*scale*scale};
+  });
+  return {...f,x:ox,z:oz,N,size,packets};
+}

@@ -541,3 +541,24 @@ draw('FROST',[ab],tA=tex(pool),tLog=tex(ice),tV=empty)
 frost=read(ab)
 assert 0 < frost[32,32,0] < frost[32,42,0] < frost[0,0,0]
 print('OK: ice responds to distance from heat')
+# Два встречных импульса должны дать один и тот же результат
+# при перестановке источников. Никакой приток извне не разрешён.
+def pair(x):
+    p=progs['FLUX']
+    g.glUseProgram(p)
+    g.glUniform4f(g.glGetUniformLocation(p,b'uOlder[0]'),F(x),F(0),F(60),F(.5))
+    draw('FLUX',[qb],(-x,0,60,.5),ocean=0,tA=base,tV=empty,tQ=empty,tNative=base,tWind=empty,tShore=empty)
+    return read(qb)[:,:,:2].copy()
+left=pair(40)
+right=pair(-40)
+assert np.max(abs(left))>1
+assert np.allclose(left,right,atol=.001)
+assert np.max(abs(left))<=.25*L*L*40/(.04*L)+.01
+p=progs['WATER']
+g.glUseProgram(p)
+for key in [b'uHeat',b'uEarlier[0]']:
+    g.glUniform4f(g.glGetUniformLocation(p,key),F(0),F(0),F(0),F(0))
+draw('WATER',[ab,vb],(40,0,60,.5),ocean=0,tA=base,tNative=base,tV=empty,tQ=qb,tShore=empty)
+depth=read(ab)[:,:,1]
+assert depth.min()>=0 and abs(depth.sum(dtype=float)-40*N*N)<.02
+print('OK: two simultaneous sources, order, depth, volume')

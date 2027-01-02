@@ -65,3 +65,25 @@ restoreHeat(sim.u,saved);
 const snapshot=structuredClone(sim.manualState(true));
 const reloaded=new Sim(renderer,64,island,{manual:snapshot});
 assert.deepEqual(heatState(reloaded.u),saved);
+const {saveFlights,regridFlight,settle}=await import('../js/ejecta.js');
+const packets=[{amount:1,dest:0,time:.1},{amount:2,dest:8,time:2,x:0,z:1,sand:1,clay:0,stone:0}];
+for(const x of [0,61])sim.addFlight({x,z:61,size:3,packets,age:.2,next:.5});
+sim.flights[0].index=1;
+sim.restoreFronts([[0,0,60,.2],[120,0,60,20]]);
+const mid=structuredClone(sim.manualState(true));
+assert.equal(saveFlights(sim)[0].packets.length,1);
+const after=new Sim(renderer,64,island,{manual:mid});
+assert.equal(after.flights.length,2);
+assert.deepEqual(after.frontState(),sim.frontState());
+assert.equal(after.time-after.flights[0].start,.2);
+for(const N of [32,128]){
+  const flight=regridFlight(mid.flights[0],N);
+  assert.ok(flight.x>=0&&flight.z+flight.size<=N);
+  const f={...flight,index:0,data:new Float32Array(flight.size**2*4)};
+  settle(f,3);
+  const sum=f.data.reduce((s,t,i)=>s+(i%4===3?t:0),0);
+  assert.equal(sum*(64/N)**2,2);
+  settle(f,4);
+  assert.equal(f.data.reduce((s,t)=>s+t,0),0);
+}
+console.log('OK: два фронта, сохранение в полёте и смена сетки');

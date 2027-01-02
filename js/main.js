@@ -167,18 +167,20 @@ async function flow(progress) {
   if (!got) return; const R = got.data, D = island.data, top = (i, j) => { const k = (clamp(j, 0, M - 1) * M + clamp(i, 0, M - 1)) * 4; return R[k + 1] > 0.02 ? R[k] + R[k + 1] : -1e9; };
   for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) { const k = (j * N + i) * 4; if (D[k] < -0.5) continue; const a = i >> 1, b = j >> 1, u = i & 1 ? 1 : -1, v = j & 1 ? 1 : -1; let s = 0, w = 0; for (const [x, y, q] of [[a, b, 9], [a + u, b, 3], [a, b + v, 3], [a + u, b + v, 1]]) { const t = top(x, y); if (t > -1e8) { s += t * q; w += q; } } D[k + 1] = Math.max(D[k + 1], w > 5 ? Math.min(s / w - D[k], 6) : 0); }
 }
-let targeting=null, meteor=null, showMeteor=null;
+let targeting=null, meteor=null;
+const impacts=[],impactViews=[];
 function cancelTarget(){
   targeting=null;
   $('aimMode').hidden=true;
 }
 function stopImpact(){
-  cancelTarget();meteor=null;showMeteor?.(null);
+  cancelTarget();meteor=null;impacts.length=0;
+  for(const show of impactViews)show(null);
 }
 function chooseTarget(kind){
   if(!S.ready||life)return;
   if(targeting?.kind===kind)return cancelTarget();
-  if(kind!=='spawn'&&meteor)return tip('Дождись конца удара');
+  if(kind!=='spawn'&&impacts.length>=3)return tip('Уже идут три удара');
   resetInput();
   if(S.walk)setWalk(false,false);
   editor(false);fly=null;sound.start();$('menu').hidden=true;
@@ -204,15 +206,25 @@ async function targetPoint(px,py){
     }else{
       const energy=Number($('blastPower').value);
       meteor=req.kind==='blast'?blast(x,y,z,world.L,energy):trajectory(x,y,z,world.L,Math.random,energy);
-      showMeteor ||= meteorView(view);
+      impacts.push(meteor);
+      if(impactViews.length<impacts.length)impactViews.push(meteorView(view));
       tip(meteor.radial?'Взрыв · ×'+energy:'Метеорит · '+Math.round(meteor.angle*180/Math.PI)+'°');
     }
   }catch(e){console.error(e);tip('Не удалось выбрать точку');}
   finally{req.busy=false;}
 }
 function tickMeteor(dt){
-  const m=meteor;
-  if(!m)return;
+  if(!impacts.length)return;
+  for(let i=0;i<impacts.length;){
+    const m=impacts[i];
+    advanceImpact(m,dt);
+    if(m.time>2.2)impacts.splice(i,1);
+    else i++;
+  }
+  meteor=impacts.at(-1)||null;
+  for(let i=0;i<impactViews.length;i++)impactViews[i](impacts[i]||null);
+}
+function advanceImpact(m,dt){
   const before=m.time;
   m.time+=dt;
   if(before<0&&m.time>=0){
@@ -256,8 +268,7 @@ function tickMeteor(dt){
     }
     if(changed){sim.syncFelled();sim.markManual();}
   }
-  if(m.time>2.2)meteor=null;
-  showMeteor(meteor);
+
 }
 function originalSoil(x,z){
   const a=(x/WORLD+.5)*N-.5,b=(z/WORLD+.5)*N-.5,i=Math.floor(a),j=Math.floor(b);
@@ -1401,7 +1412,7 @@ $('textures').addEventListener('change', (e) => {
   });
 });
 $('gfx').value = tier; $('gfx').addEventListener('change', (e) => { recovery=false; store.set('gpuRecovery','0'); store.set('g4', e.target.value); store.set('gmax', ''); busy('Меняю графику', () => { // остров и вода остаются на месте, меняется только рисование
-  tier = +e.target.value; const old = view; view = new View(renderer, tier, hd); view.weather = old.weather; view.cam.position.copy(old.cam.position); view.cam.rotation.copy(old.cam.rotation); view.waves = old.waves; old.dispose(); view.setHour(hour); view.setIsland(sim, island); keepSpeed(); pace.log = new Speed(oldSpeed()); scale = 1; cuts = []; bad = 1; badT = -1e9; rest = 25000; goal = 16.7; ema = 16; resize(); tick(0.001); }); });
+  tier = +e.target.value; const old = view; view = new View(renderer, tier, hd); for(let i=0;i<impactViews.length;i++)impactViews[i]=meteorView(view); view.weather = old.weather; view.cam.position.copy(old.cam.position); view.cam.rotation.copy(old.cam.rotation); view.waves = old.waves; old.dispose(); view.setHour(hour); view.setIsland(sim, island); keepSpeed(); pace.log = new Speed(oldSpeed()); scale = 1; cuts = []; bad = 1; badT = -1e9; rest = 25000; goal = 16.7; ema = 16; resize(); tick(0.001); }); });
 async function busy(text, work) { if (!S.ready) return; S.ready = false; $('msg').textContent = text; $('bar').firstElementChild.style.width = '50%'; $('load').classList.remove('off'); await nextFrame(); await nextFrame(); if(graphicsError)return; try { await work(); if(graphicsError)return; renderer.getContext().finish(); last = performance.now(); scaleT = last + 1500; S.ready = true; $('load').classList.add('off'); } catch (e) { console.error(e); fail('Не получилось: ' + e.message); } }
 $('hour').addEventListener('input', (e) => { hour = +e.target.value; view.setHour(hour); hourUI(); }); $('hour').addEventListener('change', () => store.set('hour', hour));
 $('dayMinutes').value=dayMinutes; $('dayMinutes').addEventListener('change',e=>{dayMinutes=+e.target.value;store.set('dayMinutes',dayMinutes);});
