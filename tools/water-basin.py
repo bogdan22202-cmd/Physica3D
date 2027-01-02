@@ -85,7 +85,7 @@ def tex(a):
 
 
 
-def draw(name, outs, blast=None, ocean=1., **inputs):
+def draw(name, outs, blast=None, ocean=1., step=None, **inputs):
     p = progs[name]
     g.glUseProgram(p)
     loc = lambda s: g.glGetUniformLocation(p, s.encode())
@@ -102,6 +102,8 @@ def draw(name, outs, blast=None, ocean=1., **inputs):
         g.glUniform1i(loc('uTool'),9)
         for key,val in [('dt',.04*L),('uStone',1.18),('uR',r),('uAmt',26)]:
             g.glUniform1f(loc(key),F(val))
+    if step is not None:
+        g.glUniform1f(loc("dt"), F(step))
     for i, t in enumerate([empty, *inputs.values()]):
         g.glActiveTexture(33984 + i)
         g.glBindTexture(T, t)
@@ -595,3 +597,81 @@ assert np.allclose(read(ab),[12,-7,.75,.375])
 print('OK: checkpoint flow, moisture and slip')
 draw('FLOW_LOAD',[aa,vb],tA=base,tLog=ab)
 assert np.allclose(read(vb),[0,0,0,.75])
+
+# При возрасте ровно dt эпицентр учитывается только в первом интервале.
+gate=0
+ridge=zero.copy()
+ridge[:,:,0]=18
+ridge[32,32,0]=24
+ridge[:,:,3]=4
+summit=tex(ridge)
+for age,trigger in ((1/15,True),(2/15,False)):
+    draw('EROSION',[ab,vb],(.5*L,.5*L,55,age),ocean=0,step=1/15,
+         tA=summit,tNative=summit,tV=empty,tG=empty,tSoil0=empty,
+         tSoil=empty,tDrift=empty,tSediment=empty,tWash=empty)
+    assert (read(vb)[32,32,3]>.9)==trigger
+
+# Один и тот же бассейн. Начало импульса задаётся целым номером
+# тика 1/30 с, чтобы не накапливать ошибку времени в разных прогонах.
+def bank_run(water_ticks, soil_ticks, width):
+    z,x=np.indices((N,N))-32
+    bank=np.maximum(0,abs(x)-width-np.clip((abs(z)-4)*.36,0,3))
+    bed=zero.copy()
+    bed[:,:,0]=18-.015*z+np.minimum(bank,6)*1.59
+    bed[:,:,1]=np.maximum(0,1.2-1.59*bank)
+    bed[:,:,3]=4
+    soil=zero.copy()
+    soil[:,:,1]=1
+    wet=zero.copy()
+    wet[:,:,3]=(abs(z)<=4)&(bank<7)
+    native,material=tex(bed),tex(soil)
+    a,b,q,qb,v,vb,cover,cb,top,tb=[tex(t) for t in (bed,zero,zero,zero,wet,zero,zero,zero,zero,zero)]
+    def apply(name, out, ticks, **inputs):
+        p=progs[name]
+        g.glUseProgram(p)
+        g.glUniform1f(g.glGetUniformLocation(p,b'uEro'),F(0))
+        waves=[(dx,0,27.5,(t-start)/30) for start,dx in ((72,12.5),(24,-7.5)) if t>start]
+        g.glUniform4f(g.glGetUniformLocation(p,b'uOlder[0]'),*map(F,waves[1] if len(waves)>1 else (0,0,0,0)))
+        draw(name,out,waves[0] if waves else None,ocean=0,step=ticks/30,tA=a,tV=v,tNative=native,**inputs)
+    for t in range(water_ticks,361,water_ticks):
+        apply('FLUX',[qb],water_ticks,tQ=q,tWind=empty,tShore=empty)
+        apply('WATER',[b,vb],water_ticks,tQ=qb,tShore=empty,tSrc=empty,tSoil0=empty,tSoil=empty)
+        a,b,v,vb,q,qb=b,a,vb,v,qb,q
+        if t%soil_ticks==0:
+            args=dict(tG=cover,tSoil0=material,tSoil=top)
+            apply('STIR',[tb],soil_ticks,**args)
+            apply('EROSION',[b,cb],soil_ticks,tDrift=empty,tSediment=empty,tWash=empty,**args)
+            a,b,cover,cb,top,tb=b,a,cb,cover,tb,top
+    final=read(a)
+    change=final.astype(float)-bed
+    assert np.isfinite(final).all() and final[:,:,1].min()>=0
+    assert final[:,:,3].min()>=0 and abs(change[:,:,0].sum())<.05
+    rise=change[28:37,32,0].sum()*L**2
+    print('bank',width,water_ticks,soil_ticks,'rise m3',round(rise,3),'center',round(change[32,32,0],3),'water delta',round(change[:,:,1].sum()*L**2,3))
+    if (width,water_ticks,soil_ticks)==(2,2,4):
+        # Изолируем перелив через уже сложившийся неподвижный завал.
+        inflow=zero.copy()
+        inflow[21:24,30:35,0]=.5
+        source=tex(inflow)
+        for t in range(362,961,2):
+            draw('FLUX',[qb],ocean=0,tA=a,tNative=native,tV=v,tQ=q,tWind=empty,tShore=empty)
+            draw('WATER',[b,vb],ocean=0,tA=a,tNative=native,tV=v,tQ=qb,tShore=empty,
+                 tSrc=source,tSoil0=empty,tSoil=empty)
+            a,b,v,vb,q,qb=b,a,vb,v,qb,q
+            if t in (660,960):
+                depth=read(a)[32,32,1]
+                discharge=read(q)[32,30:35,1].sum()
+                print('overflow',t/30,depth,discharge)
+                if t==660:
+                    assert depth<.01 and abs(discharge)<.1
+                else:
+                    assert depth>.5 and discharge>10
+    return rise
+
+
+for width in (0,2):
+    base,coarse,medium,fine=[bank_run(w,s,width) for w,s in ((2,4),(1,4),(1,2),(1,1))]
+    deposits=[coarse,medium,fine]
+    assert min(base,*deposits)>0
+    assert max(deposits)-min(deposits)<.025*max(deposits)
+    assert abs(base-coarse)<.08*base
