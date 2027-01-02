@@ -292,6 +292,7 @@ export function* growing(cave, seed, env, want = 12) {
       }
       return Math.min(r+n+rim-hyp(a-x,Math.max(0,e),c-z),b-y-shelf-.12*noise(a*.7,3,c*.7)); }, true, false);
     const path = [], halls = []; let px = x - dx * 1.5, pz = z - dz * 1.5, py = y - 0.35, h = Math.atan2(dz, dx), bend = 0, len = 45 + R() * 75; const next = 18 + R() * 12;
+    let grand=false;
     const walk = (px, py, pz, h, len, base, side) => { let hall = side ? 9 + R() * 8 : next; for (let i = 0; i < len; i++) {
       const cover = H(px, pz) - py; if (i > 7 && cover < 3.4 + Math.min(2.2, (i - 8) * 0.2) || py < -14) break; const mouth = !side && i < 6; bend = clamp(bend + (R() - 0.5) * 0.16, -0.11, 0.11); if (cover < 13 && !mouth) { const e = 7, l = H(px + Math.cos(h - 0.6) * e, pz + Math.sin(h - 0.6) * e), r = H(px + Math.cos(h + 0.6) * e, pz + Math.sin(h + 0.6) * e); bend = clamp(bend + (r > l ? 0.09 : -0.09), -0.13, 0.13); } /* держимся вглубь горы */ if (!mouth) h += bend; const fall = mouth ? 0.02 : -0.10 - 0.16 * R() * (i > 14 ? 1.6 : 1); px += Math.cos(h); pz += Math.sin(h); py += fall;
       if (!env.dry(px, pz) && H(px, pz) - py < 9) break; // Ширина трещины и высота свода меняются независимо.
@@ -306,7 +307,23 @@ export function* growing(cave, seed, env, want = 12) {
         dig(px-Math.sin(h)*offset,py+.24,pz+Math.cos(h)*offset,
           1.05+.65*pocket,1.6+1.3*pocket);
       } path.push({ x: px, y: py, z: pz, r });
-      if (i > hall && H(px, pz) - py > 11) { hall = i + 24 + R() * 20; const q = 3.4 + R() * 2.2; dig(px, py - 0.5, pz, q, 3.6 + R() * 2.2); halls.push({ x: px, y: py - 0.5, z: pz, r: q }); if (!side && R() < 0.75) walk(px, py - 0.2, pz, h + (R() < 0.5 ? 1 : -1) * (0.9 + R() * 0.7), 16 + R() * 26, 1.25, true); }
+      if (i > hall && H(px, pz) - py > 11) { hall = i + 24 + R() * 20; let q = 3.4 + R() * 2.2, height=3.6+R()*2.2;
+        // Один просторный зал на основном пути. Проверяем толщину кровли
+        // по всей площади, чтобы не срезать склон и дно водоёма.
+        if(!side&&!grand&&cover>16){
+          const radius=8.5+3.5*(q-3.4)/2.2;
+          let roof=cover;
+          for(let a=-Math.ceil(radius);a<=radius;a+=2)
+            for(let b=-Math.ceil(radius);b<=radius;b+=2)
+              if(a*a+b*b<=(radius+1)**2)roof=Math.min(roof,H(px+a,pz+b)-py);
+          if(roof>radius+4){
+            q=radius;height=Math.min(roof-3,radius+1.5);grand=true;
+            // Слепой вертикальный ствол у боковой стены.
+            const ax=px-Math.sin(h)*q*.66,az=pz+Math.cos(h)*q*.66;
+            dig(ax,py-6,az,2.1,8);
+          }
+        }
+        dig(px, py - 0.5, pz, q, height); halls.push({ x: px, y: py - 0.5, z: pz, r: q }); if (!side && R() < 0.75) walk(px, py - 0.2, pz, h + (R() < 0.5 ? 1 : -1) * (0.9 + R() * 0.7), 16 + R() * 26, 1.25, true); }
     } return [px, py, pz]; };
     walk(px, py, pz, h, len, 1.45, false); if (path.length < 38) continue; cave.lazy = true; let A = 1e9, B = -1e9, C = 1e9, D = -1e9; for (const q of ops) { real(...q); A = Math.min(A, q[0] - q[3]); B = Math.max(B, q[0] + q[3]); C = Math.min(C, q[2] - q[3]); D = Math.max(D, q[2] + q[3]); } cave.lazy = false; cave.columns(Math.floor(A - 2), Math.floor(C - 2), Math.ceil(B + 2), Math.ceil(D + 2)); const low = halls.length ? halls.reduce((a, b) => b.y < a.y ? b : a) : null;
     if (low && low.y > 1 && R() < 0.7) { const Y = low.y - 1.5; real(low.x, Y, low.z, low.r * 0.72, 2.4); for (let i = Math.floor(low.x - low.r); i <= low.x + low.r; i++) for (let k = Math.floor(low.z - low.r); k <= low.z + low.r; k++) for (const c of cave.cols.get(ck(i, k)) || []) if (c.f < low.y - 0.3 && c.f > Y - 1) { c.w = low.y - 0.25 - c.f; } }

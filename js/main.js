@@ -1,5 +1,5 @@
 import {atlas} from './atlas.js';
-import {blast,shock} from './blast.js';
+import {blast,shock,transmission} from './blast.js';
 import {trajectory,meteorView,range,shockRadius} from './meteor.js';
 import {startGraphics,lightURL,warmGPU,recoveryGrid,recoveryDpr} from './graphics.js';
 import {bins,rocks} from './geology.js';
@@ -150,7 +150,7 @@ function boot() {
   view = new View(renderer, tier, hd); const mode = params.get('weather') || (params.has('seed') ? 'clear' : store.get('weather') || 'auto'); view.weather.set(KINDS[mode] ? mode : 'auto'); $('sky').value = view.weather.mode; view.setHour(hour); hourUI(); resize(); return true;
 }
 // Увеличь GEN, если поменялась генерация: нетронутые острова тогда создаются заново, а не берутся из сохранения
-const GEN = 8;
+const GEN = 9;
 function make(n, seed, ver) { // в отдельном потоке, а если браузер его не даёт, то здесь же
   return new Promise((ok) => { let w; const here = () => { w?.terminate(); ok(generateIsland(n, seed, ver)); }; try { w = new Worker(new URL('./maker.js', import.meta.url), { type: 'module' }); w.onmessage = (e) => { w.terminate(); ok(e.data); }; w.onerror = here; w.postMessage({ N: n, seed, ver }); } catch { here(); } });
 }
@@ -248,7 +248,7 @@ function tickMeteor(dt){
       if(dist>radius)break;
       m.front.pop();
       if(sim.felled.has(treeKey(t)) || sim.timber.length>=MAX_TIMBER)continue;
-      const force=(1-dist/(2.5*m.radius))/Math.sqrt(Math.max(.55,t.s));
+      const force=transmission(m,t,treeBase(t))*(1-dist/(2.5*m.radius))/Math.sqrt(Math.max(.55,t.s));
       if(force<.25)continue;
       const yaw=Math.atan2(t.z-m.z,t.x-m.x),b=fallingTree(t,treeBase(t),yaw);
       b.omega=.5+force*2;

@@ -47,7 +47,7 @@ const renderer = {setRenderTarget(){}, setClearColor(){}, clear(){}, render(){}}
 const data = new Float32Array(64*64*4);
 const sim = new Sim(renderer,64,{data,veg:data,soil:new Uint8Array(4),
     shore:{n:1,data:new Uint16Array(4)},springs:[]});
-console.log(JSON.stringify({LAUNCH:sim.m.LAUNCH.fragmentShader,LANDFILL:sim.m.LANDFILL.fragmentShader,LANDBED:sim.m.LANDBED.fragmentShader,CAST:sim.m.CAST.fragmentShader,ATLAS:sim.m.ATLAS.fragmentShader,PROBE:sim.m.PROBE.fragmentShader,EROSION:sim.m.EROSION.fragmentShader,STIR:sim.m.STIR.fragmentShader,WETMAP:sim.m.WETMAP.fragmentShader,BRUSH:sim.m.BRUSH.fragmentShader,FLUX:sim.m.FLUX.fragmentShader,WATER:sim.m.WATER.fragmentShader}));
+console.log(JSON.stringify({WIND:sim.m.WIND.fragmentShader,FROST:sim.m.FROST.fragmentShader,LAUNCH:sim.m.LAUNCH.fragmentShader,LANDFILL:sim.m.LANDFILL.fragmentShader,LANDBED:sim.m.LANDBED.fragmentShader,CAST:sim.m.CAST.fragmentShader,ATLAS:sim.m.ATLAS.fragmentShader,PROBE:sim.m.PROBE.fragmentShader,EROSION:sim.m.EROSION.fragmentShader,STIR:sim.m.STIR.fragmentShader,WETMAP:sim.m.WETMAP.fragmentShader,BRUSH:sim.m.BRUSH.fragmentShader,FLUX:sim.m.FLUX.fragmentShader,WATER:sim.m.WATER.fragmentShader}));
 """],cwd=Path(__file__).resolve().parents[1]))
 progs = {}
 for name, src in sources.items():
@@ -451,14 +451,15 @@ assert residual(165)==0
 # Проверка, что экран карты читает настоящий вектор скорости и ветер.
 velocity, wind = zero.copy(), zero.copy()
 velocity[:,:,:2] = [3,-2]
+velocity[:,:,3] = .75
 wind[:,:,:2] = [-.5,.25]
 p = progs['ATLAS']
 g.glUseProgram(p)
 g.glUniform4f(g.glGetUniformLocation(p,b'uWind'),F(0),F(0),F(2),F(0))
-draw('ATLAS',[ab],tA=base,tV=tex(velocity),tWind=tex(wind))
+draw('ATLAS',[ab],tA=base,tV=tex(velocity),tWind=tex(wind),tSoil=empty,tSoil0=empty,tG=empty)
 data = read(ab)
 assert np.allclose(data[32,10],[-40,40,3,-2])
-assert np.allclose(data[32,50],[-40,40,-1,.5])
+assert np.allclose(data[32,50],[.75,3,-1,.5])
 
 # Выделенный камням объём вычитается из вала. На нём остаётся смесь
 # песка и раздробленной породы. Вне зоны удара слой не меняется.
@@ -515,3 +516,28 @@ assert .999 < heated[32,32] < steam(1,10)[32,32] < 1
 assert heated[0,0] == 1 and steam(1,30)[32,32] == 1
 assert steam(.00001,1)[32,32] == 0 and steam(0,1).max() == 0
 print('OK: local evaporation, cooling, thin film and dry bed')
+# Второй очаг не обрывает испарение над первым.
+p = progs['WATER']
+g.glUseProgram(p)
+g.glUniform4f(g.glGetUniformLocation(p,b'uEarlier[0]'),F(0),F(0),F(60),F(4))
+assert steam(1,1)[32,32] < heated[32,32]
+# На склоне с влажным песком проверяем индекс грунта и превышение порога.
+hill, sand = zero.copy(), zero.copy()
+hill[32,:,0],hill[32,:,3] = 8,3
+sand[:,:,1] = 1
+draw('ATLAS',[ab],tA=tex(hill),tV=tex(velocity),tWind=empty,tSoil=empty,tSoil0=tex(sand),tG=empty)
+assert 1.5 <= read(ab)[32,50,1] < 2
+print('OK: overlapping heat, unstable sand')
+# Шаг таяния в тёплом кольце за пределами механического пролома.
+ice=zero.copy()
+ice[:,:,0],ice[:,:,2]=1,1
+pool=zero.copy()
+pool[:,:,1]=1
+p=progs['FROST']
+g.glUseProgram(p)
+g.glUniform1f(g.glGetUniformLocation(p,b'uDt'),F(.2))
+g.glUniform4f(g.glGetUniformLocation(p,b'uHeat'),F(0),F(0),F(60),F(2))
+draw('FROST',[ab],tA=tex(pool),tLog=tex(ice),tV=empty)
+frost=read(ab)
+assert 0 < frost[32,32,0] < frost[32,42,0] < frost[0,0,0]
+print('OK: ice responds to distance from heat')

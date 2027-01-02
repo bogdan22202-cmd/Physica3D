@@ -28,7 +28,7 @@ export function partBox(p){
   return b(Math.min(p.x,p.bx)-.11,Math.min(p.y,p.by)-T_,Math.min(p.z,p.bz)-.11,Math.max(p.x,p.bx)+.11,Math.max(p.y,p.by)+T_,Math.max(p.z,p.bz)+.11);
 }
 // Луч в коробку: расстояние и грань, в которую он попал
-function rayBox(box,o,d,reach){
+export function rayBox(box,o,d,reach){
   let lo=0,hi=reach,n=null;for(const k of ['x','y','z']){
     if(Math.abs(d[k])<1e-7){if(o[k]<box.lo[k]||o[k]>box.hi[k])return null;continue;}
     const u=(box.lo[k]-o[k])/d[k],v=(box.hi[k]-o[k])/d[k],a=Math.min(u,v);if(a>lo){lo=a;n=k;}hi=Math.min(hi,Math.max(u,v));if(lo>hi)return null;
@@ -136,10 +136,11 @@ export function solids(p){
   const b=partBox(p);if(p.kind!=='door'||!p.open)return [b];const k=p.ax==='x'?'x':'z';
   return [[b.lo[k],p[k]-.5],[p[k]+.5,b.hi[k]]].map(([u,v])=>({lo:{...b.lo,[k]:u},hi:{...b.hi,[k]:v}}));
 }
-export function collideParts(parts,from,p,R=.27,tall=1.62){
+export function collideParts(parts,from,p,R=.27,tall=1.62,onContact){
   for(const part of parts){if(part.kind==='deck'||part.kind==='anchor'||part.kind==='oar'||Math.abs(part.x-p.x)>3||Math.abs(part.z-p.z)>3)continue;for(const b of solids(part)){if(p.y>=b.hi.y-.05||p.y+tall<=b.lo.y)continue;
     const r=part.kind==='door'&&part.open?Math.min(R,.24):R,loX=b.lo.x-r,hiX=b.hi.x+r,loZ=b.lo.z-r,hiZ=b.hi.z+r;
     if(p.x<loX||p.x>hiX||p.z<loZ||p.z>hiZ)continue;
+    onContact?.(part);
     if(from.x<=loX)p.x=loX;else if(from.x>=hiX)p.x=hiX;else if(from.z<=loZ)p.z=loZ;else if(from.z>=hiZ)p.z=hiZ;
     else {const e=[p.x-loX,hiX-p.x,p.z-loZ,hiZ-p.z],i=e.indexOf(Math.min(...e));if(i===0)p.x=loX;else if(i===1)p.x=hiX;else if(i===2)p.z=loZ;else p.z=hiZ;}
   }}

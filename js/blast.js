@@ -1,3 +1,4 @@
+import {solids,rayBox} from './build.js';
 // Игровая энергия относительно стандартного удара. Радиус растёт как кубический корень.
 import {fromRock, MAX_STONES, radius, half} from './stones.js';
 export function blast(x,y,z,cell,energy=1){
@@ -25,7 +26,7 @@ export function shock(sim,m,rocks,reach){
   for(const b of sim.stones){
     const d=distance(b);
     if(!crossed(d)||b.state==='carried'||m.launched?.has(b))continue;
-    const k=strength(m,d);
+    const k=strength(m,d)*transmission(m,b);
     if(k>.06){kick(b,m,k);changed=true;}
   }
   if(!m.nearby){
@@ -41,14 +42,15 @@ export function shock(sim,m,rocks,reach){
     const {t,i,d}=m.nearby.pop(),id=sim.rockIds[i];
     if(sim.taken.has(id)||sim.stones.length>=MAX_STONES-8)continue;
     const y=sim.rockPos?.[4*i+2],b=fromRock(t,'s'+id,y>-900?y:m.y);
-    kick(b,m,strength(m,d));sim.taken.add(id);sim.stones.push(b);taken=changed=true;
+    const impulse=strength(m,d)*transmission(m,b);if(impulse<=.1)continue;
+    kick(b,m,impulse);sim.taken.add(id);sim.stones.push(b);taken=changed=true;
   }
   if(taken)sim.syncTaken();
   if(changed)sim.stonesVersion++;
   for(const p of [...sim.parts]){
     const d=distance(p);
     if(!crossed(d))continue;
-    const k=strength(m,d),resistance=p.mat==='rock'?.8:p.mat==='log'?.48:.29;
+    const k=strength(m,d)*transmission(m,p),resistance=p.mat==='rock'?.8:p.mat==='log'?.48:.29;
     if(k>resistance){
       const v=k*30/Math.max(d,.1);
       sim.removePart(p,{vx:(p.x-m.x)*v,vz:(p.z-m.z)*v});
@@ -78,4 +80,36 @@ export function chips(sim,m,ground,loose,cell){
   }
   if(volume)sim.stonesVersion++;
   return volume/(cell*cell);
+}
+
+// Оцениваем экранирование по рельефу до выемки кратера.
+// Часть импульса огибает препятствие. Стена не экранирует саму себя.
+export function transmission(m,p,y=p.y){
+  const s=m.shield;
+  if(!s)return 1;
+  const dx=p.x-m.x,dz=p.z-m.z,dy=(Number.isFinite(y)?y:m.y)-m.y;
+  const d=Math.hypot(dx,dz);
+  let k=1;
+  for(let l=s.L;l<d-s.L*.5;l+=s.L*.75){
+    const t=l/d,x=Math.floor((m.x+dx*t)/s.L)+s.i,z=Math.floor((m.z+dz*t)/s.L)+s.j;
+    if(x<0||z<0||x>=s.size||z>=s.size)continue;
+    const over=s.surface[4*(x+z*s.size)]-(m.y+1+dy*t);
+    if(over>0)k=Math.min(k,.16+.84*Math.exp(-over*.26));
+  }
+  if(d>1&&s.walls.length){
+    const o={x:m.x,y:m.y+1,z:m.z},dir={x:dx/d,y:dy/d,z:dz/d};
+    for(const w of s.walls)if(w.part!==p&&rayBox(w.box,o,dir,d-.2)){
+      k*=w.part.mat==='rock'?.32:.61;
+      break;
+    }
+  }
+  return k;
+}
+export function shield(m,parts,surface,size,L,i,j){
+  const walls=[];
+  for(const part of parts){
+    if(!['panel','door','dam'].includes(part.kind)||Math.hypot(part.x-m.x,part.z-m.z)>2.5*m.radius)continue;
+    for(const box of solids(part))walls.push({box,part});
+  }
+  m.shield={walls,surface,size,L,i,j};
 }

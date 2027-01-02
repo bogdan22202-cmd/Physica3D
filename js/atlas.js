@@ -10,18 +10,21 @@ export function atlas(drawState){
   box.innerHTML='<div style="display:flex;flex-wrap:wrap;gap:4px"></div><canvas width="768" height="768" style="position:static;height:auto;display:block;width:100%;margin:8px auto"></canvas><small></small>';
   document.body.append(box);
   const canvas=box.querySelector('canvas'),ctx=canvas.getContext('2d'),note=box.querySelector('small');
-  const layers=['Остров','Ветер','Температура','Течения'];
+  const layers=['Остров','Ветер','Температура','Течения','Влажность','Геология','Устойчивость'];
   let layer=0,timer,busy=false,target;
   const buffer=new Float32Array(N*N*8);
   const buttons=[...layers,'Закрыть'].map((label,i)=>{
     const b=document.createElement('button');
     b.textContent=label;b.style.cssText='font-size:13px;padding:6px;flex:1';
-    b.onclick=()=>{if(i===4)box.close();else{layer=i;refresh();}};
+    b.onclick=()=>{if(i===layers.length)box.close();else{layer=i;refresh();}};
     box.firstChild.append(b);return b;
   });
   const legends=['Высота суши и глубина воды','Местный ветер · длиннее стрелка — сильнее ветер',
     'Оценка воздуха · синий −20 °C · зелёный 5 °C · красный 30 °C',
-    'Скорость воды · длиннее стрелка — быстрее поток'];
+    'Скорость воды · длиннее стрелка — быстрее поток',
+    'Влажность поверхности · охра — сухо, синий — насыщение',
+    'Глина — рыжая, песок — жёлтый, галька — серая, порода — фиолетовая',
+    'Склон · зелёный — устойчив, жёлтый — близок к пределу, красный — возможен сдвиг'];
   async function refresh(){
     const state=drawState();
     if(!state){box.close();return;}
@@ -42,7 +45,16 @@ export function atlas(drawState){
       for(let y=0;y<N;y++)for(let x=0;x<N;x++){
         const j=(y*2*N+x)*4,h=buffer[j],d=buffer[j+1],water=d>.04;
         const z=(y+.5-N/2)*WORLD/N,u=(x+.5-N/2)*WORLD/N;
-        if(layer===2){
+        const k=j+N*4,code=buffer[k+1];
+        if(layer===4){
+          const w=Math.min(1,Math.max(0,buffer[k]));
+          ctx.fillStyle='rgb('+Math.round(210-182*w)+','+Math.round(161-58*w)+','+Math.round(77+133*w)+')';
+        }else if(layer===5){
+          ctx.fillStyle=['#bd6039','#efcd75','#999eae','#594675'][Math.floor(code)];
+        }else if(layer===6){
+          const ratio=(code%1)*2;
+          ctx.fillStyle=ratio>=1?'#ef4731':ratio>=.78?'#fbbf45':water?'#225964':'#368359';
+        }else if(layer===2){
           let sea=0,hollow=0;
           for(const [dx,dy] of [[0,1],[1,0],[0,-1],[-1,0]]){
             if(H(x+dx*6,y+dy*6)<0)sea+=.25;

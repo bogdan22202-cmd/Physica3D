@@ -20,6 +20,18 @@ const HOW = { rain: [3, 420, 680], storm: [4, 560, 950] }; const VAPOUR = { summ
 const step = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 export const advanceHour = (hour, seconds, dayMinutes) => (hour + seconds * 24 / (dayMinutes * 60)) % 24;
 const ease = (a, b, k) => a + (b - a) * k;
+// Крупные облака отклоняются у хребта слабее приземного потока.
+// Два склона поперёк ветра определяют, с какой стороны проход ниже.
+export function driftCloud(c,ground,wx,wz,travel){
+  const span=Math.max(80,c.r*.45),x=c.x+span*wx,z=c.z+span*wz;
+  const left=ground(x-span*wz,z+span*wx),right=ground(x+span*wz,z-span*wx);
+  const rise=Math.max(0,ground(x,z)-ground(c.x,c.z));
+  const block=step(5,95,rise);
+  const side=block*Math.tanh((right-left)/60)*.38;
+  const along=1-.22*block;
+  c.x+=travel*(wx*along-wz*side);
+  c.z+=travel*(wz*along+wx*side);
+}
 export class Weather {
   constructor(mode = 'auto', kind = 'clear') {
     this.mode = mode; this.kind = mode === 'auto' ? kind : mode; this.t = Math.random() * 400; this.left = 100; this.angle = 0; this.vec = new T.Vector4(1, 0, 1, 0); this.offset = new T.Vector2(); this.gust = 1;
@@ -39,7 +51,7 @@ export class Weather {
     const how = HOW[this.kind], auto = this.mode === 'auto', L = this.cells, D = this.vec, n = Math.hypot(D.x, D.y) || 1, wx = D.x / n, wz = D.y / n, sp = v * 0.32, air = VAPOUR[this.season] ?? 1;
     const past = (c) => (c.x - this.focus.x) * wx + (c.z - this.focus.z) * wz;
     for (const c of L) {
-      c.x += wx * sp * dt; c.z += wz * sp * dt; c.t += dt; const h = this.ground(c.x, c.z), lift = step(20, 150, Math.max(h, this.ground(c.x + wx * c.r * 0.7, c.z + wz * c.r * 0.7)));
+      driftCloud(c,this.ground,wx,wz,sp*dt); c.t += dt; const h = this.ground(c.x, c.z), lift = step(20, 150, Math.max(h, this.ground(c.x + wx * c.r * 0.7, c.z + wz * c.r * 0.7)));
       if (c.on && !c.wet && h < 0) c.w = Math.min(1.3, c.w + dt * air * (0.5 + 0.5 * this.wind) / 420); // испарение с моря
       if (c.on && !c.wet && c.w > 1 - 0.4 * lift) { c.wet = true; if (auto && !how) { this.kind = c.w > 1.02 || air > 1.2 && Math.random() < 0.4 ? 'storm' : 'rain'; this.left = 200 + Math.random() * 200; this.rush = 0; } }
       if (c.wet) c.w -= dt * (0.7 + 0.6 * lift) * c.p / (this.kind === 'storm' ? 300 : 420); // так долго льёт одна туча
