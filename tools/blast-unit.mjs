@@ -38,3 +38,11 @@ const group={stones:Array.from({length:45},()=>({state:'move'}))};
 const seen=new Set();
 for(let i=0;i<3;i++)for(const rock of Sim.prototype.probeStones.call(group))seen.add(rock);
 assert.equal(seen.size,45);
+
+const elevated={...rock,x:10,y:60,vx:0,vy:0,vz:0};
+const pulse=blast(0,0,0,5);
+const hill={...sim,stones:[elevated],nRocks:0,parts:[]};
+shock(hill,pulse,[],50);
+assert.equal(elevated.vy,0);
+shock(hill,pulse,[],65);
+assert.ok(elevated.vy>0);

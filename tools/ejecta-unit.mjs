@@ -11,7 +11,7 @@ const packets=launch(m,n,L,soil,surface);
 assert.equal(packets.length,8);
 for(const p of packets){
   assert.ok(p.dest!==k/4&&p.dest>=0&&p.dest<n*n);
-  assert.ok(p.time>0&&Math.abs(p.time-2*p.vy/9.81)<.17);
+  assert.ok(p.time>0&&Math.abs(p.y+p.vy*p.time-4.905*p.time**2-15)<.015);
 }
 const f={packets,index:0,data:new Float32Array(soil.length)};
 settle(f,0);

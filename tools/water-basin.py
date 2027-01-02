@@ -445,7 +445,8 @@ def residual(age):
     return read(ab)[32,32,1]-40
 assert residual(27.9)==residual(28.1)==1
 assert 0 < residual(66) < residual(55) < 1
-assert residual(72)==0
+assert .97 < residual(72) < residual(66)
+assert residual(165)==0
 
 # Проверка, что экран карты читает настоящий вектор скорости и ветер.
 velocity, wind = zero.copy(), zero.copy()
@@ -498,3 +499,19 @@ for name,outs in [('LANDFILL',[aa,veg]),('LANDBED',[qb])]:
 assert abs((read(aa)[:,:,0].astype(float)-25).sum()+.6)<.002
 assert abs(read(qb)[:,:,3].sum(dtype=float)-mass)<.002
 print('OK: airborne and landed volume', mass*L**2)
+
+# Локальное испарение над горячей породой, без обмена с океаном.
+def steam(depth, age):
+    water = zero.copy()
+    water[:,:,1] = depth
+    source = tex(water)
+    p = progs['WATER']
+    g.glUseProgram(p)
+    g.glUniform4f(g.glGetUniformLocation(p,b'uHeat'),F(0),F(0),F(60),F(age))
+    draw('WATER',[ab,vb],ocean=0,tA=source,tNative=source,tQ=empty,tV=empty,tShore=empty)
+    return read(ab)[:,:,1]
+heated = steam(1,1)
+assert .999 < heated[32,32] < steam(1,10)[32,32] < 1
+assert heated[0,0] == 1 and steam(1,30)[32,32] == 1
+assert steam(.00001,1)[32,32] == 0 and steam(0,1).max() == 0
+print('OK: local evaporation, cooling, thin film and dry bed')

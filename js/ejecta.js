@@ -23,7 +23,19 @@ export function launch(m, size, L, soil, surface){
         const a=Math.round(x+vx*t/L),b=Math.round(z+vz*t/L);
         if(a<0||a>=size||b<0||b>=size)break;
         dest=b*size+a;time=t;
-        if(y+vy*t-gravity*t*t*.5<=surface[4*dest])break;
+        if(y+vy*t-gravity*t*t*.5<=surface[4*dest]){
+          // Уточняем первый контакт внутри шага, включая вход в стену.
+          let lo=t-interval,hi=t;
+          for(let step=0;step<9;step++){
+            const mid=(lo+hi)*.5;
+            const cell=Math.round(z+vz*mid/L)*size+Math.round(x+vx*mid/L);
+            if(y+vy*mid-gravity*mid*mid*.5<=surface[4*cell]){
+              hi=mid;dest=cell;
+            }else lo=mid;
+          }
+          time=hi;
+          break;
+        }
       }
       packets.push({x,z,y,vx,vy,vz,time,dest,clay,sand,stone,amount:amount/n});
     }

@@ -1,3 +1,4 @@
+import {HEAT} from './heat.js';
 import {SHORE_GLSL} from './shore.js';
 import {GEO_GLSL} from './geology.js';
 import { EARTH_GLSL } from './earth.js';
@@ -268,7 +269,7 @@ void main(){ vA=0.; vM=0.; vU=position.xy; gl_Position=vec4(2.,2.,2.,1.); float 
   ivec2 c=ivec2(uv*float(N)); float sl=texelFetch(tG,c,0).w; vec4 H=mix(texelFetch(tHa,c,0),texelFetch(tH,c,0),uMix), b=mix(textureLod(s1a,uv,0.),textureLod(s1,uv,0.),uMix); vec4 v4=mix(textureLod(s2a,uv,0.),textureLod(s2,uv,0.),uMix); vec2 v=v4.xy, g=textureLod(s0,uv,0.).xy; float sp=length(v), wet=smoothstep(4.5,8.,sp)*smoothstep(.25,.7,b.z)*smoothstep(.3,1.2,H.z)*smoothstep(-1.,1.5,H.y), dust=smoothstep(.12,.5,sl)*step(H.z,.1)*(1.-.85*uMud); float a=max(wet,dust); if(a<.03) return; vW=step(dust,wet); vM=vW*smoothstep(.08,.35,v4.w);
   vec3 P=vec3(p.x,max(H.x,H.y),p.y); vec2 d=vW>.5?v/max(sp,.1):-g/max(length(g),.1); float D=distance(P,uCam); P.xz+=d*t*(vW>.5?9.:14.); float bg=sqrt(uFlH); P.y+=vW>.5?(t*15.-t*t*15.)*bg+.5:1.+t*6.; float R=vW>.5?(2.+7.*t)*bg*(.6+.8*aG.w):(3.+9.*t)*(.7+.6*aG.w); vA=a*smoothstep(0.,.15,t)*smoothstep(1.,.4,t)*(vW>.5?.42:.34)*smoothstep(3.,14.,D)*smoothstep(S*.95,S*.6,D); vec4 q=viewMatrix*vec4(P,1.); q.xy+=position.xy*R; gl_Position=projectionMatrix*q; }`;
 export const PUFF_F = `${PREC} in vec2 vU; in float vA,vW,vM; out vec4 o; uniform vec3 uSunC,uAmbT,uSun; uniform sampler2D tNoise; void main(){ float r=length(vU); if(r>1.||vA<=0.) discard; float a=vA*(1.-r*r)*(.3+1.2*texture(tNoise,vU*.16+vA*.5).r); vec3 c=mix(vec3(.42,.31,.21),mix(vec3(1.),vec3(.30,.21,.13),vM),vW); o=vec4((uSunC*max(uSun.y,.1)*.34+uAmbT*.8)*c*a,a); }`;
-export const LAND_F = `${COMMON}${GEO_GLSL} in vec4 vFill; in vec3 vEarth; in float vScour;${SLIDE}${ICE_GLSL}${SHADOW}${ROOM_GLSL}${CELLS}
+export const LAND_F = `${COMMON}${HEAT}${GEO_GLSL} in vec4 vFill; in vec3 vEarth; in float vScour;${SLIDE}${ICE_GLSL}${SHADOW}${ROOM_GLSL}${CELLS}
 in vec4 vPack;in vec3 vSilt;in float vDeposit;uniform vec4 uScar;uniform vec4 uScarSize;uniform int uContactCount;uniform vec4 uContact[16];uniform int uPrintCount,uRutCount;uniform vec4 uRuts[16];uniform vec4 uPrints[24]; in vec3 vP; in float vD; layout(location=0) out vec4 o; in float vDrift,vRawDepth; in vec4 vWash; in vec4 vSurface,vFlow; uniform float uMix,uFlowClock; flat in vec4 vPick; uniform sampler2D s0a,s0,tLight,tTrees,tH,tSoil,tSoil0; uniform float uR,uFin; uniform int uTool,N,uTier;
 float soilAt(vec2 uv){ vec2 q=uv*float(N)-.5; ivec2 i=ivec2(floor(q)); vec2 f=q-vec2(i); ivec2 m=ivec2(N-1),X=ivec2(1,0),Y=ivec2(0,1); return mix(mix(texelFetch(tH,clamp(i,ivec2(0),m),0).w,texelFetch(tH,clamp(i+X,ivec2(0),m),0).w,f.x),mix(texelFetch(tH,clamp(i+Y,ivec2(0),m),0).w,texelFetch(tH,clamp(i+X+Y,ivec2(0),m),0).w,f.x),f.y); }
 // два масштаба прячут повтор узора; выборки идут только для слоёв, которые здесь видны
@@ -422,6 +423,11 @@ void main(){ float hole=-1.;
     c=snowCover(c,vDrift*(house>1.5?0.:1.),hx,can,dist,gn,V,gx,gy,li.x,sh,ao);
     if(uFreeze>.5&&rv>0.&&layerIce(vP.xz,b.x+vRawDepth,vRawDepth,mix(length(g.xy),min(length(g.xy),1.2),smoothstep(.01,.14,vPack.w)),vPack.x)>0.)
       c=mix(c,iceLight(iceSkin(vP.xz,vec2(0.),layerIce(vP.xz,b.x+vRawDepth,vRawDepth,mix(length(g.xy),min(length(g.xy),1.2),smoothstep(.01,.14,vPack.w)),vPack.x),max(.05,dist*.0015),0.,1),V,sh,vec3(0.),0.),rv);
+  }
+  if(uHeat.z>0.){
+    float hot=excessAt(vP.xz,uHeat.w)*(1.-smoothstep(.01,.35,vRawDepth));
+    c*=1.-.54*smoothstep(30.,380.,hot);
+    c+=vec3(3.8,.48,.042)*smoothstep(450.,1230.,hot);
   }
   c=fog(c,vP); vec4 P=vPick;
   if(uTool>0&&P.w>.5){ float r=length(vP.xz-P.xz), wd=uR<1.?.014:max(.10,dist*.003); float ring=(1.-smoothstep(0.,wd,abs(r-uR)))+(uR<1.?.016:.10)*step(r,uR); c=mix(c,(uTool==1?vec3(1.5,.55,.12):uTool==2?vec3(.42,1.3,.32):vec3(.25,.9,1.7))*max(.35,dot(uAmbT,vec3(.6))+uSunC.g*.25),clamp(ring,0.,1.)*.8); }

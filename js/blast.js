@@ -18,7 +18,8 @@ function kick(b,m,k){
 export function shock(sim,m,rocks,reach){
   const last=m.passed??-1;
   if(reach<=last)return;
-  const distance=p=>Math.hypot(p.x-m.x,p.z-m.z);
+  // Высокий уступ и камень на уровне удара встречают фронт в разное время.
+  const distance=(p,y=p.y)=>Math.hypot(p.x-m.x,p.z-m.z,Number.isFinite(y)&&y>-900?y-m.y:0);
   const crossed=d=>d>last&&d<=reach;
   let changed=false;
   for(const b of sim.stones){
@@ -30,7 +31,7 @@ export function shock(sim,m,rocks,reach){
   if(!m.nearby){
     m.nearby=[];
     for(let i=0;i<sim.nRocks&&i<rocks.length;i++){
-      const t=rocks[i],d=distance(t);
+      const t=rocks[i],d=distance(t,sim.rockPos?.[4*i+2]);
       if(d<2.5*m.radius&&strength(m,d)>.1)m.nearby.push({t,i,d});
     }
     m.nearby.sort((a,b)=>b.d-a.d);
